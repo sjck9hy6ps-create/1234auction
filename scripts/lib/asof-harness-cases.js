@@ -44,6 +44,8 @@
       }
       const origList = allAptList, region = origList.filter((ap) => ap.lawdCd === lawd && (ap.buildingType || 'apt') === 'apt'), rentFull = rentCacheByLawd[lawd];
       region.forEach((ap) => { if (!ap.__ot) ap.__ot = ap.trades; });
+      // 2026-11-29: 좌표 없는 최근 낙찰사례 → 같은 지번 주소의 경매물건(입찰 전 목록에 있던 그 물건) 좌표를 씀
+      try { const nk = (s) => { const m = String(s || '').replace(/\(.*?\)/g, ' ').match(/^(.*?\d+(?:-\d+)?)(?:\s|,|$)/); return m ? m[1].replace(/\s+/g, '') : ''; }; const am = {}; auctionList.forEach((a) => { if (a.lat && a.lon) { const k = nk(a.addr); if (k) am[k] = a; } }); cases.forEach((c) => { if (!(c.lat && c.lon)) { const a = am[nk(c.addrJibun)]; if (a) { c.lat = a.lat; c.lon = a.lon; } } }); console.log('좌표 보충', lawd, cases.filter((c) => c.lat && c.lon).length + '/' + cases.length); } catch (e) {}
       // 2026-11-29: 최근 올린 낙찰사례(2026-09~)는 좌표가 비어 '주소 못 찾음'으로 빠졌음 → 같은 번지 단지 좌표를 DB에서 미리 받아 둠(아래 coordCache 대체가 쓰게)
       try { if (cases.some((c) => !(c.lat && c.lon)) && typeof prefetchCoordsFromDB === 'function') await prefetchCoordsFromDB(region); } catch (e) {}
       const wk = (sale) => { const t = new RD(sale + 'T00:00:00+09:00').getTime() - daysBefore * 864e5; const d = new RD(t); d.setUTCHours(0, 0, 0, 0); const dow = (d.getUTCDay() + 6) % 7; return d.getTime() - dow * 864e5; };
