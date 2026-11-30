@@ -32633,6 +32633,30 @@ function wrScoreNote(sc) {
         ? '<div class="pn-muted" style="margin:0 0 8px;">📅 <b>입찰 전날(또는 당일)에 저장한 값</b>만 낙찰 결과와 비교해요: ' + sc.n + '건' + (sc.allN ? ' (저장본이 있는 전체 ' + sc.allN + '건 중 · 나머지는 저장일이 입찰 2일 이상 전이라 제외)' : '') + '</div>'
         : '<div class="pn-muted" style="margin:0 0 8px;">⚠️ 입찰 전날 저장분이 아직 30건 미만이라, 저장일이 입찰 며칠 전인 값도 섞여 있어요.</div>';
 }
+/* 2026-11-30(사용자: 낙찰가와 추천가 차이를 입찰 가능한 물건만으로) - 저장한 추천가가 그때 최저가보다 낮은 물건(최저가로 사도 순이익 기준이 안 남아 실제로는 입찰 불가)은
+   '낙찰가÷추천가'를 크게 부풀림(지방 리포트 +23% 중 이 물건이 44~59%) → 전체와 입찰 가능만을 나란히 보여 줌. 아파트만 */
+function wrRenderFeasible(rf) {
+    if (!rf || !rf.n) return '';
+    var pc = function(r) { return r == null ? '-' : ((r >= 1 ? '+' : '') + Math.round((r - 1) * 1000) / 10 + '%'); };
+    var row = function(lab, v) { return '<tr><td>' + lab + '</td><td class="r">' + v.n + '</td><td class="r">' + v.infeasPct + '%</td><td class="r">' + pc(v.allRatio) + '</td><td class="r">' + v.feasN + '</td><td class="r"><b>' + pc(v.feasRatio) + '</b></td><td class="r">' + (v.feasWonPct != null ? v.feasWonPct + '%' : '-') + '</td></tr>'; };
+    var head = '<thead><tr><th>지역</th><th class="r">건수</th><th class="r">입찰 불가<br>(추천가&lt;최저가)</th><th class="r">낙찰가 vs 추천가<br>(전체)</th><th class="r">입찰 가능</th><th class="r">낙찰가 vs 추천가<br>(입찰 가능만)</th><th class="r">추천가로 낙찰<br>(입찰 가능만)</th></tr></thead>';
+    var order = { '서울': 0, '경기·인천': 1, '지방': 2 };
+    var segs = (rf.bySeg || []).slice().sort(function(x, y) { return (order[x.seg] || 9) - (order[y.seg] || 9); });
+    var h = '<div class="wr-sec"><b>🎯 입찰 가능한 물건만 본 낙찰가 vs 추천가</b> <span class="pn-muted">아파트 · 추천가가 저장 당시 최저가보다 낮은 물건은 최저가로 사도 순이익 기준이 안 남아 실제로는 입찰할 수 없어서 따로 뺐어요</span>'
+        + '<table class="pn-table">' + head + '<tbody>' + segs.map(function(v) { return row(v.seg, v); }).join('') + (rf.all ? row('<b>전체</b>', rf.all) : '') + '</tbody></table>';
+    var wk = rf.weeks || [];
+    if (wk.length) {
+        var weeks = []; wk.forEach(function(w) { if (weeks.indexOf(w.week) < 0) weeks.push(w.week); }); weeks.sort();
+        var cell = function(w, sg) { var v = wk.filter(function(x) { return x.week === w && x.seg === sg; })[0]; return v && v.feasN >= 5 ? pc(v.feasRatio) + ' <span class="pn-muted">(' + v.feasN + ')</span>' : '<span class="pn-muted">-</span>'; };
+        h += '<details style="margin-top:6px;"><summary><b>주별로 보기</b> (입찰 가능만 · 괄호는 건수 · 5건 미만은 -)</summary><table class="pn-table"><thead><tr><th>입찰 주</th><th class="r">서울</th><th class="r">경기·인천</th><th class="r">지방</th></tr></thead><tbody>'
+            + weeks.map(function(w) { return '<tr><td>' + w.slice(5).replace('-', '/') + '~</td><td class="r">' + cell(w, '서울') + '</td><td class="r">' + cell(w, '경기·인천') + '</td><td class="r">' + cell(w, '지방') + '</td></tr>'; }).join('') + '</tbody></table></details>';
+    }
+    if (rf.bySido && rf.bySido.length) {
+        h += '<details style="margin-top:6px;"><summary><b>시도별로 보기</b> (15건 이상)</summary><table class="pn-table">' + head.replace('<th>지역</th>', '<th>시도</th>') + '<tbody>'
+            + rf.bySido.map(function(v) { return row(v.sido, v); }).join('') + '</tbody></table></details>';
+    }
+    return h + '<div class="pn-muted">낙찰가 vs 추천가 = 실제 낙찰가가 저장한 추천가보다 몇 % 높았나(중앙값). 0%보다 크면 추천가로는 못 이겼다는 뜻이에요.</div></div>';
+}
 function wrRenderScore(sc) {
     var f = function(v) { return v == null ? '-' : toEok(String(Math.round(v))); };
     if (!sc || !sc.n) return '<div class="pn-muted" style="padding:8px 0;">아직 비교할 수 있는 저장본이 없어요. 앱이 입찰 3주 전부터 추천가를 저장하고(2026-10-08부터), 낙찰 결과가 올라오면 여기에 누적돼요.</div>';
@@ -32640,6 +32664,7 @@ function wrRenderScore(sc) {
         + '<div><span>추천가로 썼다면 낙찰</span><b>' + sc.recWon + '/' + sc.n + '건</b><em>' + sc.recWonPct + '%</em></div>'
         + '<div><span>실제 낙찰가 ÷ 추천가</span><b>' + Math.round(sc.actualOverRecMed * 100) + '%</b><em>중앙값 · 100% 넘으면 못 이김</em></div>'
         + (sc.winPredN ? '<div><span>예상 낙찰가 오차</span><b>' + sc.winPredMedAbsErrPct + '%</b><em>입찰 전 저장한 값 · ' + sc.winPredN + '건 · ' + wrBiasText(sc.winPredBiasPct) + '</em></div>' : '') + '</div>';
+    h += wrRenderFeasible(sc.recFeasible);
     if (sc.cand && sc.cand.tiers && sc.cand.tiers.length) {   // 2026-11-24 새 후보 기준(예상 낙찰가에 입찰해도 순이익 기준 이상: 지방 500만·수도권 1천만) 추적
         var cr = sc.cand.tiers.map(function(t) { return '<tr><td>' + t.label + '</td><td>' + t.reg + '</td><td class="r">' + t.n + '</td><td class="r">' + (t.recWonPct != null ? t.recWonPct + '%' : '-') + '</td><td class="r"><b>' + (t.okPct != null ? t.okPct + '%' : '-') + '</b></td><td class="r">' + (t.lossPct != null ? t.lossPct + '%' : '-') + '</td><td class="r">' + (t.netMed != null ? Math.round(t.netMed).toLocaleString() + '만' : '-') + '</td></tr>'; }).join('');
         h += '<div class="wr-sec"><b>🚶 새 후보 기준 추적</b> <span class="pn-muted">후보 = 예상 낙찰가에 입찰해도 순이익이 지방 500만·수도권 1천만 이상(아파트는 예상매도가의 10% 이상) · ' + sc.cand.from + ' 이후 입찰 전 저장분 ' + sc.cand.n + '건</span>'

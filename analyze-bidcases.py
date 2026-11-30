@@ -712,7 +712,7 @@ def main():
 
     print(json.dumps(summary, ensure_ascii=False, indent=1))
     try:
-        competition_stats(R, now)
+        if os.environ.get("WB_FEASPATCH") != "1": competition_stats(R, now)   # 2026-11-30 리포트 덧붙이기 모드에선 다른 신호 저장 안 함
         if os.environ.get("APT_STACK_DIR"):   # 2026-11-07 아파트 낙찰가 모델: 종합 평가 보정된 예상매도가 기준으로 다시 학습하면 좋아지나(앱이 낙찰일 35일 전 자료로 다시 계산한 값, apt-case-data 워크플로 결과)
             apt_stack_experiment(R, now)
             if os.environ.get("APT_STACK_ONLY") == "1": return
@@ -731,6 +731,8 @@ def main():
             season_test(R, now); return
         if os.environ.get("WB_CALFULL") == "1":   # 2026-11-17 낙찰 가능성 보정 효과를 과거 낙찰사례 전체로 재확인(저장 없음)
             calib_full_test(R, now); return
+        if os.environ.get("WB_FEASPATCH") == "1":   # 2026-11-30 지난 주간 리포트에 '입찰 가능한 물건만' 성적만 덧붙임(다른 모델·값은 저장 안 함)
+            feas_patch_main(R, now); return
         if os.environ.get("WB_ALARMTEST") == "1" or os.environ.get("WB_CALTEST") == "1":   # 2026-11-17 낙찰 가능성 경보 기준 구간별 시험(저장 없음, 여기서 바로 종료)
             alarm_test_main(R, now); return
         if os.environ.get("WB_RECWIN") == "1":   # 2026-11-17 오늘 기준 최근 기간별 비교 시험(저장 없음)
@@ -2433,6 +2435,26 @@ def rw_recheck(D, tr, te, cut, f_base, wb_fit, wb_predict):
         open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8").write("### 가중 기간 재확인\n```json\n" + json.dumps(out, ensure_ascii=False, indent=1) + "\n```\n")
 
 
+def feas_patch_main(R, now):
+    """주간 리포트(최신·같은 주 저장본)의 scorecard/scorecardStrict에 recFeasible만 넣어 다시 저장. 다른 신호는 건드리지 않음."""
+    D = R[R["est"].notna() & (R["est"] > 0) & R["actual"].notna() & R["minbid"].notna() & (R["minbid"] > 0) & (R["sale"] >= 20200101)].copy()
+    D = D[np.log(D["actual"] / D["est"]).between(np.log(0.4), np.log(1.6))]
+    au = requests.get(f"{SITE_URL}/api/auction", timeout=180).json()
+    amap = {(norm_case(x.get("caseNo")), region_norm(x.get("addr"))): x for x in au if isinstance(x, dict) and x.get("caseNo") and not x.get("isBacktest")}
+    sc = scorecard(D, amap); sc1 = scorecard(D, amap, max_lag=1)
+    rep = requests.get(f"{SITE_URL}/api/data-coverage?mode=weeklyReport&nocache={int(time.time())}", timeout=60).json() or {}
+    if not rep.get("scorecard"):
+        print("  리포트 없음 - 건너뜀"); return
+    rep["scorecard"]["recFeasible"] = sc.get("recFeasible")
+    if rep.get("scorecardStrict"): rep["scorecardStrict"]["recFeasible"] = sc1.get("recFeasible")
+    wk = str(rep.get("windowTo") or "")
+    now_iso = datetime.now(timezone.utc).isoformat()
+    rows = [{"id": "signal|__weekly_report__", "payload": cyc.clean_json(rep), "fetched_at": now_iso}]
+    if wk: rows.append({"id": f"signal|__weekly_report__|{wk}", "payload": cyc.clean_json(rep), "fetched_at": now_iso})
+    cyc.upsert_rows(rows)
+    print("📋 FEAS " + json.dumps({"week": wk, "all": sc.get("recFeasible"), "strict": (sc1.get("recFeasible") or {}).get("all")}, ensure_ascii=False)[:6000])
+
+
 def alarm_test_main(R, now):
     D = R[R["est"].notna() & (R["est"] > 0) & R["actual"].notna() & R["minbid"].notna() & (R["minbid"] > 0) & (R["sale"] >= 20200101)].copy()
     D = D[np.log(D["actual"] / D["est"]).between(np.log(0.4), np.log(1.6))]
@@ -3615,6 +3637,34 @@ def gap_calibration(rec, win, won):
     return {"n": int(len(g)), "a": round(float(w[0]), 4), "b": round(float(w[1]), 4), "brierAfter": round(b1, 4), "winAtPred": round(float(ap(w, 0.0)), 3), "monotone": bool(w[1] > 0)}
 
 
+def rec_feasible_view(X):
+    """2026-11-30(사용자: 리포트의 '낙찰가÷추천가'를 입찰 가능한 물건만 따로) - 저장한 추천가가 저장 당시 최저가보다 낮으면(최저가로 사도 순이익 기준이 안 남는 물건)
+    실제로 입찰할 수 없는 값이라 지역 평균을 부풀림(지방 리포트 +23% 중 이 물건이 44~59%). 아파트만, 지역등급·주·시도별로 전체 vs 입찰 가능만."""
+    T = X.copy()
+    t = T["typ"].astype(str)
+    T = T[t.str.contains("apt") | t.str.contains("아파트")]
+    T = T[T["snapMin"].notna() & (T["rec"] > 0) & (T["actual"] > 0)]
+    if not len(T): return {"n": 0}
+    T["snapMin"] = T["snapMin"].astype(float)
+    T["feas"] = T["rec"] >= T["snapMin"] * 0.999
+    T["seg"] = T["region"].map(lambda rg: "서울" if str(rg).startswith("서울") else ("경기·인천" if str(rg).startswith(("경기", "인천")) else "지방"))
+    T["sido"] = T["region"].map(lambda rg: str(rg).split()[0] if str(rg).strip() else "?")
+    def _wk(v):
+        d = datetime.strptime(str(int(v)), "%Y%m%d"); return (d - timedelta(days=d.weekday())).strftime("%Y-%m-%d")
+    T["week"] = T["sale"].map(_wk)
+    def _st(G):
+        F = G[G["feas"]]
+        o = {"n": int(len(G)), "infeasPct": round(float((~G["feas"]).mean()) * 100, 1), "allRatio": round(float(G["ratio"].median()), 3), "feasN": int(len(F))}
+        if len(F):
+            o.update({"feasRatio": round(float(F["ratio"].median()), 3), "feasWonPct": round(float(F["won"].mean()) * 100, 1)})
+        return o
+    out = {"n": int(len(T)), "rule": "입찰 가능 = 저장한 추천가 ≥ 저장 당시 최저가(아파트)", "all": _st(T),
+           "bySeg": [dict(seg=sg, **_st(G)) for sg, G in T.groupby("seg")],
+           "bySido": sorted([dict(sido=sd, **_st(G)) for sd, G in T.groupby("sido") if len(G) >= 15], key=lambda x: -(x.get("feasRatio") or 0)),
+           "weeks": [dict(week=wk, seg=sg, **_st(G)) for (wk, sg), G in T.groupby(["week", "seg"]) if len(G) >= 5]}
+    return out
+
+
 def scorecard(D, amap, max_lag=None):
     """2026-10-09 추천가 성적표 - 지금까지 저장된 예측(입찰 전) 전체를 실제 낙찰 결과와 비교(주 단위가 아니라 누적).
     낙찰 가능성 구간별 '예측 vs 실제 낙찰 비율', 추천가 대비 실제 낙찰가, 낙찰가 예측 오차"""
@@ -3640,6 +3690,8 @@ def scorecard(D, amap, max_lag=None):
     if os.environ.get("WB_ALARMTEST") == "1" or os.environ.get("WB_CALTEST") == "1": globals()["_SC_X"] = X.copy()
     out["recWon"] = int(X["won"].sum()); out["recWonPct"] = round(float(X["won"].mean()) * 100, 1)
     out["actualOverRecMed"] = round(float(X["ratio"].median()), 3)
+    try: out["recFeasible"] = rec_feasible_view(X)
+    except Exception as e: print("  입찰 가능 물건 성적 건너뜀:", e)
     W = X[X["win"].notna() & (X["win"] > 0)]
     if len(W):
         e = (W["win"] - W["actual"]) / W["actual"]
