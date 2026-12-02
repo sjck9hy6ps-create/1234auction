@@ -1,0 +1,27 @@
+name: 전월세 지역 점검(국토부 직접 확인, 저장 안 함)
+on:
+  workflow_dispatch:
+    inputs:
+      codes:
+        description: '지역코드(쉼표)'
+        default: '12820,12810'
+      months:
+        description: '확인할 달(YYYYMM, 쉼표)'
+        default: '202606,202607,202608,202609,202610,202611'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install @supabase/supabase-js ws
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PUBLIC_DATA_API_KEY: ${{ secrets.PUBLIC_DATA_API_KEY }}
+          CODES: ${{ github.event.inputs.codes }}
+          MONTHS: ${{ github.event.inputs.months }}
+        run: node scripts/check-rent-region.mjs
