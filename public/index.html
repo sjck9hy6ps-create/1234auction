@@ -4764,7 +4764,7 @@ function nvVillaCard(r, ev) {
         spec: bbEsc(r.region) + (r.pyung ? ' · 빌라 ' + r.pyung + '평(' + Math.round(r.pyung * 3.305785) + '㎡)' : '') + (r.floor ? ' · ' + r.floor + '층' : '') + (mp && mp.age != null ? ' · ' + mp.age + '년차' : ''),
         sum: '<span class="nv-i">예상매도가 <b>' + vm(ve && ve.est) + '</b>' + (ve ? ' <small>±' + ve.errPct + '%</small>' : '') + '</span><span class="nv-i">최저가 ' + vm(r.minBid) + '</span>' + (ev.wb && ev.wb.price ? '<span class="nv-i">예상 낙찰가 <b>' + vm(ev.wb.price) + '</b></span><span class="nv-i nv-wrg">' + winRangeForVilla(r, ev, true) + '</span>' : '') + (mp ? '<span class="nv-i">필요 마진 ' + vm(mp.margin) + '</span>' : ''),
         chips: [r.visit.go ? noVisitPill(r) : null, crowdChip(r), vqChip(r.a), adjOf(r.a) ? { t: '🔶 규제지역', cls: 'r' } : null, permitFor(r) ? { t: '🚧 허가구역', cls: 'r' } : null, pe ? { t: '낙찰 ' + (Math.round(pe.p * 1000) / 10).toFixed(1) + '%', cls: pe.p >= 0.6 ? 'g' : (pe.p >= 0.35 ? 'o' : 'r') } : null, pe ? { t: '순이익 ' + vm(pe.net) } : null,
-            ev.liq ? { t: '생활권 6개월 ' + ev.liq.r500.a6 + '건', cls: (ev.liq.r500.a6 + ev.liq.r500.a12) <= 1 ? 'r' : '' } : null, (function(c) { return c ? { t: '💰 월세 ' + (c.cf >= 0 ? '+' : '') + Math.round(c.cf) + '만/월', cls: c.ok ? 'g' : (c.cf >= 0 ? 'o' : 'r') } : null; })(villaRentCash(r, ev)), l.st === 'yes' ? { t: '📋 매물 ' + l.n + '건', cls: 'g' } : (l.st === 'none' ? { t: '📋 매물 없음' } : null),
+            ev.liq ? { t: '생활권 6개월 ' + ev.liq.r500.a6 + '건', cls: (ev.liq.r500.a6 + ev.liq.r500.a12) <= 1 ? 'r' : '' } : null, (function(lb, g) { return lb ? { t: lb.t + ' ' + Math.round(g.s) + '점', cls: lb.cls } : null; })(villaGoodLabel(ev.liq && ev.liq.gd), ev.liq && ev.liq.gd), (function(c) { return c ? { t: '💰 월세 ' + (c.cf >= 0 ? '+' : '') + Math.round(c.cf) + '만/월', cls: c.ok ? 'g' : (c.cf >= 0 ? 'o' : 'r') } : null; })(villaRentCash(r, ev)), l.st === 'yes' ? { t: '📋 매물 ' + l.n + '건', cls: 'g' } : (l.st === 'none' ? { t: '📋 매물 없음' } : null),
             hv === 'ok' ? { t: '🏠 도시민박 검토 가능', cls: 'g' } : null, ev.issue ? { t: '🚩 이슈 의심', cls: 'r' } : null, ((ev.visit.warns || []).length ? { t: '<span title="' + bbEsc(ev.visit.warns.join(' / ')) + '">⚠️ ' + '유찰 3회' + (ev.visit.warns.length > 1 ? ' 외 ' + (ev.visit.warns.length - 1) : '') + '</span>', cls: 'r' } : null), rightsNeeded(r, ev.visit.go) ? { t: '⚖️ 권리분석 필요', cls: 'o' } : null, (hsBld[r.id] && hsBld[r.id].info && bldUseWarn(hsBld[r.id].info.title)) ? { t: '⚠️ 비주택 용도', cls: 'r' } : null], note: r.a.fav ? r.a.favNote : '' });
 }
 function nvAptCard(r) {
@@ -5015,7 +5015,7 @@ function villaCompXb(age, size, floor) {
 async function villaCollectPts(lawd) {
     var list = dataCache[lawd]; if (!list) return;
     try { await villaCompLoad(); } catch (e) {}
-    var lat = [], lon = [], t = [], szA = [], prA = [], qA = [], miA = [], cut = Date.now() - 1100 * 86400000, st = { t: Date.now() }, nd = new Date(), cm = nd.getFullYear() * 12 + nd.getMonth(), M = villaCompModel, ixNow = M ? villaCompIx(lawd, cm) : NaN;   // 36개월(퍼짐 계산용, 생활권 건수는 2년 안만 셈)
+    var lat = [], lon = [], t = [], szA = [], prA = [], qA = [], miA = [], byA = [], cut = Date.now() - 1100 * 86400000, st = { t: Date.now() }, nd = new Date(), cm = nd.getFullYear() * 12 + nd.getMonth(), M = villaCompModel, ixNow = M ? villaCompIx(lawd, cm) : NaN;   // 36개월(퍼짐 계산용, 생활권 건수는 2년 안만 셈)
     for (var i = 0; i < list.length; i++) {
         var ap = list[i];
         if ((ap.buildingType || 'apt') !== 'villa') continue;
@@ -5026,29 +5026,30 @@ async function villaCollectPts(lawd) {
             var ts = tradeDate(tr).getTime(); if (!(ts >= cut)) return;
             var ar = parseFloat(tr.area) || 0, am = parseInt(tr.amount) || 0, q = NaN;
             if (M && ar > 0 && am > 0 && isFinite(ixNow)) { var by = parseInt(tr.build_year || l.build_year, 10), ag = (by >= 1960 && by <= 2026) ? Math.max(0, tr.year - by) : NaN, fl = parseInt(tr.floor, 10), mi = tr.year * 12 + tr.month - 1; q = Math.log(am / ar) - villaCompXb(ag, ar, isNaN(fl) ? NaN : fl) - villaCompIx(lawd, mi) + ixNow; }
-            lat.push(c.lat); lon.push(c.lon); t.push(ts); szA.push(ar); prA.push(am); qA.push(q); miA.push(tr.year * 12 + tr.month - 1);
+            lat.push(c.lat); lon.push(c.lon); t.push(ts); szA.push(ar); prA.push(am); qA.push(q); miA.push(tr.year * 12 + tr.month - 1); var by0 = parseInt(tr.build_year || l.build_year, 10); byA.push(by0 >= 1960 && by0 <= 2026 ? by0 : 0);
         });
         var y = villaYield(st); if (y) await y;
     }
-    villaPts[lawd] = { lat: lat, lon: lon, t: t, sz: szA, pr: prA, q: qA, mi: miA };
+    villaPts[lawd] = { lat: lat, lon: lon, t: t, sz: szA, pr: prA, q: qA, mi: miA, by: byA };
 }
 async function villaLiqCompute() {
     var grid = {}, CA = 0.005, CB = 0.0063, st = { t: Date.now() }, ks = Object.keys(villaPts);
     for (var ki = 0; ki < ks.length; ki++) {
         var P = villaPts[ks[ki]];
-        for (var i = 0; i < P.t.length; i++) { var key = Math.floor(P.lat[i] / CA) * 100000 + Math.floor(P.lon[i] / CB); (grid[key] = grid[key] || []).push(P.lat[i], P.lon[i], P.t[i], P.sz ? P.sz[i] : 0, P.pr ? P.pr[i] : 0, P.q ? P.q[i] : NaN, P.mi ? P.mi[i] : 0); }
+        for (var i = 0; i < P.t.length; i++) { var key = Math.floor(P.lat[i] / CA) * 100000 + Math.floor(P.lon[i] / CB); (grid[key] = grid[key] || []).push(P.lat[i], P.lon[i], P.t[i], P.sz ? P.sz[i] : 0, P.pr ? P.pr[i] : 0, P.q ? P.q[i] : NaN, P.mi ? P.mi[i] : 0, P.by ? P.by[i] : 0); }
         var y0 = villaYield(st); if (y0) await y0;
     }
     var now = Date.now(), D = 86400000, rows = villaMetroRows(true), nd0 = new Date(), cm0 = nd0.getFullYear() * 12 + nd0.getMonth();
     for (var ri = 0; ri < rows.length; ri++) {
         var r = rows[ri], a = r.a; if (!(a.lat && a.lon) || !villaPts[bidBoardLawdOf(a)]) continue;
-        var ia = Math.floor(a.lat / CA), ib = Math.floor(a.lon / CB), o = { r500: { a6: 0, a12: 0, a24: 0 }, r1000: { a6: 0, a12: 0, a24: 0 }, s12: 0, pm12: null, sp: null, spv: villaCompModel ? 1 : 0 }, myA = (parseFloat(a.pyung) || 0) * 3.305785, sPr = [], cmp = [];
+        var ia = Math.floor(a.lat / CA), ib = Math.floor(a.lon / CB), o = { r500: { a6: 0, a12: 0, a24: 0 }, r1000: { a6: 0, a12: 0, a24: 0 }, s12: 0, pm12: null, sp: null, spv: villaCompModel ? 1 : 0 }, myA = (parseFloat(a.pyung) || 0) * 3.305785, sPr = [], cmp = [], gS = [], gP = [], gB = [], gD = [];
         for (var da = -2; da <= 2; da++) for (var db = -2; db <= 2; db++) {
             var cell = grid[(ia + da) * 100000 + (ib + db)]; if (!cell) continue;
-            for (var j = 0; j < cell.length; j += 7) {
+            for (var j = 0; j < cell.length; j += 8) {
                 var dy = (cell[j] - a.lat) * 111000, dx = (cell[j + 1] - a.lon) * 88000, d2 = dx * dx + dy * dy; if (d2 > 1000000) continue;
                 if (myA > 0 && isFinite(cell[j + 5]) && cell[j + 3] > 0 && cell[j + 6] >= cm0 - 36) { var dk = Math.sqrt(d2) / 1000; cmp.push(dk, cell[j + 5], Math.exp(-dk / 0.3) * Math.exp(-(cm0 - cell[j + 6]) / 36) * Math.exp(-Math.abs(Math.log(cell[j + 3] / myA)) / 0.2)); }
                 var age = (now - cell[j + 2]) / D, bk = age < 183 ? 'a6' : (age < 365 ? 'a12' : (age < 730 ? 'a24' : null)); if (!bk) continue;
+                gS.push(cell[j + 3]); gP.push(cell[j + 4]); gB.push(cell[j + 7]); gD.push(d2);
                 o.r1000[bk]++; if (d2 <= 250000) { o.r500[bk]++; if (age < 365 && myA && cell[j + 3] > 0 && Math.abs(cell[j + 3] - myA) <= 15) { o.s12++; if (cell[j + 4] > 0) sPr.push(cell[j + 4]); } }   /* 2026-11-24: 같은 평형대(±15㎡) 12개월 거래 수와 가격 중앙값 */
             }
         }
@@ -5063,15 +5064,45 @@ async function villaLiqCompute() {
                 break;
             }
         }
+        try { o.gd = villaGoodScore(a, gS, gP, gB, gD, r.id); } catch (e) {}
         villaLiqCache[r.id] = o; delete r._vev;
         var y1 = villaYield(st); if (y1) await y1;
     }
+}
+/* ⭐ 생활권 '좋은 집' 상대 점수(2026-12-02, 사용자 요청: 이 생활권에서 이 정도 매물이면 좋은 집이라는 상대 평가 - 잘 거래되는 평형·잘 거래되는 예상매도가·생활권에서 좋은 연식. 표시 전용, 판정·값은 안 바뀜)
+   반경 500m(거래 30건 미만이면 1km)의 최근 24개월 거래 안에서 ① 평형 인기 = 이 평형(±7.5㎡) 거래 비중 ÷ 가장 많이 거래되는 평형의 비중 ② 가격 인기 = 예상매도가(±15%) 거래 비중 ÷ 가장 많이 거래되는 가격대 비중
+   ③ 연식 = 생활권 거래 중 이 건물보다 오래된 건물의 비율(새것일수록 높음) → 세 값 평균 ×100. 전부 그 생활권 안에서의 순위라 지역마다 기준이 달라 한쪽이 걸러지는 일이 없음.
+   검증(최근 12개월 빌라 1,521건, 되팔림·순이익 없이 시장 사실만): 낙찰 뒤 180일 같은 생활권에서 비슷한 집이 거래된 건수가 점수 5분위로 평균 2.0→4.9→5.9→6.8→7.8건, 1건↑ 67→97%, 생활권 거래량 구간 안에서도 같은 방향 */
+var VILLA_GD_CUTS = [[83.7, '🌟 좋은 집', 'g'], [75.3, '👍 양호', 'g'], [66.2, '보통', ''], [54.6, '⚠️ 인기 낮음', 'o'], [-1, '🔻 비인기', 'r']];   // 검증 5분위 경계
+function villaGoodLabel(gd) { if (!gd || gd.s == null) return null; for (var i = 0; i < VILLA_GD_CUTS.length; i++) if (gd.s >= VILLA_GD_CUTS[i][0]) return { t: VILLA_GD_CUTS[i][1], cls: VILLA_GD_CUTS[i][2] }; return null; }
+function villaGoodScore(a, S, P, B, D2, id) {
+    var idx = [], i; for (i = 0; i < D2.length; i++) if (D2[i] <= 250000) idx.push(i);
+    var R = 0.5; if (idx.length < 30) { idx = []; for (i = 0; i < D2.length; i++) idx.push(i); R = 1.0; }
+    if (idx.length < 30) return null;
+    var sz = idx.map(function(k) { return S[k]; }).filter(function(v) { return v > 0; }), pr = idx.map(function(k) { return P[k]; }).filter(function(v) { return v > 0; }), by = idx.map(function(k) { return B[k]; }).filter(function(v) { return v > 0; });
+    var qt = function(v, p) { var w = v.slice().sort(function(x, y) { return x - y; }); return w[Math.min(w.length - 1, Math.floor(p * (w.length - 1) + 0.5))]; };
+    var grid = function(v) { var g = []; for (var k = 1; k <= 19; k++) g.push(qt(v, k * 0.05)); return g; };
+    var share = function(v, c, tol, rel) { var n = 0; for (var k = 0; k < v.length; k++) if (Math.abs(v[k] - c) <= (rel ? tol * c : tol)) n++; return n / v.length; };
+    var ratio = function(v, c, tol, rel) { if (!v.length || !(c > 0)) return null; var own = share(v, c, tol, rel), mx = 0; grid(v).forEach(function(g) { var x = share(v, g, tol, rel); if (x > mx) mx = x; }); return mx > 0 ? own / mx : null; };
+    var myA = (parseFloat(a.pyung) || 0) * 3.305785, sk = villaStack && villaStack.rows && id != null ? villaStack.rows[String(id)] : null, E = sk && sk.est > 0 ? sk.est : null;
+    var pA = ratio(sz, myA, 7.5, false), pB = E ? ratio(pr, E, 0.15, true) : null, pC = null, cy = new Date().getFullYear(), myBy = parseInt(a.buildYear, 10);
+    if (myBy >= 1960 && myBy <= cy && by.length >= 10) { var older = 0, myAge = cy - myBy; by.forEach(function(y) { if (cy - y >= myAge) older++; }); pC = older / by.length; }
+    var c3 = [pA, pB, pC].filter(function(v) { return v != null; });
+    if (c3.length < 2) return null;
+    var r3 = function(v) { return v == null ? null : Math.round(v * 100) / 100; };
+    return { s: Math.round(100 * c3.reduce(function(x, y) { return x + y; }, 0) / c3.length * 10) / 10, k: c3.length, a: r3(pA), b: r3(pB), c: r3(pC), n: idx.length, R: R };
+}
+function villaGoodHtml(liq) {
+    var gd = liq && liq.gd, lb = villaGoodLabel(gd); if (!lb) return '';
+    var col = lb.cls === 'g' ? '#15803d' : (lb.cls === 'r' ? '#b91c1c' : (lb.cls === 'o' ? '#b45309' : '#374151'));
+    var pc = function(v) { return v == null ? '-' : Math.round(v * 100); };
+    return '<div class="bb-sub" style="color:' + col + ';font-weight:700;" title="이 생활권(반경 ' + (gd.R * 1000) + 'm, 최근 24개월 거래 ' + gd.n + '건) 안에서의 상대 점수예요. 평형 인기 ' + pc(gd.a) + ' · 가격 인기 ' + pc(gd.b) + ' · 연식 ' + pc(gd.c) + ' (각 0~100)' + (gd.k < 3 ? ' · 예상매도가를 몰라 ' + gd.k + '개 요소만' : '') + '">' + lb.t + ' ' + Math.round(gd.s) + '점</div>';
 }
 function villaLiqHtml(liq) {
     if (!liq) return '<span class="bb-sub">계산 중…</span>';
     var z = (liq.r500.a6 + liq.r500.a12) <= 1;
     return '<div style="font-weight:700;color:' + (z ? '#b91c1c' : '#111827') + ';" title="반경 500m 안 최근 6개월 빌라 매매 건수">최근 6개월 ' + liq.r500.a6 + '건</div>'
-        + '<div class="bb-sub">6~12개월 ' + liq.r500.a12 + ' · 1~2년 ' + liq.r500.a24 + '</div><div class="bb-sub vt-hide" title="반경 1km">1km: ' + liq.r1000.a6 + ' / ' + liq.r1000.a12 + ' / ' + liq.r1000.a24 + '</div>';
+        + villaGoodHtml(liq) + '<div class="bb-sub">6~12개월 ' + liq.r500.a12 + ' · 1~2년 ' + liq.r500.a24 + '</div><div class="bb-sub vt-hide" title="반경 1km">1km: ' + liq.r1000.a6 + ' / ' + liq.r1000.a12 + ' / ' + liq.r1000.a24 + '</div>';
 }
 /* 💰 빌라 월세 현금흐름 (2026-10-11, 사용자: "빌라를 바로 못 팔면 월세로 현금흐름을 만들겠다 - 대출을 받고 세입자에게 보증금·월세를 받아 이자를 감당하고 월 20만원 이상 남는 물건에 입찰하고 싶다. 월세는 동네 생활권 거래가 중요")
    월세 시세 = 같은 건물(3건+) → 반경 500m(5건+, 좌표를 아는 월세 신고만) → 같은 동 6개월(5건+) → 같은 동 1년 → 시군구(10건+) 순으로, 전용면적 ±5㎡ 월세 신고의 중간값.
@@ -24962,6 +24993,7 @@ async function renderVillaDrawer(d, row) {
     h += villaFloorResaleHtml(row);
     h += '<div class="dr-sec"><h4>📍 생활권 거래 활발도 <span class="dr-sub" style="display:inline;">(법정동이 아니라 이 물건 위치 기준 반경)</span></h4>'
         + (ev.liq ? '<table><tr><th></th><th class="r">최근 6개월</th><th class="r">6~12개월</th><th class="r">1~2년 전</th></tr><tr><td>반경 500m</td><td class="r"><b style="color:' + (ev.liq.r500.a6 === 0 ? '#b91c1c' : '#111827') + ';">' + ev.liq.r500.a6 + '건</b></td><td class="r">' + ev.liq.r500.a12 + '건</td><td class="r">' + ev.liq.r500.a24 + '건</td></tr><tr><td>반경 1km</td><td class="r">' + ev.liq.r1000.a6 + '건</td><td class="r">' + ev.liq.r1000.a12 + '건</td><td class="r">' + ev.liq.r1000.a24 + '건</td></tr></table>'
+            + (function() { var gd = ev.liq.gd, lb = villaGoodLabel(gd); if (!lb) return '<div class="dr-sub">⭐ 생활권 좋은 집 점수: 이 물건 주변 거래가 적거나(30건 미만) 아직 계산 전이에요.</div>'; var pc = function(v) { return v == null ? '-' : Math.round(v * 100); }; return '<div style="margin-top:6px;"><b>⭐ 생활권 좋은 집 점수 ' + Math.round(gd.s) + '점 - ' + lb.t + '</b> <span class="dr-sub" style="display:inline;">(반경 ' + (gd.R * 1000) + 'm · 최근 24개월 ' + gd.n + '건 안에서의 상대 점수)</span><table><tr><th>평형 인기</th><th>가격 인기</th><th>연식</th></tr><tr><td class="r">' + pc(gd.a) + '</td><td class="r">' + pc(gd.b) + '</td><td class="r">' + pc(gd.c) + '</td></tr></table><div class="dr-sub">평형 인기: 이 평형이 생활권에서 가장 많이 거래되는 평형에 얼마나 가까운지 · 가격 인기: 예상매도가가 가장 많이 거래되는 가격대에 얼마나 가까운지 · 연식: 생활권 거래 중 이 건물보다 오래된 건물의 비율(새것일수록 높음). 점수가 높을수록 낙찰 뒤에도 비슷한 집이 잘 거래됐어요(최근 12개월 빌라 1,521건 시험: 점수 낮은 20%는 180일간 비슷한 집 거래 평균 2.0건, 높은 20%는 7.8건). 판정에는 쓰지 않는 참고 표시예요.' + (gd.k < 3 ? ' 예상매도가를 몰라 ' + gd.k + '개 요소만 반영했어요.' : '') + '</div></div>'; })()
             + '<div class="dr-sub">반경 500m 안 최근 6개월 거래가 0건이면 임장 후보에서 빼요. 근거: 수도권 빌라 낙찰사례 1,225건 중 이런 지역 낙찰은 12개월 안 되팔림 흔적이 10%(그 외 27%), 반경 1km 6개월 0건은 0%(표본 17건)예요. 직거래 제외·같은 시군구 자료만 보므로 경계 근처는 실제보다 적게 나올 수 있어요.</div>'
             : '<div class="dr-sub">지역 자료를 모두 불러온 뒤 계산돼요…</div>') + '</div>';
     // 같은 건물·같은 동 비슷한 면적 실거래
