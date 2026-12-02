@@ -5107,7 +5107,7 @@ function villaGdBarHtml(all, evs) {
     var sel = villaGdSel(), cnt = [0, 0, 0, 0, 0], none = 0;
     all.forEach(function(r) { var i = villaGdIdx(evs[r.id]); if (i >= 0) cnt[i]++; else none++; });
     var col = { g: '#15803d', o: '#b45309', r: '#b91c1c', '': '#374151' };
-    var h = '<div style="padding:4px 4px 2px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;"><b style="font-size:13px;">⭐ 좋은 집 단계</b><span class="bb-sub">여러 개를 눌러 함께 볼 수 있어요</span>';
+    var h = '<div style="padding:4px 4px 2px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;"><b style="font-size:13px;">⭐ 좋은 집 단계</b><span class="bb-sub">여러 개를 눌러 함께 볼 수 있어요 · 숫자는 지금 보는 목록(탭·필터) 기준</span>';
     VILLA_GD_CUTS.forEach(function(c, i) { var on = sel.indexOf(i) >= 0; h += '<button class="bb-tab' + (on ? ' on' : '') + '" style="' + (on ? '' : 'color:' + col[c[2]] + ';') + 'font-weight:700;" title="점수 ' + (i === 0 ? c[0] + ' 이상' : (i === VILLA_GD_CUTS.length - 1 ? VILLA_GD_CUTS[i - 1][0] + ' 미만' : c[0] + ' 이상 ~ ' + VILLA_GD_CUTS[i - 1][0] + ' 미만')) + ' (생활권 안에서의 상대 점수)" onclick="toggleVillaGd(' + i + ')">' + c[1] + ' <b>' + cnt[i] + '</b></button>'; });
     h += '<span class="bb-sub" title="생활권 거래가 30건 미만이라 점수를 내지 않은 물건">점수 없음 ' + none + '</span>';
     if (sel.length) h += ' <button class="bb-tab" onclick="clearVillaGd()">선택 해제</button>';
@@ -5475,7 +5475,8 @@ function renderVillaLite(body) {
     var rank = { ok: 0, check: 1, no: 2 };
     var vcol = s.villaCol || 'verdict', vdir = s.villaDir || 1, vdef = VILLA_COLS[vcol] || VILLA_COLS.verdict;
     var gdSel = villaGdSel();
-    var rows = all.filter(function(r) { return (vv === 'all' || (vv === 'watch' ? !!evs[r.id].visit.watch : (vv === 'go') === evs[r.id].visit.go)) && (!s.listLite || listingStatus(r.a).st === 'yes') && (!s.rightsNeed || rightsNeeded(r, evs[r.id].visit.go)) && (!s.villaCash || (function(c) { return c && c.ok; })(villaRentCash(r, evs[r.id]))) && (!s.goodOnly || goodVillaRow(r, evs[r.id])) && (!s.vqOnly || vqTop(r.a) <= VQ_TOP_MAX) && (!gdSel.length || gdSel.indexOf(villaGdIdx(evs[r.id])) >= 0); }).sort(function(x, y) {
+    var baseRows = all.filter(function(r) { return (vv === 'all' || (vv === 'watch' ? !!evs[r.id].visit.watch : (vv === 'go') === evs[r.id].visit.go)) && (!s.listLite || listingStatus(r.a).st === 'yes') && (!s.rightsNeed || rightsNeeded(r, evs[r.id].visit.go)) && (!s.villaCash || (function(c) { return c && c.ok; })(villaRentCash(r, evs[r.id]))) && (!s.goodOnly || goodVillaRow(r, evs[r.id])) && (!s.vqOnly || vqTop(r.a) <= VQ_TOP_MAX); });   // 2026-12-02: 좋은 집 단계 숫자는 지금 보는 탭·필터 기준(단계 필터만 뺀 목록)
+    var rows = baseRows.filter(function(r) { return !gdSel.length || gdSel.indexOf(villaGdIdx(evs[r.id])) >= 0; }).sort(function(x, y) {
         var ex = evs[x.id], ey = evs[y.id];
         if (vcol !== 'verdict' && vdef.val) {
             var ax = vdef.val(x, ex), ay = vdef.val(y, ey), nx = ax == null || (typeof ax === 'number' && !isFinite(ax)), ny = ay == null || (typeof ay === 'number' && !isFinite(ay));
@@ -5492,7 +5493,7 @@ function renderVillaLite(body) {
     var money = function(v) { return v ? toEok(String(Math.round(v))) : '-'; };
     var tabs = [['go', '🚶 임장 후보', goN], ['watch', '🤝 양보 후보', watchVN], ['pass', '패스', passN], ['all', '전체', all.length]].map(function(t) { return '<button class="bb-tab' + (vv === t[0] ? ' on' : '') + '" onclick="setVillaVisit(\'' + t[0] + '\')">' + t[1] + ' <b>' + t[2] + '</b></button>'; }).join(' ');
     var h = '<div style="padding:6px 4px;">' + tabs + ' <button class="bb-tab' + (s.villaCash ? ' on' : '') + '" title="추천가(없으면 최저가)로 사서 대출을 받고 월세를 놓았을 때 월세 − 이자가 월 20만원 이상 남는 물건만" onclick="setVillaCash()">💰 월세 20만+ <b>' + all.filter(function(r) { var c = villaRentCash(r, evs[r.id]); return c && c.ok; }).length + '</b></button>' + ' <button class="bb-tab' + (s.vqOnly ? ' on' : '') + '" title="같은 법정동 연립·다세대 건물 중 연식·승강기·전월세 활발도 점수가 상위 ' + VQ_TOP_MAX + '% 안인 물건만(표시용, 판정과 무관)" onclick="toggleVqOnly()">🏅 동네 상위 ' + VQ_TOP_MAX + '%만 <b>' + all.filter(function(r) { return vqTop(r.a) <= VQ_TOP_MAX; }).length + '</b></button>' + ' <span class="bb-sub">수도권 빌라 · 🏠 도시민박 검토 가능 <b>' + okN + '건</b> · 행을 누르면 건물 상세(대장·도시민박·수리 가정)'
-        + (homestayAgg && !homestayAgg.empty ? '' : ' · 도시민박 지역 집계 불러오는 중…') + '</span></div>' + villaGdBarHtml(all, evs);
+        + (homestayAgg && !homestayAgg.empty ? '' : ' · 도시민박 지역 집계 불러오는 중…') + '</span></div>' + villaGdBarHtml(baseRows, evs);
     if (!rows.length) { h += '<div class="bb-empty">' + (all.length ? '이 목록에는 물건이 없어요.' : '수도권 빌라 입찰후보가 없어요.') + '</div>'; window.__villaLastHtml = h; window.__villaLastKey = vKey; body.innerHTML = h; return; }
     var lim = s.villaLimit || pageN();
     if (bbCardMode()) {
