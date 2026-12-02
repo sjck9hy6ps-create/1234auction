@@ -25,3 +25,18 @@ for (const code of CODES) {
     console.log(`${ym} | 국토부 전월세 ${JSON.stringify(rent)} | 국토부 매매 total=${sale.total ?? JSON.stringify(sale)} | DB 전월세 ${dbN}`);
   }
 }
+
+// SCAN=12 이면: 그 접두 코드 전체를 훑어 각 달에 '함평' 관련 법정동(NEEDLE) 거래가 어느 코드에 들어 있는지 출력
+if (process.env.SCAN) {
+  const needle = new RegExp(process.env.NEEDLE || '함평|학교면|엄다면|나산면|해보면|월야면|손불면|신광면');
+  for (const ym of MONTHS) {
+    const found = {};
+    for (const c of LAWD_CODES.filter(c => c.code.startsWith(process.env.SCAN))) {
+      const url = `https://apis.data.go.kr/1613000/RTMSDataSvcAptRent/getRTMSDataSvcAptRent?serviceKey=${encodeURIComponent(API_KEY)}&LAWD_CD=${c.code}&DEAL_YMD=${ym}&numOfRows=1000&pageNo=1`;
+      try { const t = await (await fetch(url, { signal: AbortSignal.timeout(25000) })).text(); const um = [...t.matchAll(/<umdNm>([^<]*)</g)].map(m => m[1].trim()); const hit = um.filter(u => needle.test(u)).length; if (hit) found[`${c.code} ${c.name}`] = hit; }
+      catch (e) {}
+      await sleep(250);
+    }
+    console.log(`SCAN ${ym} → 함평 관련 법정동 거래가 들어 있는 코드: ${JSON.stringify(found)}`);
+  }
+}
