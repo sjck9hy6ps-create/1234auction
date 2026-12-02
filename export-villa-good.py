@@ -62,9 +62,17 @@ for x in cases.values():
     if x.get("by"):
         ages = age_ref - by[~np.isnan(by)]
         if len(ages) >= 10: pC = float(np.mean(ages >= (age_ref - x["by"])))   # 이 집보다 오래된(또는 같은) 거래 비율 - 새것일수록 큼
+    # 검증용(점수에는 안 씀): 낙찰 35일 뒤부터 180일간 같은 생활권(같은 반경)에서 ① 전체 거래 수 ② 이 집과 비슷한(평형 ±7.5㎡·가격 ±15%) 거래 수 - 낙찰 뒤에도 이런 집이 거래되는가
+    post = np.array(tree.query_ball_point([x["lat"] * 111.0, x["lon"] * KM], Rv), int)
+    postAll = postSim = None
+    if len(post):
+        pm = (Gday[post] >= np.datetime64(cutd)) & (Gday[post] < np.datetime64(cutd + pd.Timedelta(days=180)))
+        post = post[pm]; postAll = int(len(post))
+        postSim = int(np.sum((np.abs(Gsz[post] - float(x["area"])) <= 7.5) & (np.abs(Gpr[post] - float(x["est"])) <= 0.15 * float(x["est"]))))
+    cov = bool(len(G) and Gday.max() >= np.datetime64(cutd + pd.Timedelta(days=180)))
     comp = [v for v in (pA, pB, pC) if v == v]
     out[x["id"]] = {"n": int(len(nb)), "R": Rv, "shA": round(shA, 4), "pA": round(pA, 3) if pA == pA else None, "shB": round(shB, 4), "pB": round(pB, 3) if pB == pB else None,
                     "pC": round(pC, 3) if pC == pC else None, "score": round(100 * float(np.mean(comp)), 1) if len(comp) == 3 else None,
-                    "score2": round(100 * float(np.mean(comp[:2])), 1) if len(comp) >= 2 else None}
+                    "score2": round(100 * float(np.mean(comp[:2])), 1) if len(comp) >= 2 else None, "postAll": postAll, "postSim": postSim, "cov": cov}
 json.dump(out, open("villa-good.json", "w"), ensure_ascii=False)
 print("점수 계산", len(out), "건, 점수 3요소 모두", sum(1 for v in out.values() if v["score"] is not None))
