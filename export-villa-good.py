@@ -53,6 +53,12 @@ for x in cases.values():
             ids = ids[m]
         if len(ids) >= 30: nb = ids; Rv = R; break
     if nb is None: continue
+    # 2026-12-02 2판 시험: 반경 500m·1km 24개월 거래 수(30건 미만이어도 셈) - 생활권 거래의 절대 규모
+    def _cnt(R_):
+        ii = np.array(tree.query_ball_point([x["lat"] * 111.0, x["lon"] * KM], R_), int)
+        if not len(ii): return 0
+        mm = (Gday[ii] >= np.datetime64(lo)) & (Gday[ii] < np.datetime64(cutd)); return int(mm.sum())
+    n500 = _cnt(0.5); n1000 = _cnt(1.0)
     sz = Gsz[nb]; pr = Gpr[nb]; by = Gby[nb]
     szg = np.quantile(sz, np.linspace(0.05, 0.95, 19)); prg = np.quantile(pr, np.linspace(0.05, 0.95, 19))
     shA, pA = share_ratio(sz, float(x["area"]), tol_abs=7.5, grid=szg)
@@ -73,6 +79,6 @@ for x in cases.values():
     comp = [v for v in (pA, pB, pC) if v == v]
     out[x["id"]] = {"n": int(len(nb)), "R": Rv, "shA": round(shA, 4), "pA": round(pA, 3) if pA == pA else None, "shB": round(shB, 4), "pB": round(pB, 3) if pB == pB else None,
                     "pC": round(pC, 3) if pC == pC else None, "score": round(100 * float(np.mean(comp)), 1) if len(comp) == 3 else None,
-                    "score2": round(100 * float(np.mean(comp[:2])), 1) if len(comp) >= 2 else None, "postAll": postAll, "postSim": postSim, "cov": cov}
+                    "score2": round(100 * float(np.mean(comp[:2])), 1) if len(comp) >= 2 else None, "postAll": postAll, "postSim": postSim, "cov": cov, "n500": n500, "n1000": n1000}
 json.dump(out, open("villa-good.json", "w"), ensure_ascii=False)
 print("점수 계산", len(out), "건, 점수 3요소 모두", sum(1 for v in out.values() if v["score"] is not None))
