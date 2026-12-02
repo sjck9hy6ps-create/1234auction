@@ -279,7 +279,11 @@ try {
     console.log(`캐시 데우기 ${okN}/${rows.length}`);
   }
 } catch (e) { console.log('캐시 데우기 실패(무시):', String(e).slice(0, 120)); }
-if (villa && Object.keys(villa.ve || {}).length >= 50) {
+/* 2026-12-02: 빌라 저장본이 반쪽(생활권 52건·판정 372건)으로 올라가 목록이 비던 사고 → 생활권(liq)·판정(ev)이 예상매도가(ve)의 90% 미만이면 올리지 않고 이전 저장본을 그대로 둠 */
+const villaVeN = villa ? Object.keys(villa.ve || {}).length : 0, villaLiqN = villa ? Object.keys(villa.liq || {}).length : 0, villaEvN = villa && villa.ev ? Object.keys(villa.ev).length : 0;
+const villaFull = villaVeN >= 50 && villaLiqN >= 0.9 * villaVeN && villaEvN >= 0.9 * villaVeN;
+if (villaVeN >= 50 && !villaFull) console.log(`⚠️ 빌라 계산이 덜 끝나 올리지 않음(예상매도가 ${villaVeN} · 생활권 ${villaLiqN} · 판정 ${villaEvN}) - 이전 저장본 유지`);
+if (villa && villaFull) {
   const vids = Object.keys(villa.ve), VC = 100, vrows = [];
   for (let i = 0; i * VC < vids.length; i++) {
     const part = { ve: {}, liq: {}, hs: {}, ev: {}, rc: {} };
