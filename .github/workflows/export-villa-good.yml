@@ -1,0 +1,50 @@
+name: 빌라 생활권 좋은 집 점수 시험
+on:
+  workflow_dispatch:
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy requests scipy scikit-learn
+      - uses: actions/download-artifact@v4
+        with:
+          name: villa-cases-asof
+          path: vca-1
+          run-id: '46249631913'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: villa-cases-asof
+          path: vca-2
+          run-id: '46249635034'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: villa-cases-asof
+          path: vca-3
+          run-id: '46249638184'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: villa-cases-asof
+          path: vca-4
+          run-id: '46249641304'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PYTHONUNBUFFERED: '1'
+        run: python export-villa-good.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: villa-good
+          path: villa-good.json
