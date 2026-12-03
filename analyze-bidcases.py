@@ -3665,6 +3665,57 @@ def rec_feasible_view(X):
     return out
 
 
+def villa_scorecard():
+    """2026-12-03(사용자: 성적표에 빌라 탭) - 낙찰사례(다세대·연립)와 입찰 전 저장본(predHist)을 (사건번호, 시군구)+감정가+최저가로 맞춰 따로 채점.
+    예상 낙찰가(win)는 처음부터 빌라 탭 값이라 전부 채점, 추천가·후보는 저장 오류를 고친 뒤(vv=2) 값만."""
+    bc = requests.get(f"{SITE_URL}/api/auction?kind=bidCases", timeout=300).json()
+    au = requests.get(f"{SITE_URL}/api/auction", timeout=300).json()
+    amap = {(norm_case(x.get("caseNo")), region_norm(x.get("addr"))): x for x in au if isinstance(x, dict) and x.get("caseNo") and not x.get("isBacktest")}
+    rows = []
+    for c in bc:
+        pt = str(c.get("propertyType") or "")
+        if not (("다세대" in pt) or ("연립" in pt) or ("빌라" in pt)) or not c.get("finalBidPrice") or not c.get("saleDate"):
+            continue
+        reg = region_norm(c.get("addrJibun"))
+        x = amap.get((norm_case(c.get("caseNo")), reg))
+        if not x or not amt_ok(x, (c.get("appraisalPrice") or 0) / 1e4):
+            continue
+        sale = int(str(c["saleDate"]).replace("-", "")[:8])
+        sn = pick_snap(x, sale)
+        if not sn or not sn.get("win") or sn.get("type") not in (None, "villa"):
+            continue
+        actual = c["finalBidPrice"] / 1e4; mb = (c.get("minBidPrice") or 0) / 1e4
+        if sn.get("minBid") and mb and abs(float(sn["minBid"]) / mb - 1) > 0.02:
+            continue
+        rows.append({"case": c.get("caseNo"), "name": c.get("buildingName") or x.get("name") or "", "region": reg or "", "sale": sale, "actual": actual, "win": float(sn["win"]),
+                     "fails": sn.get("fails"), "vv": sn.get("vv"), "rec": sn.get("recBid"), "go": sn.get("go"), "watch": sn.get("watch")})
+    if not rows:
+        return {"n": 0}
+    X = pd.DataFrame(rows)
+    X["err"] = X["win"] / X["actual"] - 1
+    def st(G, lab):
+        return {"label": lab, "n": int(len(G)), "medAbsErrPct": round(float(G["err"].abs().median()) * 100, 1), "biasPct": round(float(G["err"].median()) * 100, 1),
+                "within10Pct": round(float((G["err"].abs() <= .1).mean()) * 100, 1), "winAtPredPct": round(float((G["actual"] <= G["win"]).mean()) * 100, 1)}
+    seg = X["region"].map(lambda r: "서울" if r.startswith("서울") else ("인천" if r.startswith("인천") else ("경기" if r.startswith("경기") else "그 밖")))
+    fl = X["fails"].map(lambda v: "유찰 모름" if v is None or v != v else ("신건" if v == 0 else ("유찰 1회" if v == 1 else ("유찰 2회" if v == 2 else "유찰 3회+"))))
+    def wk(v):
+        d = datetime.strptime(str(int(v)), "%Y%m%d"); return (d - timedelta(days=d.weekday())).strftime("%m/%d~")
+    X["wk"] = X["sale"].map(wk); X = X.sort_values("sale")
+    out = {"n": int(len(X)), "from": str(int(X["sale"].min())), "to": str(int(X["sale"].max())), "all": st(X, "전체"),
+           "byRegion": [st(G, k) for k, G in X.groupby(seg) if len(G) >= 5], "byFails": [st(G, k) for k, G in X.groupby(fl) if len(G) >= 5],
+           "weeks": [st(G, k) for k, G in X.groupby("wk", sort=False) if len(G) >= 5]}
+    R = X[(X["vv"] == 2) & X["rec"].notna() & (X["rec"] > 0)]
+    rec = {"n": int(len(R))}
+    if len(R):
+        def rr(G, lab):
+            return {"label": lab, "n": int(len(G)), "recWonPct": round(float((G["actual"] <= G["rec"]).mean()) * 100, 1), "ratioMed": round(float((G["actual"] / G["rec"]).median()), 3)} if len(G) else None
+        rec["rows"] = [v for v in (rr(R, "전체"), rr(R[R["go"] == True], "🚶 임장 후보"), rr(R[R["watch"] == True], "🤝 양보 후보"), rr(R[(R["go"] != True) & (R["watch"] != True)], "패스")) if v]
+    out["rec"] = rec
+    out["items"] = [{"case": r.case, "name": r.name_ if hasattr(r, "name_") else None, "region": r.region, "sale": int(r.sale), "win": round(r.win), "actual": round(r.actual), "errPct": round(float(r.err) * 100, 1)}
+                    for r in X.rename(columns={"name": "name_"}).sort_values("sale", ascending=False).head(60).itertuples()]
+    return out
+
+
 def scorecard(D, amap, max_lag=None):
     """2026-10-09 추천가 성적표 - 지금까지 저장된 예측(입찰 전) 전체를 실제 낙찰 결과와 비교(주 단위가 아니라 누적).
     낙찰 가능성 구간별 '예측 vs 실제 낙찰 비율', 추천가 대비 실제 낙찰가, 낙찰가 예측 오차"""
@@ -4133,6 +4184,8 @@ def weekly_report(R, now_dt, now_iso):
         print("  낙찰자 마진 건너뜀:", e)
     try:
         out["scorecard"] = scorecard(D, amap)
+        try: out["scorecardVilla"] = villa_scorecard()
+        except Exception as e: print("  빌라 성적표 건너뜀:", e)
         try:   # 2026-11-18(사용자: 입찰 전날 계산한 값과 낙찰 결과를 비교해야 정확한 성적표) 입찰 전날·당일 저장분만 따로 채점(보정 학습은 위 전체 표본으로 계속)
             _sc1 = scorecard(D, amap, max_lag=1); _sc1["maxLag"] = 1; _sc1["allN"] = out["scorecard"].get("n"); out["scorecardStrict"] = _sc1
             print("  입찰 전날·당일 저장분 성적표:", {k: v for k, v in _sc1.items() if k in ("n", "allN", "recWonPct", "winPredN", "winPredMedAbsErrPct")})
