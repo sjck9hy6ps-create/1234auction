@@ -21723,6 +21723,7 @@ function winbidProbRaw(wb, bid) {
 }
 /* 2026-11-18(사용자: 예상 낙찰가는 물건마다 개별 판단인데 '중앙값'이라는 설명이 이해가 안 됨, 범위도 같이) 이 물건의 낙찰가 범위 - 모델이 과거 낙찰에서 얼마나 빗나갔는지(오차 분포, 낙찰 가능성 계산과 같은 분포)로 만든
    절반(50%) 범위와 80% 범위. 신건은 최저가 미만으로 낙찰될 수 없어 아래쪽을 최저가에 맞춤 */
+var APT_WIN_Q50 = [[-0.051, 0.033], [-0.073, 0.074], [-0.218, 0.087]];   // 유찰 0~1 / 2 / 3회 이상 (2026-05-31~11-27)
 function winbidRangeFor(wb, row) {
     try {
         if (!wb || wb.pred == null || !wb.est || !winbidModel || !winbidModel.resQ) return null;
@@ -21732,7 +21733,11 @@ function winbidRangeFor(wb, row) {
         var at = function(k) { return Math.round(wb.est * Math.exp(wb.pred + q[k - 1])); };
         var minB = row && row.fails === 0 && row.minBid ? row.minBid : 0;
         var cl = function(v) { return minB && v < minB ? minB : v; };
-        return { p25: cl(at(25)), p75: cl(at(75)), p10: cl(at(10)), p90: cl(at(90)), p5: cl(at(5)), p95: cl(at(95)), mid: Math.round(wb.price), src: src, lowPct: Math.round((Math.exp(q[24]) - 1) * 1000) / 10, highPct: Math.round((Math.exp(q[74]) - 1) * 1000) / 10 };
+        /* 2026-12-03(사용자 승인: 구간 좁히기): 가운데 50% 구간(하한·상한)만 최근 180일 아파트 낙찰 5,964건의 (실제÷예상 낙찰가) 25·75% 지점(유찰 단계별)으로 다시 맞춤 - 시간 순서 검증(저장 예측 1,476건): 아래 25·안 49·위 26%,
+           폭 11.3%→8.5% (이전 구간은 안 54%·위 17%로 필요보다 넓었음). 예상 낙찰가·추천가·확률·p10/p90은 안 바뀜 */
+        var gq = APT_WIN_Q50[row && row.fails >= 3 ? 2 : (row && row.fails === 2 ? 1 : 0)], lo25 = cl(Math.round(wb.price * (1 + gq[0]))), hi75 = cl(Math.round(wb.price * (1 + gq[1])));
+        if (hi75 < lo25) hi75 = lo25;
+        return { p25: lo25, p75: hi75, p10: cl(at(10)), p90: cl(at(90)), p5: cl(at(5)), p95: cl(at(95)), mid: Math.round(wb.price), src: src, lowPct: Math.round(gq[0] * 1000) / 10, highPct: Math.round(gq[1] * 1000) / 10 };
     } catch (e) { return null; }
 }
 /* 🎯 예상 낙찰가 신뢰도·구간 표시 (2026-11-24, 사용자 승인: 물건별 신뢰도와 구간을 보기 좋게)
