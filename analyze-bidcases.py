@@ -3665,6 +3665,77 @@ def rec_feasible_view(X):
     return out
 
 
+def range_scorecard():
+    """2026-12-03(사용자: 낙찰 구간 성적표) - 화면의 예상 낙찰가 구간(과거 낙찰의 가운데 50%)에 실제 낙찰가가 들어왔는지. 입찰 전날·당일 저장본만.
+    정확하면 아래 25% · 안 50% · 위 25%. 아파트 구간 = 저장한 rg, 없으면 저장한 예상 낙찰가에 낙찰가 모델의 25·75% 분포, 빌라 = 앱의 VILLA_WIN_Q(유찰 단계별)"""
+    M = requests.get(f"{SITE_URL}/api/data-coverage?mode=winbid&x={int(time.time())}", timeout=60).json()
+    q, qb = M["resQ"], M.get("resQB")
+    bc = requests.get(f"{SITE_URL}/api/auction?kind=bidCases", timeout=300).json()
+    au = requests.get(f"{SITE_URL}/api/auction", timeout=300).json()
+    amap = {(norm_case(x.get("caseNo")), region_norm(x.get("addr"))): x for x in au if isinstance(x, dict) and x.get("caseNo") and not x.get("isBacktest")}
+    VQ = {"high": (-0.109, 0.059), "mid": (-0.141, 0.030), "low": (-0.177, 0.008)}   # index.html VILLA_WIN_Q와 같게
+    rows = []
+    for c in bc:
+        pt = str(c.get("propertyType") or "")
+        typ = "apt" if "아파트" in pt else ("villa" if ("다세대" in pt or "연립" in pt or "빌라" in pt) else None)
+        if not typ or not c.get("finalBidPrice") or not c.get("saleDate"):
+            continue
+        reg = region_norm(c.get("addrJibun")); x = amap.get((norm_case(c.get("caseNo")), reg))
+        if not x or not amt_ok(x, (c.get("appraisalPrice") or 0) / 1e4):
+            continue
+        sale = int(str(c["saleDate"]).replace("-", "")[:8])
+        h = pick_snap(x, sale, max_lag=1)
+        if not h or not h.get("win"):
+            continue
+        if (typ == "apt" and h.get("type") not in (None, "apt")) or (typ == "villa" and h.get("type") != "villa"):
+            continue
+        act = c["finalBidPrice"] / 1e4; mb = (c.get("minBidPrice") or 0) / 1e4
+        if h.get("minBid") and mb and abs(float(h["minBid"]) / mb - 1) > 0.02:
+            continue
+        win = float(h["win"]); f = h.get("fails")
+        if typ == "apt":
+            rg = h.get("rg")
+            if isinstance(rg, list) and len(rg) == 2 and rg[0] and rg[1]:
+                lo, hi = float(rg[0]), float(rg[1])
+            else:
+                if not h.get("sale"):
+                    continue
+                qq = q
+                if qb and qb.get("use") and qb.get("edges") and qb.get("q"):
+                    rt = win / float(h["sale"]); i = 0
+                    while i < len(qb["edges"]) and rt >= qb["edges"][i]: i += 1
+                    if i < len(qb["q"]) and len(qb["q"][i]) == 99: qq = qb["q"][i]
+                lo, hi = win * math.exp(qq[24]), win * math.exp(qq[74])
+                if f == 0 and h.get("minBid") and lo < h["minBid"]: lo = float(h["minBid"])
+        else:
+            lvl = "low" if (f or 0) >= 4 else ("mid" if f == 3 else "high")
+            lo, hi = win * (1 + VQ[lvl][0]), win * (1 + VQ[lvl][1])
+            if h.get("minBid") and lo < h["minBid"]: lo = float(h["minBid"])
+            if hi < lo * 1.02: hi = lo * 1.02
+        rows.append({"typ": typ, "act": act, "win": win, "lo": lo, "hi": hi, "f": f, "reg": reg or "", "go": bool(h.get("go")) if (typ == "apt" or h.get("vv") == 2) else False, "sale": sale})
+    def st(G, lab):
+        a, lo, hi, w = (np.array([r[k] for r in G], float) for k in ("act", "lo", "hi", "win"))
+        pc = lambda m: round(float(np.mean(m)) * 100, 1)
+        return {"label": lab, "n": len(G), "belowPct": pc(a < lo), "inPct": pc((a >= lo) & (a <= hi)), "abovePct": pc(a > hi), "widthPct": round(float(np.median((hi - lo) / w)) * 100, 1),
+                "winLoPct": pc(a <= lo), "winPredPct": pc(a <= w), "winHiPct": pc(a <= hi), "biasPct": round(float(np.median(a / w - 1)) * 100, 1)}
+    out = {}
+    for typ in ("apt", "villa"):
+        R = [r for r in rows if r["typ"] == typ]
+        if not R:
+            out[typ] = {"n": 0}; continue
+        seg = lambda g: "서울" if g.startswith("서울") else (("경기·인천" if g.startswith(("경기", "인천")) else "지방") if typ == "apt" else ("인천" if g.startswith("인천") else ("경기" if g.startswith("경기") else "그 밖")))
+        groups = lambda key: [st(G, k) for k, G in sorted({k: [r for r in R if key(r) == k] for k in {key(r) for r in R}}.items()) if len(G) >= 10]
+        def wk(r):
+            d = datetime.strptime(str(r["sale"]), "%Y%m%d"); return (d - timedelta(days=d.weekday())).strftime("%m/%d~")
+        fl = lambda r: "유찰 모름" if r["f"] is None else ("신건" if r["f"] == 0 else ("유찰 1회" if r["f"] == 1 else ("유찰 2회" if r["f"] == 2 else "유찰 3회+")))
+        o = {"n": len(R), "from": str(min(r["sale"] for r in R)), "to": str(max(r["sale"] for r in R)), "all": st(R, "전체"),
+             "byRegion": groups(lambda r: seg(r["reg"])), "byFails": groups(fl), "weeks": groups(wk)}
+        G = [r for r in R if r["go"]]
+        if len(G) >= 10: o["cand"] = st(G, "🚶 임장 후보")
+        out[typ] = o
+    return out
+
+
 def villa_scorecard():
     """2026-12-03(사용자: 성적표에 빌라 탭) - 낙찰사례(다세대·연립)와 입찰 전 저장본(predHist)을 (사건번호, 시군구)+감정가+최저가로 맞춰 따로 채점.
     예상 낙찰가(win)는 처음부터 빌라 탭 값이라 전부 채점, 추천가·후보는 저장 오류를 고친 뒤(vv=2) 값만."""
@@ -4186,6 +4257,8 @@ def weekly_report(R, now_dt, now_iso):
         out["scorecard"] = scorecard(D, amap)
         try: out["scorecardVilla"] = villa_scorecard()
         except Exception as e: print("  빌라 성적표 건너뜀:", e)
+        try: out["rangeScore"] = range_scorecard()
+        except Exception as e: print("  낙찰 구간 성적표 건너뜀:", e)
         try:   # 2026-11-18(사용자: 입찰 전날 계산한 값과 낙찰 결과를 비교해야 정확한 성적표) 입찰 전날·당일 저장분만 따로 채점(보정 학습은 위 전체 표본으로 계속)
             _sc1 = scorecard(D, amap, max_lag=1); _sc1["maxLag"] = 1; _sc1["allN"] = out["scorecard"].get("n"); out["scorecardStrict"] = _sc1
             print("  입찰 전날·당일 저장분 성적표:", {k: v for k, v in _sc1.items() if k in ("n", "allN", "recWonPct", "winPredN", "winPredMedAbsErrPct")})

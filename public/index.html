@@ -32748,9 +32748,22 @@ function wrRenderFeasible(rf) {
     return h + '<div class="pn-muted">낙찰가 vs 추천가 = 실제 낙찰가가 저장한 추천가보다 몇 % 높았나(중앙값). 0%보다 크면 추천가로는 못 이겼다는 뜻이에요.</div></div>';
 }
 /* 🏘️ 빌라 성적표(2026-12-03, 사용자: 빌라 탭 추가) - 성적표를 아파트/빌라로 나눠 봄. 빌라는 낙찰사례(다세대·연립)와 입찰 전 저장본을 맞춰 서버가 계산(scorecardVilla). 추천가·후보는 2026-12-03부터 저장한 값만(이전 저장본은 값이 잘못 기록됨) */
-function wrScoreSwitchHtml(apt, villa) {
+/* 📏 낙찰 구간 성적표(2026-12-03, 사용자 요청) - 화면의 예상 낙찰가 구간(진한 막대 = 과거 낙찰의 가운데 50%)에 실제 낙찰가가 들어왔는지. 정확하면 아래 25% · 안 50% · 위 25% */
+function wrRenderRange(v) {
+    if (!v || !v.n) return '';
+    var d = function(x) { return x == null ? '-' : x + '%'; };
+    var warn = function(t) { return t.n >= 30 && (t.inPct < 40 || t.belowPct > 40 || t.abovePct > 40); };
+    var row = function(t) { return '<tr><td>' + t.label + (warn(t) ? ' <b style="color:#b91c1c;">⚠️</b>' : '') + '</td><td class="r">' + t.n + '</td><td class="r">' + d(t.belowPct) + '</td><td class="r"><b>' + d(t.inPct) + '</b></td><td class="r">' + d(t.abovePct) + '</td><td class="r">' + d(t.widthPct) + '</td><td class="r">' + d(t.winLoPct) + ' · ' + d(t.winPredPct) + ' · ' + d(t.winHiPct) + '</td><td class="r">' + (t.biasPct > 0 ? '+' : '') + d(t.biasPct) + '</td></tr>'; };
+    var head = '<thead><tr><th>구분</th><th class="r">건수</th><th class="r">구간 아래<br>(목표 25%)</th><th class="r">구간 안<br>(목표 50%)</th><th class="r">구간 위<br>(목표 25%)</th><th class="r">구간 폭</th><th class="r">낙찰 비율<br>하한 · 예상가 · 상한</th><th class="r">실제가<br>예상 대비</th></tr></thead>';
+    var tb = function(L) { return '<table class="pn-table">' + head + '<tbody>' + L.map(row).join('') + '</tbody></table>'; };
+    var h = '<div class="wr-sec"><b>📏 낙찰 구간 성적표</b> <span class="pn-muted">입찰 전날·당일 저장한 예상 낙찰가 구간 · ' + v.from + ' ~ ' + v.to + ' · ' + v.n + '건</span>'
+        + tb([v.all].concat(v.cand ? [v.cand] : [], v.byRegion || [], v.byFails || []));
+    if ((v.weeks || []).length) h += '<details style="margin-top:6px;"><summary><b>주별 보기</b></summary>' + tb(v.weeks) + '</details>';
+    return h + '<div class="pn-muted">구간 아래 = 실제 낙찰가가 하한보다 낮음(예상이 높았음), 구간 위 = 상한보다 높음. ⚠️ = 30건 이상인데 구간 안이 40% 미만이거나 한쪽이 40%를 넘는 곳. \'실제가 예상 대비\'는 실제 낙찰가÷예상 낙찰가의 중앙값(−면 예상이 높았음).</div></div>';
+}
+function wrScoreSwitchHtml(apt, villa, rng) {
     return '<div style="padding:4px 0 8px;"><button class="bb-tab on" id="wr-sc-btn-apt" onclick="wrScorePick(\'apt\')">🏢 아파트</button> <button class="bb-tab" id="wr-sc-btn-villa" onclick="wrScorePick(\'villa\')">🏘️ 빌라</button></div>'
-        + '<div id="wr-sc-apt">' + wrRenderScore(apt) + '</div><div id="wr-sc-villa" style="display:none;">' + wrRenderVillaScore(villa) + '</div>';
+        + '<div id="wr-sc-apt">' + wrRenderRange(rng && rng.apt) + wrRenderScore(apt) + '</div><div id="wr-sc-villa" style="display:none;">' + wrRenderRange(rng && rng.villa) + wrRenderVillaScore(villa) + '</div>';
 }
 function wrScorePick(k) { ['apt', 'villa'].forEach(function(x) { var el = document.getElementById('wr-sc-' + x), b = document.getElementById('wr-sc-btn-' + x); if (el) el.style.display = x === k ? '' : 'none'; if (b) b.classList.toggle('on', x === k); }); }
 function wrRenderVillaScore(v) {
@@ -33058,7 +33071,7 @@ function openWeeklyReport(week) {
                 + '<div class="pn-muted">호수를 몰라 옆집 거래일 수 있어요(우연 수준 약 7%). 참고용 지표예요.</div></div>';
         }
         b.innerHTML = '<div class="wr-tabs"><button id="wr-tb-now" class="on" onclick="wrTab(\'now\')">이번 리포트</button><button id="wr-tb-score" onclick="wrTab(\'score\')">📈 추천가 성적표(누적)</button><button id="wr-tb-wsc" onclick="wrTab(\'wsc\')">🎲 예상 낙찰가 성적표</button><button id="wr-tb-hist" onclick="wrTab(\'hist\')">🗂️ 지난 리포트</button><button id="wr-tb-chg" onclick="wrTab(\'chg\');wrLoadChg()">🔄 이번 주 변동</button><button id="wr-tb-bv" onclick="wrTab(\'bv\');wrLoadBv()">🔬 입찰 경쟁 검증</button><button id="wr-tb-pl" onclick="wrTab(\'pl\');wrLoadPl()">🛠 파이프라인</button></div>'
-            + '<div id="wr-t-now">' + h + '</div><div id="wr-t-score" style="display:none;">' + wrScoreSwitchHtml(wrPickScore(d), d.scorecardVilla) + '</div><div id="wr-t-wsc" style="display:none;">' + wrRenderWinScore(d.winScore, wrPickScore(d) && wrPickScore(d).winSaved) + '</div><div id="wr-t-hist" style="display:none;"><div class="pn-muted">불러오는 중…</div></div><div id="wr-t-chg" style="display:none;"><div class="pn-muted">불러오는 중…</div></div><div id="wr-t-bv" style="display:none;"><div class="pn-muted">불러오는 중…</div></div><div id="wr-t-pl" style="display:none;"><div class="pn-muted">불러오는 중…</div></div>';
+            + '<div id="wr-t-now">' + h + '</div><div id="wr-t-score" style="display:none;">' + wrScoreSwitchHtml(wrPickScore(d), d.scorecardVilla, d.rangeScore) + '</div><div id="wr-t-wsc" style="display:none;">' + wrRenderWinScore(d.winScore, wrPickScore(d) && wrPickScore(d).winSaved) + '</div><div id="wr-t-hist" style="display:none;"><div class="pn-muted">불러오는 중…</div></div><div id="wr-t-chg" style="display:none;"><div class="pn-muted">불러오는 중…</div></div><div id="wr-t-bv" style="display:none;"><div class="pn-muted">불러오는 중…</div></div><div id="wr-t-pl" style="display:none;"><div class="pn-muted">불러오는 중…</div></div>';
         fetch('/api/data-coverage?mode=weeklyHistory').then(function(r) { return r.json(); }).then(function(hd) {
             var el = document.getElementById('wr-t-hist'); if (el) el.innerHTML = wrRenderHistory((hd && hd.items) || [], week || d.windowTo);
         }).catch(function() { var el = document.getElementById('wr-t-hist'); if (el) el.innerHTML = '<div class="pn-muted">목록을 불러오지 못했어요.</div>'; });
