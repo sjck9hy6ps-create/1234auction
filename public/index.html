@@ -4526,8 +4526,15 @@ function villaMarginPlan(row, ve, title) {
    수도권 빌라 교차 시간 검증 3구간: 점 오차 12.9→11.1%, ±10% 이내 41→46%, 같은 포함률에서 하위 25% 여유폭 10.4→9.4%. 건물 거래 3건 이상 단계는 검증에서 이득이 없어 기존 값 그대로(서버가 값을 안 보냄). 10일 넘은 값은 쓰지 않음. */
 var villaStack = null;
 (function() { fetch('/api/data-coverage?mode=villaStack').then(function(r) { return r.json(); }).then(function(d) { if (d && d.rows && d.generatedAt && Date.now() - Date.parse(d.generatedAt) < 10 * 86400000) villaStack = d; }).catch(function() {}); })();
-var villaWinModel = null;
-(function() { Promise.all([fetch('/villa-winbid.json').then(function(r) { return r.json(); }), loadWinbidCorr()]).then(function(pair) { var d = pair[0]; if (d && d.eff && d.resQ) { d.corrTable = pair[1].villa; villaWinModel = d; } }).catch(function() {}); })();
+var villaWinModel = null, villaWbAdj = null;
+(function() { Promise.all([fetch('/villa-winbid.json').then(function(r) { return r.json(); }), loadWinbidCorr(), fetch('/villa-wb-adj.json').then(function(r) { return r.ok ? r.json() : null; }).catch(function() { return null; })]).then(function(pair) { var d = pair[0]; if (d && d.eff && d.resQ) { d.corrTable = pair[1].villa; villaWbAdj = pair[2] && pair[2].trees ? pair[2] : null; villaWinModel = d; } }).catch(function() {}); })();
+/* 🧮 빌라 예상 낙찰가 물건별 보정(2026-12-03, 사용자 승인): 낙찰사례 5,619건으로 학습한 작은 나무 모델이 '실제 낙찰가 ÷ 지금 예상 낙찰가'를 물건 조건(유찰·최저가/시세·예상가/시세·시세·하위10%·면적·준공·층·시도·월)으로 맞춰 곱함.
+   검증: 시간 순서 최근 3·6·9개월 오차 8.31→7.66·8.50→8.27·8.61→8.07%, 앱이 실제 저장한 예측(11/10 이후 570건) 8.09→7.52%·쏠림 +2.3→+0.2%. 모델 파일(villa-wb-adj.json)은 수동 갱신 */
+function villaWbAdjOf(X) {
+    var J = villaWbAdj; if (!J) return 0; var s = J.base;
+    for (var i = 0; i < J.trees.length; i++) { var t = J.trees[i], n = t[0]; while (!n[5]) { var v = X[n[0]], left = (v !== v) ? n[4] === 1 : v <= n[1]; n = t[left ? n[2] : n[3]]; } s += n[6]; }
+    return s;
+}
 function villaRegionLabel(addr) {
     var t = String(addr || '').trim().split(/\s+/); if (t.length < 2) return null;
     var sd = { '서울특별시': '서울', '서울': '서울', '인천광역시': '인천', '인천': '인천', '경기도': '경기', '경기': '경기' }[t[0]]; if (!sd) return null;
@@ -4560,8 +4567,14 @@ function villaWinbid(row, ve, title) {
     var vcorr = null;  // 자동 보정(지역×유찰): 키 예) '서울|신건', '경기|2회+ 유찰'
     if (m.corrTable) { var rg0 = String(keys.region || '').split(' ')[0], fl0 = keys.fails === '0' ? '신건' : (keys.fails === '1' ? '1회 유찰' : '2회+ 유찰'), cv2 = m.corrTable[rg0 + '|' + fl0]; if (typeof cv2 === 'number') { vcorr = cv2; pred += cv2 / 100; } }
     /* 2026-11-15(사용자 승인): 낙찰가는 이번 회차 최저가보다 낮을 수 없음 - 최저가가 시세보다 높은 물건은 모델이 학습 사례가 거의 없어 최저가 아래 값(예: 성산사랑마을 1억 9,309만 < 최저가 2억 2,000만)을 냈음 → 최저가로 맞춤 */
+    var adjPct = null;
+    if (villaWbAdj) {
+        var fl0n = villaFailsFromRatio(row.minBid, parseFloat(a.appraisal) || 0), skA = villaStack && villaStack.rows && row.id != null ? villaStack.rows[String(row.id)] : null, addr = String(a.addr || '');
+        var X = [fl0n === '?' ? -1 : +fl0n, Math.log(row.minBid / ve.est), pred, Math.log(ve.est), skA && skA.l10 ? skA.l10 / ve.est : NaN, area || NaN, yr || NaN, isNaN(f) ? NaN : f, /^서울/.test(addr) ? 0 : (/^인천/.test(addr) ? 1 : 2), mm];
+        var d = villaWbAdjOf(X); if (isFinite(d)) { pred += d; adjPct = Math.round((Math.exp(d) - 1) * 1000) / 10; }
+    }
     var floored = false, pmin = Math.log(row.minBid / ve.est); if (isFinite(pmin) && pred < pmin) { pred = pmin; floored = true; }
-    return { pred: pred, price: Math.round(ve.est * Math.exp(pred)), est: ve.est, corrPct: vcorr, floored: floored };
+    return { pred: pred, price: Math.round(ve.est * Math.exp(pred)), est: ve.est, corrPct: vcorr, adjPct: adjPct, floored: floored };
 }
 function villaProbAt(wb, bid) {
     if (!wb || !bid) return null; var q = villaWinModel.resQ, thr = Math.log(bid / wb.est) - wb.pred;
@@ -5383,7 +5396,7 @@ function villaEval(row) {
     var st = hsBld[row.id] || {}, t = st.info && st.info.title, lawd = bidBoardLawdOf(row.a);
     var vc = villaVeCache[row.id], vcOk = vc && vc.sig === villaVeSig(row.a);
     var lq = villaLiqFinal ? villaLiqCache[row.id] : null;
-    var sig = ['m12', vcOk ? 1 : 0, lq ? 1 + lq.r500.a6 : 0, lq && lq.sp != null ? (lq.sp >= VILLA_SPREAD_MAX ? 2 : 1) : 0, t ? 1 : 0, villaWinModel ? 1 : 0, row.minBid, row.a.floor, row.a.pyung, row.a.buildYear || '', row.a.bidDate || '', row.a.appraisal || '', st.loading ? 1 : 0, (row.a.listingParse && row.a.listingParse.at) || '', (row.a.listingParse && row.a.listingParse.n) || 0, row.a.repair || '', row.a.assumedDeposit || '', row.a.assumedFixed || '', row.a.assumedPrior || '', row.a.rights ? (row.a.rights.pastedAt || 1) + ':' + (row.a.rights.editedAt || 0) : '', row.a.unpaidMgmtFee || '', row.a.etc || '', 'fx3', villaStack ? villaStack.generatedAt : ''].join('|');
+    var sig = ['m12', vcOk ? 1 : 0, lq ? 1 + lq.r500.a6 : 0, lq && lq.sp != null ? (lq.sp >= VILLA_SPREAD_MAX ? 2 : 1) : 0, t ? 1 : 0, villaWinModel ? 1 : 0, row.minBid, row.a.floor, row.a.pyung, row.a.buildYear || '', row.a.bidDate || '', row.a.appraisal || '', st.loading ? 1 : 0, (row.a.listingParse && row.a.listingParse.at) || '', (row.a.listingParse && row.a.listingParse.n) || 0, row.a.repair || '', row.a.assumedDeposit || '', row.a.assumedFixed || '', row.a.assumedPrior || '', row.a.rights ? (row.a.rights.pastedAt || 1) + ':' + (row.a.rights.editedAt || 0) : '', row.a.unpaidMgmtFee || '', row.a.etc || '', 'fx3wa', villaStack ? villaStack.generatedAt : ''].join('|');
     if (row._vev && row._vev.sig === sig) return row._vev;
     var pe0 = villaEvPend[row.id];
     if (pe0) {
@@ -5392,7 +5405,8 @@ function villaEval(row) {
         var okE = pe0.sig === sig;
         /* 2026-12-02(수정 요청: 빌라 탭을 누르면 판정 계산이 진행됨 - 모든 계산은 새벽에 끝나 있어야 함): 서버 저장본과 식별값이 '빌라 종합 시세 생성 시각'(맨 끝 칸)만 다르면
            (낮에 새 빌라 시세가 나온 뒤 사전 계산이 다시 끝나기 전) 저장본을 그대로 보여 줌 - 어제 이후 시세 차이는 사전 계산이 끝나면 다음 열기에 반영됨. 다른 칸이 다르면(물건 입력·모델 등) 예전처럼 다시 계산 */
-        if (!okE) { var qa = String(pe0.sig).split('|'), qb = String(sig).split('|'); if (qa.length === qb.length && qa.length > 2 && qa.slice(0, -1).join('|') === qb.slice(0, -1).join('|')) okE = true; }
+        /* 2026-12-03: 저장본 허용(보정 모델 도입 전 식별값·시세 생성 시각 차이)은 사용자 화면에서만 - 사전 계산(window.__forceLiq)에선 항상 새로 계산(전에는 사전 계산도 옛 판정을 그대로 다시 저장할 수 있었음) */
+        if (!okE && !window.__forceLiq) { var qa = String(pe0.sig).split('|'), qb = String(sig).split('|'), norm = function(L) { return L.slice(0, -1).map(function(v) { return v === 'fx3wa' ? 'fx3' : v; }).join('|'); }; if (qa.length === qb.length && qa.length > 2 && norm(qa) === norm(qb)) okE = true; }
         if (!okE) { var pa = String(pe0.sig).split('|'), pb = String(sig).split('|'); if (pa.length === pb.length && pa[1] !== pb[1] && pa[1] !== '0' && pa[1] !== '1' && pb[1] !== '0' && pb[1] !== '1') { pa[1] = pb[1]; okE = pa.join('|') === sig; } }
         if (okE) { delete villaEvPend[row.id]; var re0 = Object.assign({}, pe0, { sig: sig, t: t, liq: lq }); row._vev = re0; return re0; }
     }
@@ -21748,7 +21762,7 @@ var WIN_CONF = { high: { t: '신뢰 높음', dots: '●●●', c: '#166534', bg
 var WIN_CONF_TIP = {   /* 2026-11-27 유찰 횟수 기준으로 다시 잰 값(아파트 최근 12개월 as-of 8,800건, 빌라 2026-06~11 1,723건) */
     apt: { high: '과거 같은 조건(유찰 0~1회) 낙찰 약 6,700건: 예상 낙찰가에서 ±5% 안에 55%, ±10% 안에 83%가 들어왔어요(중앙 오차 4.5%).', mid: '과거 같은 조건(유찰 2회) 낙찰 약 1,700건: ±5% 안 37%, ±10% 안 63% (중앙 오차 7.5%).', low: '과거 같은 조건(유찰 3회 이상) 낙찰 약 420건: ±5% 안 19%, ±10% 안 34% (중앙 오차 17%). 한 가격보다 구간으로 보세요.' },
     villa: { high: '과거 같은 조건(유찰 0~2회) 빌라 낙찰 약 1,100건: ±5% 안 31%, ±10% 안 60% (중앙 오차 8.0%).', mid: '과거 같은 조건(유찰 3회) 낙찰 약 520건: ±5% 안 27%, ±10% 안 49% (중앙 오차 10%).', low: '과거 같은 조건(유찰 4회 이상) 낙찰 약 110건: ±5% 안 19%, ±10% 안 42% (중앙 오차 14%). 한 가격보다 구간으로 보세요.' } };
-var VILLA_WIN_Q = { high: [-0.109, 0.059], mid: [-0.141, 0.030], low: [-0.177, 0.008] };   // 2026-11-27 유찰 횟수 구간별 (실제÷예상 낙찰가 −1) 25·75% 지점
+var VILLA_WIN_Q = { high: [-0.051, 0.067], mid: [-0.080, 0.081], low: [-0.087, 0.111] };   // 2026-12-03 물건별 보정 뒤 잔차의 25·75% (유찰 0~2/3/4회+)
 function winConfLevel(type, fails, ratio) {
     /* 2026-11-27(사용자 지시): 최저가÷시세 대신 유찰 횟수만 - 아파트 0~1 high·2 mid·3+ low, 빌라 0~2 high·3 mid·4+ low */
     if (fails == null || isNaN(fails)) return null;

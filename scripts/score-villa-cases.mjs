@@ -66,6 +66,7 @@ async function startPage() {   // 가상 브라우저를 띄워 앱 계산 함�
   await page.evaluate(([as, model]) => {   // 내 자산·낙찰가 모델 주입(사전 학습본)
     myAssets = { loaded: true, items: (as || []).filter((x) => x && x.id !== 'profile'), profile: ((as || []).filter((x) => x && x.id === 'profile')[0]) || null };
     villaWinModel = model;
+    villaWbAdj = null;   // 2026-12-03: 채점·보정 학습 자료는 보정 전 예상 낙찰가 기준
   }, [assets, pre]);
 }
 async function startWithRetry() {

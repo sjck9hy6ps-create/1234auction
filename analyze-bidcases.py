@@ -3673,7 +3673,7 @@ def range_scorecard():
     bc = requests.get(f"{SITE_URL}/api/auction?kind=bidCases", timeout=300).json()
     au = requests.get(f"{SITE_URL}/api/auction", timeout=300).json()
     amap = {(norm_case(x.get("caseNo")), region_norm(x.get("addr"))): x for x in au if isinstance(x, dict) and x.get("caseNo") and not x.get("isBacktest")}
-    VQ = {"high": (-0.109, 0.059), "mid": (-0.141, 0.030), "low": (-0.177, 0.008)}   # index.html VILLA_WIN_Q와 같게
+    VQ = {"high": (-0.051, 0.067), "mid": (-0.080, 0.081), "low": (-0.087, 0.111)}   # index.html VILLA_WIN_Q와 같게
     rows = []
     for c in bc:
         pt = str(c.get("propertyType") or "")
