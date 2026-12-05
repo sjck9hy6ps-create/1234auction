@@ -2356,10 +2356,10 @@ function momentumBuckets(type) {
 // 원본 거래 목록을 그대로 보여줌 - "왜 이 구간 평단가가 이렇게 나왔는지" 근거자료
 // 확인용. 범위가 (region,dong,40~60일)로 좁아서 가볍고 빠름. 신규 서버리스 함수를
 // 새로 만들지 않고 기존 mode 분기 방식 그대로 씀.
-// 2026-12-05(사용자: 앱의 모든 값 기준 통일): 시세에 쓰는 매매는 직거래·해제 제외(해제 칸은 아파트 표에만 있음)
-function priceBasis(q, table) {
+// 2026-12-05(사용자: 앱의 모든 값 기준 통일): 시세에 쓰는 매매는 직거래·해제 제외
+function priceBasis(q) {
   q = q.or('dealing_type.is.null,dealing_type.neq.직거래');
-  return table === 'house_trades' ? q.or('cdeal_type.is.null,cdeal_type.eq.') : q;
+  return q.or('cdeal_type.is.null,cdeal_type.eq.');
 }
 async function getBucketDetailRows(type, region, dong, start, end) {
   const cols = 'region,dong,danji,price,size,floor,deal_date,build_year';

@@ -314,8 +314,8 @@ def verify_rows(table: str, got: int, extra_filter: str = "", tol_frac: float = 
 def fetch_all_rows(table: str, cols: str = "region,dong,danji,price,size,floor,deal_date,build_year",
                    order_col: str = "id", extra_filter: str = "") -> pd.DataFrame:
     """fetch_all_rows_unchecked + 행 수 대조(일부만 읽히면 중단). 2026-11-11 추가.
-    2026-12-05(사용자: 앱의 모든 값 기준 통일): 아파트 매매는 해제(취소)된 거래를 여기서 한 번에 뺌 - 해제 건수를 세는 점검만 KEEP_CANCELLED=1."""
-    drop_cancel = table == "house_trades" and os.environ.get("KEEP_CANCELLED") != "1"
+    2026-12-05(사용자: 앱의 모든 값 기준 통일): 매매(아파트·빌라·단독)는 해제(취소)된 거래를 여기서 한 번에 뺌 - 해제 건수를 세는 점검만 KEEP_CANCELLED=1."""
+    drop_cancel = table in ("house_trades", "villa_trades", "single_trades") and os.environ.get("KEEP_CANCELLED") != "1"
     asked = [c.strip() for c in cols.split(",")]
     q = cols if (not drop_cancel or "cdeal_type" in asked) else cols + ",cdeal_type"
     df = fetch_all_rows_unchecked(table, cols=q, order_col=order_col, extra_filter=extra_filter)
