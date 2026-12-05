@@ -88,9 +88,11 @@
             let abl = null;
             if (window.__ablate && row) {
               abl = {}; const f0 = window.saleFlowFor, c0 = winbidModel && winbidModel.saleCorr;
-              [['cur', false, false], ['noCorr', true, false], ['noFlow', false, true], ['noBoth', true, true]].forEach(([k, nc, nf]) => {
+              const fixC = c0 ? JSON.parse(JSON.stringify(c0)) : null;   // 'fix' = 면적을 맞춘 기준으로 다시 잰 쏠림 보정(2026-12-05 측정: 서울 +5.79%, 지방 보정 없음, 경기·인천 그대로)
+              if (fixC && fixC.cls) { if (fixC.cls['서울']) fixC.cls['서울'].pct = 0.0579; if (fixC.cls['지방']) fixC.cls['지방'].pct = null; }
+              [['cur', false, false], ['fix', 'fix', false], ['noCorr', true, false], ['noFlow', false, true], ['noBoth', true, true]].forEach(([k, nc, nf]) => {
                 try {
-                  if (nc && winbidModel) winbidModel.saleCorr = null;
+                  if (nc && winbidModel) winbidModel.saleCorr = nc === 'fix' ? fixC : null;
                   if (nf) window.saleFlowFor = () => null;
                   const r2 = computeBidBoardRow(a2), w2 = r2 && r2.winbid;
                   let net = null;
