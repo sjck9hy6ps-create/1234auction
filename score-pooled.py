@@ -158,7 +158,7 @@ def main():
     # 재계산 보관본 갱신(새 사건만 더해 다음 달에 다시 계산하지 않게)
     if HAVE_DB:
         os.makedirs(os.path.join(HERE, "data"), exist_ok=True)
-        keep = ["id", "saleDate", "act", "rec", "margin", "verdict", "saleFinal", "lawd", "probRec", "nd", "ndLoaded", "ndLat", "ndSale", "ndMin", "mkt", "go", "err", "sale", "fails", "minB"]
+        keep = ["id", "saleDate", "act", "rec", "margin", "verdict", "saleFinal", "lawd", "probRec", "nd", "ndLoaded", "ndLat", "ndSale", "ndMin", "mkt", "mkt3", "go", "err", "sale", "fails", "minB"]
         json.dump([{k: r.get(k) for k in keep if r.get(k) is not None} for r in all_apt], open(os.path.join(HERE, "data", "asof-apt-rows.json"), "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
         json.dump(all_v, open(os.path.join(HERE, "data", "asof-villa-rows.json"), "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
     return 0
