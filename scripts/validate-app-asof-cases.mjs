@@ -14,6 +14,7 @@ await page.goto(SITE, { waitUntil: 'load' });
 await page.waitForFunction(() => typeof auctionList !== 'undefined' && auctionList.length > 100 && typeof bidCaseList !== 'undefined' && bidCaseList.length > 1000, null, { timeout: 180000 });
 await page.waitForTimeout(5000);
 await page.addScriptTag({ path: 'scripts/lib/asof-harness-cases.js' });
+if (process.env.ABLATE === '1') await page.evaluate(() => { window.__ablate = true; });
 await page.evaluate(() => { try { loadSaleRuleParams(); } catch (e) {} });
 await page.evaluate(() => { try { loadWinbidModel(); } catch (e) {} });
 // 정적 파일(/winbid-model.json)이 먼저 도착하면 위험 표·종합 시세 정보가 없는 옛 모델이라, 서버가 준 최신 모델(riskTable 포함)이 올 때까지 기다림(2026-11-08 수정)
