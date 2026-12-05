@@ -1,4 +1,4 @@
--- 2026-12-05 비교 기준 통일: 전체를 Supabase SQL 편집기에 한 번에 붙여넣고 실행. 중간에 오류가 나면 아무것도 바뀌지 않음.
+-- [3차] 2026-12-05 비교 기준 통일: 전체를 Supabase SQL 편집기에 한 번에 붙여넣고 실행. 중간에 오류가 나면 아무것도 바뀌지 않음.
 begin;
 
 -- 바꾸기 전 함수 내용을 보관(되돌릴 때 사용)
@@ -6,6 +6,18 @@ create table if not exists fn_backup_20261205 as
   select proname::text as name, pg_get_functiondef(oid) as definition, now() as saved_at
   from pg_proc where proname in ('rpc_top_dongs', 'rpc_bucket_avg_price', 'rpc_new_high_dongs');
 alter table fn_backup_20261205 enable row level security;
+
+-- 같은 이름의 함수는 인자 형태와 상관없이 모두 지우고 새로 만듦(위에 보관해 둠)
+do $do$
+declare r record;
+begin
+  for r in select oid::regprocedure as sig from pg_proc
+           where proname in ('rpc_bucket_avg_price', 'rpc_new_high_dongs') and pronamespace = 'public'::regnamespace
+  loop
+    execute 'drop function ' || r.sig;
+  end loop;
+end
+$do$;
 
 -- 1) 지역 순위 함수: 직거래·해제 제외
 create or replace function rpc_top_dongs(p_cutoff int, p_sido text, p_type text, p_limit int default 20)
@@ -27,7 +39,6 @@ language sql stable as $$
   group by region, dong order by cnt desc limit p_limit;
 $$;
 
-drop function if exists rpc_bucket_avg_price(int, int, text, text, int, int);
 create function rpc_bucket_avg_price(p_start int, p_end int, p_sido text, p_type text, p_min_size int, p_max_size int)
 returns table(region text, dong text, danji text, avg_price numeric, cnt bigint, new_cnt bigint, new_avg_price numeric)
 language sql stable as $$
@@ -84,8 +95,6 @@ language sql stable as $$
   group by c.region, c.dong, c.danji, n.new_cnt, n.new_avg_price;
 $$;
 
-drop function if exists rpc_new_high_dongs(int, text, text, int, int, int);
-drop function if exists rpc_new_high_dongs(int, int, text, text, int, int, int);
 create function rpc_new_high_dongs(p_cutoff int, p_end int, p_sido text, p_type text, p_min_size int default 10, p_max_size int default 300, p_limit int default 50)
 returns table(region text, dong text, cnt bigint)
 language sql stable as $$
