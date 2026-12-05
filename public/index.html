@@ -31297,6 +31297,7 @@ function renderSurgeHotBody() {
    간헐적). type=apt/type=villa를 각각 별도 요청으로 나눠 Promise.all로 병렬 호출하면
    요청당 계산량이 절반으로 줄고 병렬 실행이라 전체 대기시간도 늘지 않아 타임아웃 위험이
    줄어듦 - 한쪽만 실패해도 다른 쪽은 정상 표시되도록 개별 catch로 처리함. */
+var surgeNewHighAt = null; // 미리 계산해 둔 시각
 async function loadSurgeNewHighData() {
     var sido = document.getElementById('surge-sido-select').value;
     var statusBox = document.getElementById('surge-panel-status');
@@ -31308,9 +31309,11 @@ async function loadSurgeNewHighData() {
         var res = await fetch(url);
         var data = await readJsonResponseSafe(res);
         if (!res.ok) throw new Error((data && data.error) || ('서버 오류(' + res.status + ')'));
+        if (data.generatedAt) surgeNewHighAt = data.generatedAt;
         return data[type] || [];
     }
     try {
+        surgeNewHighAt = null;
         var results = await Promise.allSettled([fetchType('apt'), fetchType('villa')]);
         var aptResult = results[0], villaResult = results[1];
         surgeNewHighCache = {
@@ -31358,7 +31361,8 @@ function renderSurgeNewHighBody() {
     var body = document.getElementById('surge-panel-body');
     statusBox.style.color = '#999';
     statusBox.innerText = '단지별 역대 최고 평당가를 갱신한 거래 건수 흐름(6구간, 아파트 40일×6/빌라 60일×6) · 신축(아파트2년/빌라3년) 제외' + (sido ? ' · ' + sido : ' · 전국')
-        + (surgeRegAreaFilter === 'unregulated' ? ' · 비규제지역만' : ' · 규제지역 포함');
+        + (surgeRegAreaFilter === 'unregulated' ? ' · 비규제지역만' : ' · 규제지역 포함')
+        + (surgeNewHighAt ? ' · ' + new Date(surgeNewHighAt).toLocaleDateString('ko-KR') + ' 새벽 계산' : '');
     var failBanner = surgeNewHighFailNote
         ? '<div style="font-size:10px;color:#c62828;background:#ffebee;border-radius:6px;padding:5px 8px;margin-top:6px;">⚠️ 일부 조회 실패(' + surgeNewHighFailNote + ') - 잠시 후 다시 시도해 주세요.</div>'
         : '';
