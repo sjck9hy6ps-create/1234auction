@@ -1,0 +1,55 @@
+# 예상매도가 최근 쏠림 보정만 다시 계산해 저장(2026-12-05) - 주간 apt-case-data의 사건 계산을 그대로 하고 보정 저장만 함
+name: Apt sale corr update
+on:
+  workflow_dispatch:
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        prefix: ['11', '12', '26', '27', '28', '29', '30', '31', '36', '41', '42,51', '43', '44', '45,52', '46', '47', '48', '50']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install playwright
+      - run: npx playwright install --with-deps chromium
+      - env:
+          SITE_URL: https://1234auction.vercel.app
+          LAWD_PREFIX: ${{ matrix.prefix }}
+          OUT_FILE: rows.json
+        run: node scripts/validate-app-asof-cases.mjs > log.txt 2>&1 || (tail -30 log.txt; exit 1)
+      - run: tail -4 log.txt || true
+        if: always()
+      - id: nm
+        run: echo "n=$(echo '${{ matrix.prefix }}' | tr ',' '_')" >> $GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aptcases-${{ steps.nm.outputs.n }}
+          path: rows.json
+          if-no-files-found: ignore
+          retention-days: 7
+  merge:
+    needs: collect
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy requests
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: aptcases-*
+          path: aptcases
+      - name: 예상매도가 최근 쏠림 보정 저장(walk-forward 검증 통과 등급만)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python save-sale-corr.py aptcases

@@ -1,4 +1,5 @@
 """예상매도가 최근 쏠림 자동 보정(2026-11-08): 앱이 낙찰 35일 전 자료로 계산한 종합 예상매도가(보정 전 값)와 낙찰 뒤 6개월 같은 단지·평형 시장 중위값을 비교.
+정답값(2026-12-05 사용자 승인): ㎡당 가격 중위값×사건 면적, 직거래·해제 제외(mkt3) - 면적을 안 맞춘 이전 값은 전 지역에서 약 1% 낮았음.
 지역등급별 보정 pct = 최근 '정답이 나온'(낙찰일+183일 <= 오늘) 구간 중 낙찰일이 오늘-270일~오늘-183일인 사례의 (시장/예상 - 1) 중앙값.
 walk-forward 검증: 각 사례를 그 사례 낙찰일 기준 같은 창(낙찰일-270일~-183일)의 중앙값으로 보정했을 때 오차가 줄어드는지(늦은 절반). 줄 때만 use. 결과는 signal|__sale_corr__ -> api가 winbid 응답에 saleCorr로 붙임."""
 import os, sys, json, glob, importlib.util
@@ -12,8 +13,8 @@ rows = []
 for f in glob.glob(os.path.join(D, "**", "rows.json"), recursive=True):
     for r in json.load(open(f)):
         base = r.get("stkRaw") or r.get("saleFinal")
-        if r.get("err") or not r.get("mkt") or not base or not r.get("saleDate"): continue
-        rows.append({"d": datetime.strptime(r["saleDate"], "%Y-%m-%d"), "cls": cls(r["lawd"]), "e": r["mkt"] / base - 1})
+        if r.get("err") or not r.get("mkt3") or not base or not r.get("saleDate"): continue
+        rows.append({"d": datetime.strptime(r["saleDate"], "%Y-%m-%d"), "cls": cls(r["lawd"]), "e": r["mkt3"] / base - 1})
 print("사례", len(rows))
 if len(rows) < 1500: sys.exit("사례가 적어 건너뜀")
 now = datetime.now(timezone.utc).replace(tzinfo=None)
