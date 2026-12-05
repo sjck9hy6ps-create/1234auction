@@ -95,16 +95,16 @@
             let abl = null;
             if (window.__ablate && row) {
               abl = {}; const f0 = window.saleFlowFor, c0 = winbidModel && winbidModel.saleCorr;
-              const fixC = c0 ? JSON.parse(JSON.stringify(c0)) : null;   // 'fix' = 면적을 맞춘 기준으로 다시 잰 쏠림 보정(2026-12-05 측정: 서울 +5.79%, 지방 보정 없음, 경기·인천 그대로)
-              if (fixC && fixC.cls) { if (fixC.cls['서울']) fixC.cls['서울'].pct = 0.0579; if (fixC.cls['지방']) fixC.cls['지방'].pct = null; }
-              [['cur', false, false], ['fix', 'fix', false], ['noCorr', true, false], ['noFlow', false, true], ['noBoth', true, true]].forEach(([k, nc, nf]) => {
+              // 2026-12-06 상향·하향 시험: down = 흐름 보정·3개월 예측이 올리는 방향이면 1로(내리는 것만 반영). 쏠림 보정은 시점별로 오프라인 계산하므로 nc=true 값이 '쏠림 빼기 전'
+              const downF = function () { const r = f0.apply(this, arguments); if (!r) return r; const o = Object.assign({}, r, { adj: Math.min(1, r.adj) }); if (r.fc) o.fc = Object.assign({}, r.fc, { adj: Math.min(1, r.fc.adj) }); return o; };
+              [['noCorr', true, false], ['noBoth', true, true], ['downBoth', true, 'down']].forEach(([k, nc, nf]) => {
                 try {
-                  if (nc && winbidModel) winbidModel.saleCorr = nc === 'fix' ? fixC : null;
-                  if (nf) window.saleFlowFor = () => null;
+                  if (nc && winbidModel) winbidModel.saleCorr = null;
+                  if (nf === 'down') window.saleFlowFor = downF; else if (nf) window.saleFlowFor = () => null;
                   const r2 = computeBidBoardRow(a2), w2 = r2 && r2.winbid;
                   let net = null;
                   if (r2 && r2.recBid && r2.sale > 0) { const cl = bidCostLines(r2, { bid: r2.recBid, sale: r2.sale }); if (cl) { let sh = 0; try { const cc = winbidModel.riskTable['낙찰조건']; if (cc && cc.useShift) sh = condShiftFor(r2, r2.recBid / r2.sale) || 0; } catch (e) {} net = Math.round(cl.net + r2.sale * sh); } }
-                  abl[k] = r2 ? { s: r2.sale, wbP: w2 ? w2.price : null, rec: r2.recBid, net, go: !!(r2.visit && r2.visit.go), fa: r2.saleFlow ? r2.saleFlow.adj : null, corr: r2.saleStack ? (r2.saleStack.corr || 0) : null } : null;
+                  abl[k] = r2 ? { s: r2.sale, wbP: w2 ? w2.price : null, rec: r2.recBid, net, go: !!(r2.visit && r2.visit.go), fa: r2.saleFlow ? r2.saleFlow.adj : null, fca: r2.saleFlow && r2.saleFlow.fc ? r2.saleFlow.fc.adj : null, corr: r2.saleStack ? (r2.saleStack.corr || 0) : null } : null;
                 } catch (e) { abl[k] = { err: String(e.message || e).slice(0, 60) }; }
                 finally { window.saleFlowFor = f0; if (winbidModel) winbidModel.saleCorr = c0; }
               });
