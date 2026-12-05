@@ -30,7 +30,7 @@ def main():
     for f in glob.glob(os.path.join(os.environ.get("ROWS_DIR", "."), "**", "rows.json"), recursive=True): rows += json.load(open(f))
     out = []
     for r in rows:
-        if r.get("err") or not r.get("mkt") or not r.get("saleFinal") or (r.get("mktN") or 0) < 3: continue
+        if r.get("err") or not r.get("mkt3") or not r.get("saleFinal") or (r.get("mkt3N") or 0) < 3: continue
         c = cases.get(r["id"])
         if not c: continue
         cut = to_days([int(str(r["cutoff"]).replace("-", ""))])[0]; area = float(c.get("areaM2") or 0)
@@ -48,7 +48,7 @@ def main():
             e1 = int(((dd <= cut) & (dd > cut - 90)).sum()); e0 = int(((dd <= cut - 90) & (dd > cut - 180)).sum())
             if e0 + e1 >= 30: dgV = float(np.log((e1 + 1) / (e0 + 1)))
         cls = "서울" if str(r["lawd"]).startswith("11") else ("경기·인천" if str(r["lawd"])[:2] in ("41", "28") else "지방")
-        out.append({"y": r["mkt"] / r["saleFinal"] - 1, "cxP": cxP, "cxV": cxV, "dgV": dgV, "cls": cls, "go": bool(r.get("go")), "date": r["saleDate"], "n6": r.get("n6")})
+        out.append({"y": r["mkt3"] / r["saleFinal"] - 1, "cxP": cxP, "cxV": cxV, "dgV": dgV, "cls": cls, "go": bool(r.get("go")), "date": r["saleDate"], "n6": r.get("n6")})
     O = pd.DataFrame(out); print(f"사례 {len(O):,}건")
     def row(G): return {"n": int(len(G)), "되판가 vs 예상 중앙%": round(float(G["y"].median()) * 100, 1), "예상보다 5%+ 낮게 팔림%": round(float((G["y"] < -0.05).mean()) * 100, 1), "10%+ 낮게%": round(float((G["y"] < -0.10).mean()) * 100, 1), "하위10% 지점%": round(float(G["y"].quantile(0.1)) * 100, 1)}
     res = {"n": int(len(O))}

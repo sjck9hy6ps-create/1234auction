@@ -289,7 +289,7 @@ async function handleComplexHistory(req, res) {
     const rows = [];
     for (let from = 0; from < 5000; from += FETCH_PAGE_SIZE) {
       const { data, error } = await supabase.from(table)
-        .select('deal_date,price,size,floor,danji,dealing_type')
+        .select(table === 'house_trades' ? 'deal_date,price,size,floor,danji,dealing_type,cdeal_type' : 'deal_date,price,size,floor,danji,dealing_type')
         .in('region', names).eq('dong', dong).eq('bunji', bunji)
         .gte('deal_date', recentCutoffDateStr(years))
         .order('deal_date', { ascending: false })
@@ -299,7 +299,7 @@ async function handleComplexHistory(req, res) {
       if (!data || data.length < FETCH_PAGE_SIZE) break;
     }
     res.setHeader('Cache-Control', 'public, s-maxage=86400');
-    return res.status(200).json({ trades: rows.map(r => [String(r.deal_date), r.price, r.size, r.floor, r.danji, r.dealing_type || null]) });
+    return res.status(200).json({ trades: rows.filter(notCancelled).map(r => [String(r.deal_date), r.price, r.size, r.floor, r.danji, r.dealing_type || null]) });
   } catch (e) {
     return res.status(500).json({ error: e.message });
   }

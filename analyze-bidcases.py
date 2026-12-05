@@ -409,7 +409,7 @@ def main():
                 rec["t_last_age"] = float((int_to_date(cut) - int_to_date(int(_ls["deal_date"].iloc[-1]))).days / 30.4); rec["t_last_price"] = float(_ls["price"].iloc[-1])
                 rec["t_disp"] = float(np.std(np.log(_ls["price"].values[-5:].astype(float)))) if len(_ls) >= 2 else None
             rec["t_n_other12"] = int(((g["deal_date"] >= ymd_int(sale_d - timedelta(days=30 + 365))) & (g["deal_date"] < cut) & ((g["size"] - c.area).abs() > 3)).sum())
-            rec["mkt_after_n"] = int(len(_aft)); rec["mkt_after"] = float(_aft["price"].median()) if len(_aft) else None
+            rec["mkt_after_n"] = int(len(_aft)); rec["mkt_after"] = float((_aft["price"] / _aft["size"]).median() * c.area) if len(_aft) else None   # 2026-12-05: ㎡당 중위값×사건 면적
             rec["n6"] = int(((g["deal_date"] >= ymd_int(sale_d - timedelta(days=30 + 183))) & (g["deal_date"] < cut) & ((g["size"] - c.area).abs() <= 3)).sum())
             rec["n12"] = int(((g["deal_date"] >= ymd_int(sale_d - timedelta(days=30 + 365))) & (g["deal_date"] < cut) & ((g["size"] - c.area).abs() <= 3)).sum())
             if rec["n6"] <= 2 and str(c.region).split(" ")[0][:2] not in ("서울", "경기", "인천"):   # 2026-11-06 얇은 근거 시세 후보(시험용): 앱·모델 계산엔 영향 없음

@@ -86,12 +86,12 @@ def main():
     groups_all = {kk: g for kk, g in K.groupby("ck")}
     out_rows = []
     for r in rows:
-        if r.get("err") or not r.get("saleFinal") or not r.get("mkt"): continue
+        if r.get("err") or not r.get("saleFinal") or not r.get("mkt3"): continue
         c = cases.get(r["id"])
         if not c: continue
         ad = case_adong(c)
         item = {"id": r["id"], "date": r["saleDate"], "go": bool(r.get("go")), "cls": "서울" if str(r["lawd"]).startswith("11") else ("경기·인천" if str(r["lawd"])[:2] in ("41", "28") else "지방"),
-                "est": r["saleFinal"], "mkt": r["mkt"], "mktN": r["mktN"], "act": r["act"], "rec": r.get("rec"), "margin": r.get("margin"), "marginRaw": r.get("marginRaw"), "n6": r.get("n6"), "hasDong": ad is not None}
+                "est": r["saleFinal"], "mkt": r["mkt3"], "mktN": r["mkt3N"], "act": r["act"], "rec": r.get("rec"), "margin": r.get("margin"), "marginRaw": r.get("marginRaw"), "n6": r.get("n6"), "hasDong": ad is not None}
         if ad is not None:
             ck = f"{abc.region_norm(c.get('addrJibun'))}|{abc.dong_key(c.get('dong'))}|{str(c.get('bunji') or '').strip()}|{ad}"
             area = float(c.get("areaM2") or 0)
