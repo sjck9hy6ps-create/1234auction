@@ -104,6 +104,10 @@ def fcls(f):
     return np.where(f <= 0, 0, np.where(f <= 2, 1, np.where(f <= 4, 2, 3)))
 
 
+FLOW_MODE = os.environ.get("FLOW_MODE", "")
+DRIFT = {}
+
+
 def main():
     OP = load_official()
     raw = avm.fetch_all_rows("villa_trades", cols="region,dong,danji,bunji,road_name,main_num,sub_num,price,size,floor,deal_date,dealing_type,build_year", extra_filter=f"&deal_date=gte.{bv.START}{FLT}")
@@ -284,7 +288,11 @@ def main():
                     if m.any():
                         la_j, lo_j = LATv[j], LONv[j]
                         if la_j == la_j and lo_j == lo_j:   # 좌표가 있으면 생활권 반복매매 지수로 시점 보정
-                            adj = np.log(pp[lo:hi][m]) + la_drift(la_j, lo_j, cut) * (cut - d[lo:hi][m]) / 365.0; ok = np.ones(len(adj), bool)
+                            dr_ = la_drift(la_j, lo_j, cut)
+                            if FLOW_MODE:   # 2026-12-06 흐름 보정 시험(측정 전용): none=빼기, down=내리는 흐름만
+                                DRIFT[Tx.index[j]] = dr_
+                                dr_ = 0.0 if FLOW_MODE == "none" else (min(dr_, 0.0) if FLOW_MODE == "down" else dr_)
+                            adj = np.log(pp[lo:hi][m]) + dr_ * (cut - d[lo:hi][m]) / 365.0; ok = np.ones(len(adj), bool)
                         else:
                             Ln = lidx(rg, cutym[j]); adj = np.full(int(m.sum()), np.nan)
                             if not np.isnan(Ln): adj = np.log(pp[lo:hi][m]) + (Ln - np.array([lidx(rg, y_) for y_ in ym[lo:hi][m]]))
@@ -304,9 +312,11 @@ def main():
         return F
 
     # ── 학습: 2023~ 거래 표본 ──
+    FLOWTEST = os.environ.get("FLOWTEST") == "1"
     EVAL = os.environ.get("EVAL_APP") == "1"; EVALW = os.environ.get("EVAL_WINBID") == "1"; FITW = os.environ.get("FIT_WINBID") == "1"
     CASE_CUT = int(os.environ.get("CASE_CUTOFF", "20260601")); CASE_END = int(os.environ.get("CASE_END", "99999999"))   # 2026-11-13: 채점 구간을 옮겨 가며(롤링) 더 많은 낙찰 사례로 검증
     cutoff = 20260101 if EVAL else (CASE_CUT if (EVALW or FITW) else None)
+    if FLOWTEST: cutoff = int((pd.Timestamp.now(tz="Asia/Seoul").tz_localize(None) - pd.Timedelta(days=366)).strftime("%Y%m%d"))
     _ref = pd.Timestamp(str(cutoff)) if cutoff else pd.Timestamp.now(tz="Asia/Seoul").tz_localize(None)
     NEWIN = os.environ.get("NEW_INPUTS") == "1" and FITW   # 2026-11-12: 과거 낙찰 사례 채점을 '지금 계산식(쌍 추정·잔차 공유·구간 보정)'으로 - 학습은 cutoff 이전 거래만
     SPECIAL = (EVAL or EVALW or FITW) and not NEWIN   # 검증·낙찰가 재학습 경로는 예전 입력(COLS) 그대로 - 입찰 물건 계산(운영)만 새 입력·보정 사용
@@ -344,6 +354,13 @@ def main():
             CALIB[q] = {"all": call, "by": cm}
         print("  구간 보정량(전체)", {q: round(v["all"], 4) for q, v in CALIB.items()}, "단계×가격대별", {q: len(v["by"]) for q, v in CALIB.items()})
 
+    if FLOWTEST:   # 최근 12개월 거래를 시험(학습은 그 전 거래만) - 저장 없음
+        Te = D3[D3["_dd"] >= cutoff]
+        pred = np.clip(pt.predict(Te[COLS_USE]), -0.4, 0.4)
+        R = pd.DataFrame({"i": Te.index, "dd": Te["_dd"].values, "r": np.exp(Te["y"].values - pred), "drift": [DRIFT.get(i, np.nan) for i in Te.index],
+                          "region": df.loc[Te.index, "region"].values, "price": df.loc[Te.index, "price"].values})
+        R.to_json(f"villaflow-{FLOW_MODE}.json", orient="records", force_ascii=False)
+        print(FLOW_MODE, "시험", len(R), "오차 중앙", round(float(np.median(np.abs(R["r"] - 1))) * 100, 2)); return
     if EVAL:
         return eval_app(df, D, pt, mq, featurize)
     if EVALW:

@@ -1,0 +1,39 @@
+# 빌라 시세흐름 보정: 지금 / 빼기 / 하향만 비교(2026-12-06, 측정 전용·저장 없음)
+name: Villa flow updown
+on:
+  workflow_dispatch:
+jobs:
+  bt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [cur, none, down]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy requests scikit-learn scipy
+      - name: 공시가격 파일 받기
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          curl -sf -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" "$SUPABASE_URL/storage/v1/object/data/official-price.jsonl.gz" -o official-price.jsonl.gz && ls -la official-price.jsonl.gz || echo "공시가격 파일 없음(공시 특징 없이 계산)"
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          COLLECT_PROXY_SECRET: ${{ secrets.COLLECT_PROXY_SECRET }}
+          SITE_URL: https://1234auction.vercel.app
+          PYTHONUNBUFFERED: '1'
+          FLOWTEST: '1'
+          TRAIN_MONTHS: '36'
+          FLOW_MODE: ${{ matrix.mode }}
+        run: python compute-villa-stack.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: villaflow-${{ matrix.mode }}
+          path: villaflow-*.json
+          retention-days: 14
