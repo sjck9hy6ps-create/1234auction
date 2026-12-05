@@ -23194,7 +23194,7 @@ var BOARD_CALC_VER = 138;  /* 138: 아파트 예상 낙찰가를 모든 회차�
 function boardBaseSig(a, flip) {
     var d = a.bidDate ? calcAuctionDday(a.bidDate) : null, pf = d && d.diffDays < 0 ? 'P' : 'F'; if (flip) pf = pf === 'P' ? 'F' : 'P';
     // 2026-10-11: 건축물대장에서 자동으로 채운 연식·승강기는 재사용 판단에서 뺌 - 새로 알게 돼도 다음 월요일 미리 계산에 반영(직접 입력한 연식은 그대로 비교)
-    var auto = a.buildYearSource === '건축물대장';
+    var auto = a.buildYearSource === '건축물대장' || a.buildYearSource === '실거래';   // 자동으로 채운 값(대장·실거래)은 재계산 판단에서 뺌(2026-12-05)
     var e0 = (a.propType === 'apt' && (a.elevatorCnt === 0 || a.elevatorCnt === '0')) ? 'E0v2' : ''; // 승강기 0(총괄표제부 오류) 물건은 새 판정으로 다시 계산
     var asm = (a.assumedDeposit || a.assumedFixed || a.assumedPrior || a.rights) ? 'A2:' + (a.assumedDeposit || '') + ':' + (a.assumedFixed || '') + ':' + (a.assumedPrior || '') + (a.rights ? ':R' + (a.rights.pastedAt || 0) + ':' + (a.rights.editedAt || 0) : '') : ''; // 인수금액 입력이 있는 물건만(새 계산식 v2)
     return [BOARD_BASE_VER, auctionWonEstSignature(a), a.minBid, a.appraisal, a.bidDate, a.court, a.failCount, a.landType, String(a.memo || '').length,
@@ -25952,6 +25952,9 @@ async function prefetchCandidateRegions() {
 async function fillHouseholdsInBackground() {
     if (householdFillRunning) return; householdFillRunning = true;
     try {
+        /* 2026-12-05(점검·사용자 승인): 대장에 사용승인일이 없거나 대장이 안 붙은 아파트는, 같은 단지(번지) 실거래의 준공연도를 연식으로 채워 둠(계산은 원래 이 값을 쓰고 있었고 저장값만 비어 있었음). 출처는 '실거래'로 표시 */
+        var fromTrade = bidBoardRows.filter(function(r) { return r.type === 'apt' && r.a && !r.pending && !r.a.buildYear && r.a.bldgTriedAt && r.estBuildYear > 1950 && r.estBuildYear <= new Date().getFullYear(); }).slice(0, 100);
+        for (var t = 0; t < fromTrade.length; t++) { var ta = fromTrade[t].a; ta.buildYear = parseInt(fromTrade[t].estBuildYear, 10); ta.buildYearSource = '실거래'; try { await saveAuctionAPI(ta); } catch (e) { break; } }
         var todayS = new Date().toISOString().slice(0, 10), recentTry = function(a) { return a.bldgTriedAt && (Date.now() - new Date(a.bldgTriedAt + 'T00:00:00').getTime()) < 6 * 86400000; }; // 못 찾은 물건도 시도 날짜를 저장해 그 주에는 다시 조회하지 않음(다음 주 서버 계산 때 새 자료와 함께 다시 시도). 한도 초과·통신 실패는 시도로 치지 않음
         var todo = bidBoardRows.filter(function(r) { return r.type === 'apt' && r.a && r.a.bCode && !recentTry(r.a) && (((!r.a.households || r.a.householdsVer !== 2) && !r.a.householdsTried2) || (!r.a.buildYear && !r.a.buildYearTried) || (r.a.elevatorCnt == null && !r.a.elevatorTried && !r.a.bldgTriedAt)); });
         for (var i = 0; i < todo.length; i++) {
