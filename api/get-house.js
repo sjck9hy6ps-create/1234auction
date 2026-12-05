@@ -289,7 +289,7 @@ async function handleComplexHistory(req, res) {
     const rows = [];
     for (let from = 0; from < 5000; from += FETCH_PAGE_SIZE) {
       const { data, error } = await supabase.from(table)
-        .select(table === 'house_trades' ? 'deal_date,price,size,floor,danji,dealing_type,cdeal_type' : 'deal_date,price,size,floor,danji,dealing_type')
+        .select('deal_date,price,size,floor,danji,dealing_type,cdeal_type')
         .in('region', names).eq('dong', dong).eq('bunji', bunji)
         .gte('deal_date', recentCutoffDateStr(years))
         .order('deal_date', { ascending: false })
