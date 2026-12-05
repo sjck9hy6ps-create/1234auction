@@ -85,6 +85,7 @@ language sql stable as $$
 $$;
 
 drop function if exists rpc_new_high_dongs(int, text, text, int, int, int);
+drop function if exists rpc_new_high_dongs(int, int, text, text, int, int, int);
 create function rpc_new_high_dongs(p_cutoff int, p_end int, p_sido text, p_type text, p_min_size int default 10, p_max_size int default 300, p_limit int default 50)
 returns table(region text, dong text, cnt bigint)
 language sql stable as $$
