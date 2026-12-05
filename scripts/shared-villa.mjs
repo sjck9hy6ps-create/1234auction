@@ -354,6 +354,7 @@ export function parseXMLVilla(xml, regionName) {
       // 2026-09 추가: 직거래/중개거래 구분(dealingGbn) - RTMSDataSvcRHTrade 응답에
       // 원래부터 있던 필드인데 지금까지 안 읽고 버리고 있었음. "알 수 없음"은 null로 남김.
       dealing_type: getTag(b, 'dealingGbn') || null,
+      cdeal_type: getTag(b, 'cdealType').trim() || null,   // 2026-12-05: 해제 표시(아파트와 같은 칸)
     });
   }
   return rows;
@@ -423,6 +424,7 @@ export function parseXMLSingle(xml, regionName) {
       // 응답에 동일한 필드가 있는지는 실사용 데이터로 아직 확인 못 했음(RTMSDataSvcAptTradeDev/
       // RHTrade 두 API에서는 문서로 확인됨) - 태그가 없으면 그냥 null로 남으니 안전함.
       dealing_type: getTag(b, 'dealingGbn') || null,
+      cdeal_type: getTag(b, 'cdealType').trim() || null,   // 2026-12-05: 해제 표시(아파트와 같은 칸)
     });
   }
   return rows;
@@ -479,13 +481,19 @@ export async function fetchMonthSingle(code, name, ym) {
 }
 
 // ── upsert ──
+// 같은 키에 해제 건과 다시 신고한 건이 함께 오면 해제 안 된 건을 남김(2026-12-05)
+function uniqueTrades(rows) {
+  const m = new Map();
+  rows.forEach(r => {
+    const k = `${r.region}_${r.dong}_${r.danji}_${r.size}_${r.floor}_${r.deal_date}`, old = m.get(k);
+    if (!old || old.cdeal_type || !r.cdeal_type) m.set(k, r);
+  });
+  return Array.from(m.values());
+}
+
 export async function upsertVilla(rows) {
   if (!rows.length) return;
-  const uniqueRows = Array.from(
-    new Map(rows.map(r => [
-      `${r.region}_${r.dong}_${r.danji}_${r.size}_${r.floor}_${r.deal_date}`, r
-    ])).values()
-  );
+  const uniqueRows = uniqueTrades(rows);
   const { error } = await supabase.from('villa_trades').upsert(uniqueRows, {
     onConflict: 'region,dong,danji,size,floor,deal_date'
   });
@@ -494,11 +502,7 @@ export async function upsertVilla(rows) {
 
 export async function upsertSingle(rows) {
   if (!rows.length) return;
-  const uniqueRows = Array.from(
-    new Map(rows.map(r => [
-      `${r.region}_${r.dong}_${r.danji}_${r.size}_${r.floor}_${r.deal_date}`, r
-    ])).values()
-  );
+  const uniqueRows = uniqueTrades(rows);
   const { error } = await supabase.from('single_trades').upsert(uniqueRows, {
     onConflict: 'region,dong,danji,size,floor,deal_date'
   });
