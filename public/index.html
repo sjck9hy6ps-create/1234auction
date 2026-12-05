@@ -21207,6 +21207,68 @@ function aptOwnTradeCount(a, bunjiFull) {
     ownComplexEntries(a, bunjiFull, 'apt').forEach(function(ap) { (ap.trades || []).forEach(function(t) { if (t.dealing_type !== '직거래' && (nowT - tradeDate(t).getTime()) / 86400000 / 30.4 <= 36) n++; }); });
     return n;
 }
+/* 🏘 거래 드문 아파트의 옛 거래를 지금 시점으로 옮길 때 시군구 중위가 지수 대신 생활권 가격 흐름을 쓰는 방식(2026-12-06, 사용자 제안 - 채점 중이라 APT_NB_ON=false: 값 불변)
+   생활권 = 반경 1km(3곳 미만이면 2km) 안 연식 ±7년·최근 3년 ㎡당 가격 0.7~1.43배인 아파트. 같은 평형 칸(5㎡)의 '그때(±90일) → 최근 6개월' 가격 변화의 중위값(3개 이상), 없으면 기존 지수. */
+var APT_NB_ON = false;
+var aptNbCache = { list: null, v: [] };
+function aptNbComplexes() {
+    if (aptNbCache.list === allAptList) return aptNbCache.v;
+    var by = {};
+    allAptList.forEach(function(ap) {
+        if ((ap.buildingType || 'apt') !== 'apt') return;
+        var l = ap.latest || {}, k = dongKey(l.dong) + '|' + l.bunji;
+        var o = by[k] = by[k] || { k: k, lawd: ap.lawdCd, lat: null, lon: null, by: null, tr: [] };
+        var c = coordCache[[l.dong, l.name, l.bunji, l.road_name, l.main_num, l.sub_num].join('|').toLowerCase()];
+        if (c && o.lat == null) { o.lat = c.lat; o.lon = c.lon; }
+        if (!o.by && parseInt(l.build_year)) o.by = parseInt(l.build_year);
+        (ap.trades || []).forEach(function(t) {
+            if (t.dealing_type === '직거래' || t.cancelled) return;
+            var p = parseInt(t.amount), ar = parseFloat(t.area); if (!(p > 0 && ar > 10)) return;
+            o.tr.push({ d: tradeDate(t).getTime(), ppm: p / ar, cell: Math.round(ar / 5) });
+        });
+    });
+    aptNbCache = { list: allAptList, v: Object.keys(by).map(function(k) { return by[k]; }) };
+    return aptNbCache.v;
+}
+function aptNbFactor(a, own) {
+    var all = aptNbComplexes(), now = Date.now(), D = 86400000;
+    var med = function(x) { x = x.slice().sort(function(m, n) { return m - n; }); var k = x.length >> 1; return x.length % 2 ? x[k] : (x[k - 1] + x[k]) / 2; };
+    var keys = {}, lat = null, lon = null, byr = null;
+    own.forEach(function(ap) { var l = ap.latest || {}; keys[dongKey(l.dong) + '|' + l.bunji] = true; });
+    var mine = all.filter(function(o) { return keys[o.k]; });
+    mine.forEach(function(o) { if (lat == null && o.lat != null) { lat = o.lat; lon = o.lon; } if (!byr) byr = o.by; });
+    if (lat == null) { lat = parseFloat(a.lat) || null; lon = parseFloat(a.lon) || null; }
+    if (lat == null || lon == null) return null;
+    var level = function(trs) { var v = trs.filter(function(t) { return now - t.d <= 1095 * D; }).map(function(t) { return t.ppm; }); return v.length >= 3 ? med(v) : null; };
+    var ownLv = level([].concat.apply([], mine.map(function(o) { return o.tr; })));
+    var sim = [];
+    for (var ri = 0; ri < 2; ri++) {
+        var R = ri ? 2000 : 1000;
+        sim = all.filter(function(o) {
+            if (keys[o.k] || o.lat == null) return false;
+            if (byr && o.by && Math.abs(byr - o.by) > 7) return false;
+            if (getDistance(lat, lon, o.lat, o.lon) > R) return false;
+            var lv = level(o.tr); return !!lv && (!ownLv || (lv / ownLv >= 0.7 && lv / ownLv <= 1.43));
+        });
+        if (sim.length >= 3) break;
+    }
+    if (!sim.length) return null;
+    var memo = {};
+    return function(t) {
+        var then = tradeDate(t).getTime();
+        if (memo[then] !== undefined) return memo[then];
+        var v = [];
+        sim.forEach(function(o) {
+            var was = {}, is = {};
+            o.tr.forEach(function(x) {
+                if (Math.abs(x.d - then) <= 90 * D) (was[x.cell] = was[x.cell] || []).push(x.ppm);
+                if (now - x.d <= 183 * D) (is[x.cell] = is[x.cell] || []).push(x.ppm);
+            });
+            Object.keys(was).forEach(function(c) { if (is[c]) v.push(med(is[c]) / med(was[c])); });
+        });
+        return (memo[then] = v.length >= 3 ? med(v) : null);
+    };
+}
 function aptSaleFallback(a, bunjiFull, pyung, lawd) {
     var area = (parseFloat(pyung) || 0) * 3.305785;
     if (!area || !lawd) return null;
@@ -21219,6 +21281,8 @@ function aptSaleFallback(a, bunjiFull, pyung, lawd) {
     var own = ownComplexEntries(a, bunjiFull, 'apt'), ownTr = [];
     own.forEach(function(ap) { (ap.trades || []).forEach(function(t) { if (good(t)) ownTr.push(t); }); });
     var out = null;
+    var nbF = APT_NB_ON ? aptNbFactor(a, own) : null, nbUsed = 0;
+    if (nbF) { var regAdj = adjOf; adjOf = function(t) { if (ageOf(t) <= 6) return 1; var f = nbF(t); if (f) { nbUsed++; return f; } return regAdj(t); }; }
     // ① 같은 평형 36개월 이내 전부 - 최근 6개월 거래는 보정 없이 그대로(가장 큰 비중), 6개월보다 오래된 거래만 시세 지수로 지금 시점에 맞춤. 비중은 3개월마다 절반
     //    (백테스트 6개월 안 1~2건: 서울 오차 7.0→4.5%·경기·인천 6.5→4.4%·지방 8.3→5.8%, 이전 거래만 쓸 때보다 정확)
     var num = 0, den = 0, n2 = 0, nrec = 0;
@@ -21283,7 +21347,7 @@ function aptSaleFallback(a, bunjiFull, pyung, lawd) {
     else if (t3) out = { sale: t3 * BIAS.t3, tier: '같은 단지 다른 평형 거래(㎡당 가격 환산)', n: ppms.length, weak: false };
     // ③④(같은 동 다른 단지·같은 동 전체 ㎡당 가격)는 뺐음(2026-10-18) - 연식·크기를 안 맞춰서 오래된 소형 아파트가 같은 동 신축 대단지 값으로 계산됐음(새복아파트 1.2억→4.0억 등). 같은 단지 거래가 없으면 아래 기존 방식(연식·평형·거리를 맞춘 주변 비슷한 단지 비교)을 쓰고 '근거 약함'만 표시
     if (!out) return null;
-    out.sale = Math.round(out.sale); out.cls = cls; out.turn = fbTb; out.riskExtra = (fbEnt && !nrec) ? saleClamp(Math.abs(fbEnt.p25) - 0.09, 0, 0.05) : (fbEnt ? 0 : null);
+    out.sale = Math.round(out.sale); out.nb = nbUsed > 0; out.cls = cls; out.turn = fbTb; out.riskExtra = (fbEnt && !nrec) ? saleClamp(Math.abs(fbEnt.p25) - 0.09, 0, 0.05) : (fbEnt ? 0 : null);
     out.why = '최근 6개월 같은 평형 거래가 3건 미만 → ' + out.tier + (out.n ? ' ' + out.n + '건' : '') + '으로 추정' + (out.turn ? ' · 회전율 ' + out.turn : '') + (out.weak ? '(오차가 큼 - 현장 시세 확인 필수)' : '')
         + (out.jump ? ' · 🔍 최근 거래 ' + toEok(String(out.jump.L)) + '(' + out.jump.ageM + '개월 전)가 이 예상보다 ' + out.jump.upPct + '% 높지만 ' + (out.jump.confirmed ? '비슷한 가격의 다른 거래나 단지 안 ㎡당 가격 상승이 있어 시세 반영일 수 있음' : '다른 근거가 없어 튀는 가격일 수 있음') + ' → 예상매도가는 올리지 않았어요(튀는 가격을 반영하면 손실 위험이 커져요). 시세 반영이 확인되면 약 ' + toEok(String(out.jump.scen)) + '까지 가능 - 같은 단지 중개사에게 호가·최근 거래를 꼭 확인' : '');
     return out;

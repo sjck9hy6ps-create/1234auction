@@ -109,6 +109,17 @@
                 finally { window.saleFlowFor = f0; if (winbidModel) winbidModel.saleCorr = c0; }
               });
             }
+            // 2026-12-06 측정 전용: 거래 드문 단지(추론 경로)인 사건만 생활권 흐름 방식(APT_NB_ON)으로 한 번 더 계산해 비교
+            let nb = null;
+            if (row && row.saleFb && typeof APT_NB_ON !== 'undefined') {
+              try {
+                APT_NB_ON = true;
+                const r3 = computeBidBoardRow(a2), w3 = r3 && r3.winbid;
+                let net = null; if (r3 && r3.recBid && r3.sale > 0) { const cl = bidCostLines(r3, { bid: r3.recBid, sale: r3.sale }); if (cl) net = Math.round(cl.net); }
+                nb = r3 ? { s: r3.sale, fbS: r3.saleFb ? r3.saleFb.sale : null, used: !!(r3.saleFb && r3.saleFb.nb), wbP: w3 ? w3.price : null, rec: r3.recBid, net, go: !!(r3.visit && r3.visit.go) } : null;
+              } catch (e) { nb = { err: String(e.message || e).slice(0, 80) }; }
+              finally { APT_NB_ON = false; }
+            }
             const w = row && row.winbid;
             // 2026-11-24 사건별 정확 순익: 입찰가 3곳(실제 낙찰가·예상 낙찰가·예상 +5%)과 추천가·최저가에서 앱의 비용·세금 계산(bidCostLines)을 그대로 돌림. 평균 비율로 환산하지 않음
             const ex = {};
@@ -125,7 +136,7 @@
                     ex.sale = Math.round(row.sale);
                 }
             } catch (e) { ex.err = String(e.message || e).slice(0, 80); }
-            rows.push({ mkt3, mkt3N, mkt2, mkt2N, abl, ex, vr, id: c.id, saleDate: c.saleDate, act: Math.round((c.finalBidPrice || 0) / 1e4), minB: row ? row.minBid : null, fails: row ? row.fails : null, mkt, mktN, wbP: w ? w.price : null, wbPred: w ? w.pred : null, wbEst: w ? w.est : null, rec: row ? row.recBid : null, stkRaw: row && row.saleStack ? Math.round(row.sale / (1 + (row.saleStack.corr || 0))) : null, corr: row && row.saleStack ? (row.saleStack.corr || 0) : null, margin: row ? row.margin : null, marginRaw: row ? (row.pick && row.pick.ev && row.pick.ev.netRaw != null ? row.pick.ev.netRaw : row.margin) : null, shift: row && row.pick && row.pick.ev ? row.pick.ev.shift : null, recAggr: row ? row.recAggr : null, verdict: row ? row.verdict : null, nd: row && row.verdict === 'nodata' ? (row.reasons || []).slice(0, 2).join(' | ') : null, ndLoaded: row ? !!row.loaded : null, ndLat: !!(c.lat && c.lon), ndSale: row ? !!row.sale : null, ndMin: row ? !!row.minBid : null, probRec: w ? w.probRec : null, probRaw: w ? w.probRecRaw : null, saleFinal: row ? row.sale : null, lawd, cutoff: new RD(C).toISOString().slice(0, 10), sale: row && (row.saleApp != null ? row.saleApp : row.sale), stk: row && row.saleStack ? row.sale : null, wb: row && row.wbBase ? row.wbBase.est : null, wbRule: row && row.wbBase ? row.wbBase.rule : null, by: row && (row.saleSimBy || ''), n6: row && row.ownStats ? row.ownStats.n6 : null, go: !!(row && row.visit && row.visit.go), vwhy: row && row.visit ? String(row.visit.why || '').slice(0, 120) : null, vmr: row && row.visit ? row.visit.mr : null, n12: row && row.ownStats ? row.ownStats.n12 : null, regCls: row ? row.regionCls : null, fb: !!(row && row.saleFb && row.saleFb.weak), bulk: !!(row && row.bulk), err });
+            rows.push({ nb, fbS: row && row.saleFb ? row.saleFb.sale : null, mkt3, mkt3N, mkt2, mkt2N, abl, ex, vr, id: c.id, saleDate: c.saleDate, act: Math.round((c.finalBidPrice || 0) / 1e4), minB: row ? row.minBid : null, fails: row ? row.fails : null, mkt, mktN, wbP: w ? w.price : null, wbPred: w ? w.pred : null, wbEst: w ? w.est : null, rec: row ? row.recBid : null, stkRaw: row && row.saleStack ? Math.round(row.sale / (1 + (row.saleStack.corr || 0))) : null, corr: row && row.saleStack ? (row.saleStack.corr || 0) : null, margin: row ? row.margin : null, marginRaw: row ? (row.pick && row.pick.ev && row.pick.ev.netRaw != null ? row.pick.ev.netRaw : row.margin) : null, shift: row && row.pick && row.pick.ev ? row.pick.ev.shift : null, recAggr: row ? row.recAggr : null, verdict: row ? row.verdict : null, nd: row && row.verdict === 'nodata' ? (row.reasons || []).slice(0, 2).join(' | ') : null, ndLoaded: row ? !!row.loaded : null, ndLat: !!(c.lat && c.lon), ndSale: row ? !!row.sale : null, ndMin: row ? !!row.minBid : null, probRec: w ? w.probRec : null, probRaw: w ? w.probRecRaw : null, saleFinal: row ? row.sale : null, lawd, cutoff: new RD(C).toISOString().slice(0, 10), sale: row && (row.saleApp != null ? row.saleApp : row.sale), stk: row && row.saleStack ? row.sale : null, wb: row && row.wbBase ? row.wbBase.est : null, wbRule: row && row.wbBase ? row.wbBase.rule : null, by: row && (row.saleSimBy || ''), n6: row && row.ownStats ? row.ownStats.n6 : null, go: !!(row && row.visit && row.visit.go), vwhy: row && row.visit ? String(row.visit.why || '').slice(0, 120) : null, vmr: row && row.visit ? row.visit.mr : null, n12: row && row.ownStats ? row.ownStats.n12 : null, regCls: row ? row.regionCls : null, fb: !!(row && row.saleFb && row.saleFb.weak), bulk: !!(row && row.bulk), err });
           });
         } finally {
           window.Date = RD; allAptList = origList; buildAptMatchIndex();
