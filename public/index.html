@@ -4724,7 +4724,9 @@ function regionMatch(r, reg) { if (!permitMatch(r) || !crowdMatch(r) || !pubMatc
    상세 창은 목록 옆에 붙여서(왼쪽 목록 / 오른쪽 상세) 보여주고 상세 맨 위에 구역 이동 탭을 둠 */
 (function() { try { var mq = window.matchMedia('(min-width:641px) and (max-width:1240px)'); var f = function() { var b = document.getElementById('bid-board'); if (b && b.style.display !== 'none' && typeof renderBidBoard === 'function') { try { renderBidBoard(); } catch (e) {} } }; if (mq.addEventListener) mq.addEventListener('change', f); else if (mq.addListener) mq.addListener(f); } catch (e) {} })();
 function bbCardMode() { return false; }   // 2026-12-06: 태블릿도 웹과 같은 숫자 카드(아래 ux-cards)를 씀 - 칩이 많던 옛 태블릿 카드(nvCard)는 쓰지 않음
-var NV_SORTS = [['verdict', '판정순'], ['date', '입찰일순'], ['p', '낙찰확률'], ['net', '순이익'], ['rec', '추천가순']];
+/* 정렬은 4가지만(2026-12-06 사용자 지시): 이름순·순이익순·예상매도가순·입찰일순 - 아파트·빌라 같음. 같은 항목을 한 번 더 누르면 방향이 바뀌고, 한 번 더 누르면 기본 순서(판정순)로 돌아감 */
+var NV_SORTS = [['name', '이름순'], ['net', '순이익순'], ['sale', '예상매도가순'], ['date', '입찰일순']];
+var SORT_OK = { apt: { name: 1, net: 1, sale: 1, date: 1 }, villa: { name: 1, net: 1, est: 1, date: 1 } };
 /* ⭐ 즐겨찾기 (2026-10-10, 사용자 요청) - 입찰후보를 보다가 '진짜 참여를 고려해 볼' 물건을 골라 따로 모아 보기. 경매 기록(a.fav)에 저장돼 기기를 바꿔도 유지, 메모(a.favNote)도 남길 수 있음 */
 /* 🏁 입찰일이 지난 물건의 결과(2026-12-02, 수정 요청: 입찰일 지난 사건에 대한 낙찰결과 확인 방법) - 낙찰사례(⚖️)에 같은 사건·동이 있으면 낙찰가와 추천가 대비를, 없으면 '결과 없음'을 입찰일 칸에 바로 보여 줌.
    낙찰사례는 매주 올리는 결과 파일에서 오므로 유찰·변경·취하 결과 파일이 아직 안 올라온 주는 '낙찰사례 없음'으로 보여요(유찰이라는 뜻은 아님) */
@@ -4806,16 +4808,14 @@ function renderFavLite(body) {
 }
 function nvSortBar(kind) {
     var s = bidBoardState, cur = kind === 'villa' ? (s.villaCol || 'verdict') : (s.liteCol || 'verdict');
-    var list = kind === 'villa' ? NV_SORTS.concat([['liq', '생활권 거래'], ['cash', '월세 현금흐름']]) : NV_SORTS.concat([['n12', '거래량순'], ['turn', '회전율순'], ['crowd', '응찰 많은순']]); // 아파트: 거래량(같은 평형 최근 1년 거래 수)·회전율(거래÷세대수) 정렬 추가(2026-10-21, 아이패드) // 빌라: 반경 500m 6개월 거래 많은 순 = 빨리 팔릴 물건 찾기(2026-10-11). 표 화면에 이미 있던 '생활권 거래' 정렬을 카드 화면에도 노출 - 1km 정렬은 500m와 거의 같아(상관 0.91, 상위 100건 77% 겹침) 만들지 않음
+    var list = NV_SORTS.map(function(x) { return [kind === 'villa' && x[0] === 'sale' ? 'est' : x[0], x[1]]; }); // 아파트: 거래량(같은 평형 최근 1년 거래 수)·회전율(거래÷세대수) 정렬 추가(2026-10-21, 아이패드) // 빌라: 반경 500m 6개월 거래 많은 순 = 빨리 팔릴 물건 찾기(2026-10-11). 표 화면에 이미 있던 '생활권 거래' 정렬을 카드 화면에도 노출 - 1km 정렬은 500m와 거의 같아(상관 0.91, 상위 100건 77% 겹침) 만들지 않음
     return '<div class="nv-sort">' + list.map(function(x, i) {
-        return (i ? '<span class="nv-sep">|</span>' : '') + '<a class="' + (cur === x[0] ? 'on' : '') + '" onclick="nvSort(\'' + kind + '\',\'' + x[0] + '\')">' + x[1] + '</a>';
+        var on = cur === x[0], dir = kind === 'villa' ? (s.villaDir || 1) : (s.liteDir || 1), col = (kind === 'villa' ? VILLA_COLS : LITE_COLS)[x[0]];
+        return (i ? '<span class="nv-sep">|</span>' : '') + '<a class="' + (on ? 'on' : '') + '" title="' + (on ? '한 번 더 누르면 방향이 바뀌고, 그다음엔 기본 순서로 돌아가요' : '눌러서 정렬') + '" onclick="nvSort(\'' + kind + '\',\'' + x[0] + '\')">' + x[1] + (on ? (dir === col.first ? (col.first === 1 ? ' ▲' : ' ▼') : (col.first === 1 ? ' ▼' : ' ▲')) : '') + '</a>';
     }).join('') + '</div>';
 }
 function nvSort(kind, k) {
-    var s = bidBoardState; if (k === 'crowd') loadCrowdModel();
-    if (kind === 'villa') { s.villaCol = k; s.villaDir = VILLA_COLS[k] ? VILLA_COLS[k].first : 1; s.villaLimit = pageN(); }
-    else { s.liteCol = k; s.liteDir = LITE_COLS[k] ? LITE_COLS[k].first : 1; s.liteLimit = pageN(); }
-    renderBidBoard();
+    if (kind === 'villa') setVillaCol(k); else setLiteCol(k);
 }
 function nvCard(o) {
     var chips = (o.chips || []).filter(Boolean).map(function(c) { return '<span class="nv-chip' + (c.cls ? ' ' + c.cls : '') + '">' + c.t + '</span>'; }).join('');
@@ -4969,10 +4969,11 @@ function villaListingHtml(row) {
     return h;
 }
 /* 빌라 표 정렬(2026-10-10, 사용자: 빌라에도 오름·내림차순) - 열 이름을 누르면 오름↔내림, 값이 없는 물건은 방향과 상관없이 맨 아래 */
+function sortNetOf(r) { var m = window.__sortNetMemo || (window.__sortNetMemo = {}); if (m[r.id] === undefined) { var c = null; try { c = canonCost(r); } catch (e) {} m[r.id] = c ? c.net : null; } return m[r.id]; }   // 정렬 한 번에 같은 물건을 여러 번 비교하므로 그릴 때마다 한 번만 계산
 var VILLA_COLS = {
     verdict: { label: '판정', first: 1 },
     date: { label: '입찰일', first: 1, val: function(r) { return r.dday ? r.dday.diffDays : null; } },
-    name: { label: '물건', first: 1, val: function(r) { return r.name || null; } },
+    name: { label: '물건', first: 1, val: function(r) { return villaNameFor(r) || r.name || null; } },   // 화면에 보이는 이름 기준
     minBid: { label: '최저가', first: 1, val: function(r) { return r.minBid || null; } },
     appr: { label: '감정가', first: 1, val: function(r) { return parseFloat(r.appraisal) || null; } },
     est: { label: '예상매도가', first: 1, val: function(r, e) { return e.ve ? e.ve.est : null; } },
@@ -4982,7 +4983,7 @@ var VILLA_COLS = {
     win: { label: '예상 낙찰가', first: 1, val: function(r, e) { return e.wb ? e.wb.price : null; } },
     rec: { label: '추천가', first: 1, val: function(r, e) { return e.pn && e.pn.ev ? e.pn.ev.bid : null; } },
     p: { label: '낙찰 가능성', first: -1, val: function(r, e) { return e.pn && e.pn.ev ? e.pn.ev.p : null; } },
-    net: { label: '순이익', first: -1, val: function(r, e) { return e.pn && e.pn.ev ? e.pn.ev.net : null; } },
+    net: { label: '순이익', first: -1, val: function(r, e) { return sortNetOf(r); } },   // 화면에 보이는 값(canonCost)과 같은 값으로 정렬
     evv: { label: '기대수익', first: -1, val: function(r, e) { return e.pn && e.pn.ev ? e.pn.ev.p * e.pn.ev.net : null; } },
     liq: { label: '생활권 거래', first: -1, val: function(r, e) { return e.liq ? e.liq.r500.a6 : null; } },
     cash: { label: '월세 현금흐름', first: -1, val: function(r, e) { var c = villaRentCash(r, e); return c ? c.cf : null; } },
@@ -4990,8 +4991,9 @@ var VILLA_COLS = {
     hs: { label: '도시민박', first: 1, val: function(r) { var st = hsBld[r.id]; return st && st.chk ? ({ ok: 0, check: 1, no: 2 })[st.chk.verdict] : null; } },
     net1y: { label: '순증', first: -1, val: function(r) { var dk = hsDongKey(r.a.addr), ag = dk && homestayAgg && homestayAgg.byDong ? homestayAgg.byDong[dk] : null; return ag ? ag.net1y : null; } }
 };
-function setVillaCol(k) { var s = bidBoardState; if ((s.villaCol || 'verdict') === k) s.villaDir = -(s.villaDir || 1); else { s.villaCol = k; s.villaDir = VILLA_COLS[k].first; } s.villaLimit = pageN(); renderBidBoard(); }
+function setVillaCol(k) { var s = bidBoardState; if ((s.villaCol || 'verdict') === k) { if ((s.villaDir || 1) !== VILLA_COLS[k].first) { s.villaCol = 'verdict'; s.villaDir = 1; } else s.villaDir = -(s.villaDir || 1); } else { s.villaCol = k; s.villaDir = VILLA_COLS[k].first; } s.villaLimit = pageN(); renderBidBoard(); }
 function villaTh(k, label) {
+    if (!SORT_OK.villa[k]) return '<span>' + (label || VILLA_COLS[k].label) + '</span>';
     var s = bidBoardState, col = s.villaCol || 'verdict', on = col === k, c = VILLA_COLS[k], dir = s.villaDir || 1;
     return '<span class="bb2-sortlink' + (on ? ' on' : '') + '" title="눌러서 ' + (on ? (dir === 1 ? '내림차순' : '오름차순') : (c.first === 1 ? '오름차순' : '내림차순')) + ' 정렬" onclick="event.stopPropagation();setVillaCol(\'' + k + '\')">' + (label || c.label) + '<span class="bb-arrow">' + (on ? (dir === 1 ? '▲' : '▼') : '↕') + '</span></span>';
 }
@@ -5518,7 +5520,7 @@ function renderVillaLite(body) {
         h += nvSortBar('villa') + '<div class="nv-list">' + rows.slice(0, lim).map(function(r) { return nvVillaCard(r, evs[r.id]); }).join('') + '</div>' + (rows.length > lim ? '<div style="text-align:center;padding:14px;"><button class="bb-csv" style="font-size:13px;padding:8px 18px;" onclick="villaMore()">+ 더 보기 (남은 ' + (rows.length - lim) + '건)</button></div>' : '');
         window.__villaLastHtml = h; window.__villaLastKey = vKey; body.innerHTML = h; return;
     }
-    h += '<table class="bb2-table bb2-vtable"><thead><tr><th>' + villaTh('verdict') + '</th><th>' + villaTh('date') + '</th><th>' + villaTh('name') + '</th><th class="r">' + villaTh('minBid') + '</th><th class="r">' + villaTh('appr') + '</th><th class="r">' + villaTh('est') + '<div class="bb2-subsort" style="justify-content:flex-end;">' + villaTh('err', '오차') + '</div></th><th class="r">필요 마진 · 입찰 상한<div class="bb2-subsort" style="justify-content:flex-end;">' + villaTh('margin', '마진') + villaTh('cap', '상한') + '</div></th><th class="r">예상 낙찰가 · 추천가<div class="bb2-subsort" style="justify-content:flex-end;">' + villaTh('win', '낙찰가') + villaTh('rec', '추천가') + villaTh('p', '가능성') + villaTh('net', '순이익') + villaTh('evv', '기대수익') + '</div></th><th class="r">생활권 거래<div class="bb-sub" style="display:block;">반경 500m (1km)</div><div class="bb2-subsort" style="justify-content:flex-end;">' + villaTh('liq', '6개월') + '</div></th><th class="r">월세 현금흐름<div class="bb-sub" style="display:block;">월세 − 대출이자</div><div class="bb2-subsort" style="justify-content:flex-end;">' + villaTh('cash', '현금흐름') + '</div></th><th>건물(대장)<div class="bb2-subsort">' + villaTh('age', '연식') + '</div></th><th>' + villaTh('hs') + '</th><th>이 동의 도시민박<div class="bb2-subsort">' + villaTh('net1y', '순증') + '</div></th></tr></thead><tbody>';
+    h += nvSortBar('villa') + '<table class="bb2-table bb2-vtable"><thead><tr><th>' + villaTh('verdict') + '</th><th>' + villaTh('date') + '</th><th>' + villaTh('name') + '</th><th class="r">' + villaTh('minBid') + '</th><th class="r">' + villaTh('appr') + '</th><th class="r">' + villaTh('est') + '<div class="bb2-subsort" style="justify-content:flex-end;">' + villaTh('err', '오차') + '</div></th><th class="r">필요 마진 · 입찰 상한<div class="bb2-subsort" style="justify-content:flex-end;">' + villaTh('margin', '마진') + villaTh('cap', '상한') + '</div></th><th class="r">예상 낙찰가 · 추천가<div class="bb2-subsort" style="justify-content:flex-end;">' + villaTh('win', '낙찰가') + villaTh('rec', '추천가') + villaTh('p', '가능성') + villaTh('net', '순이익') + villaTh('evv', '기대수익') + '</div></th><th class="r">생활권 거래<div class="bb-sub" style="display:block;">반경 500m (1km)</div><div class="bb2-subsort" style="justify-content:flex-end;">' + villaTh('liq', '6개월') + '</div></th><th class="r">월세 현금흐름<div class="bb-sub" style="display:block;">월세 − 대출이자</div><div class="bb2-subsort" style="justify-content:flex-end;">' + villaTh('cash', '현금흐름') + '</div></th><th>건물(대장)<div class="bb2-subsort">' + villaTh('age', '연식') + '</div></th><th>' + villaTh('hs') + '</th><th>이 동의 도시민박<div class="bb2-subsort">' + villaTh('net1y', '순증') + '</div></th></tr></thead><tbody>';
     rows.slice(0, lim).forEach(function(r) {
         var ev = evs[r.id], st = hsBld[r.id] || {}, chk = st.chk, t = ev.t, idJs = String(r.id).replace(/\\/g, '\\\\').replace(/'/g, "\\'"), ve = ev.ve, mp = ev.mp, wb = ev.wb, pn = ev.pn;
         var dk = hsDongKey(r.a.addr), ag = dk && homestayAgg && homestayAgg.byDong ? homestayAgg.byDong[dk] : null, sc = ag ? (HS_STATE[ag.state] || HS_STATE['안정']) : null;
@@ -23363,7 +23365,7 @@ var LITE_COLS = {
     crowd: { label: '물건별 예상 응찰', first: -1, val: function(r) { var c = crowdFor(r); return c ? c.bidN : null; } },
     comp: { label: '예상 입찰자', first: -1, val: function(r) { return r.winbid && r.winbid.bidN != null ? r.winbid.bidN : null; } },
     p: { label: '낙찰 가능성', first: -1, val: function(r) { return r.pick && r.pick.ev ? r.pick.ev.p : null; } },
-    net: { label: '예상 순이익', first: -1, val: function(r) { return r.pick && r.pick.ev ? r.pick.ev.net : null; } },
+    net: { label: '예상 순이익', first: -1, val: function(r) { return sortNetOf(r); } },   // 화면에 보이는 값(canonCost)과 같은 값으로 정렬
     rate: { label: '마진율', first: -1, val: function(r) { return r.pick && r.pick.ev && r.sale ? r.pick.ev.pre / r.sale : null; } },
     ev: { label: '기대수익', first: -1, val: function(r) { return r.pick && r.pick.ev ? r.pick.ev.p * r.pick.ev.net : null; } }
 };
@@ -23410,10 +23412,11 @@ document.addEventListener('click', function(e) { var p = document.getElementById
 function infoI(key) { return '<span class="bb2-i" title="계산 방식 보기" onclick="showInfoPop(\'' + key + '\', this, event)">ⓘ</span>'; }
 function setLiteCol(k) {
     var s = bidBoardState;
-    if (s.liteCol === k) s.liteDir = -s.liteDir; else { s.liteCol = k; s.liteDir = LITE_COLS[k].first; }
+    if (s.liteCol === k) { if (s.liteDir !== LITE_COLS[k].first) { s.liteCol = 'verdict'; s.liteDir = 1; } else s.liteDir = -s.liteDir; } else { s.liteCol = k; s.liteDir = LITE_COLS[k].first; }
     renderBidBoard();
 }
 function liteTh(k, label, right) {
+    if (!SORT_OK.apt[k]) return '<span>' + (label || LITE_COLS[k].label) + '</span>';
     var s = bidBoardState, on = s.liteCol === k, c = LITE_COLS[k];
     return '<span class="bb2-sortlink' + (on ? ' on' : '') + '" title="눌러서 ' + (on ? (s.liteDir === 1 ? '내림차순' : '오름차순') : (c.first === 1 ? '오름차순' : '내림차순')) + ' 정렬" onclick="event.stopPropagation();setLiteCol(\'' + k + '\')">' + (label || c.label) + '<span class="bb-arrow">' + (on ? (s.liteDir === 1 ? '▲' : '▼') : '↕') + '</span></span>';
 }
@@ -23582,7 +23585,7 @@ function renderTop10() {
 /* 아파트 입찰후보 표(PC 화면) - 임장 후보·패스·전체와 즐겨찾기 탭이 같이 씀(2026-11-21: 즐겨찾기가 PC에서도 모바일식 카드로 나오던 것을 같은 표로) */
 function bbAptTableHtml(rows, subRow) {
     var money = function(v) { return v ? toEok(String(Math.round(v))) : '-'; };
-    return subRow + '<table class="bb2-table bb2-atable"><thead><tr>'
+    return subRow + nvSortBar('apt') + '<table class="bb2-table bb2-atable"><thead><tr>'
         + '<th>' + liteTh('verdict') + '</th><th>' + liteTh('date') + '</th><th>' + liteTh('name') + '</th><th class="r">' + liteTh('fails') + '</th>'
         + '<th class="r">동일평형 거래<div class="bb2-subsort" style="justify-content:flex-end;">' + liteTh('n12', '1년') + liteTh('nYear', '올해') + liteTh('last', '마지막') + '</div></th>'
         + '<th>거래량 순위·회전율<div class="bb2-subsort">' + liteTh('turn', '회전율') + liteTh('liv', '생활권') + liteTh('band', '평형') + liteTh('dong', '동') + '</div></th>'
@@ -23705,7 +23708,7 @@ document.addEventListener('pointerdown', function(e) { if (e.target.closest && e
 var renderBidBoardNow = renderBidBoard;
 renderBidBoard = function() {
     if (bbPtrDownAt && Date.now() - bbPtrDownAt < 3000) { bbRenderPending = true; return; }
-    bbRenderPending = false; return renderBidBoardNow.apply(this, arguments);
+    bbRenderPending = false; window.__sortNetMemo = null; return renderBidBoardNow.apply(this, arguments);
 };
 function renderBidBoard() {
     if (bidBoardState.lite) return renderBidBoardLite();
@@ -35074,7 +35077,7 @@ window.addEventListener('load', function() {
 @media screen {
   #bid-board #bb-body .bb2-table, #bid-board #bb-body .bb2-table tbody { display:block; background:none; box-shadow:none; }
   #bid-board #bb-body .bb2-table tbody { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap:10px; }
-  #bid-board #bb-body .bb2-table thead { display:block; margin-bottom:8px; }
+  #bid-board #bb-body .bb2-table thead { display:none !important; }   /* 정렬은 표 위 정렬 줄(이름·순이익·예상매도가·입찰일)로만 */
   #bid-board #bb-body .bb2-table thead tr { display:flex; flex-wrap:wrap; gap:6px; background:none; box-shadow:none; padding:0; }
   #bid-board #bb-body .bb2-table thead th { position:static; border:1px solid #dfe3e8; border-radius:999px; padding:4px 10px; background:#fff; width:auto; }
   #bid-board #bb-body .bb2-table thead th .bb2-subsort, #bid-board #bb-body .bb2-table thead th br { display:none; }
