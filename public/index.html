@@ -22585,7 +22585,9 @@ function applyPickToRow(row) {
    C) 소진 예상 기간: (같은 평형 호가 매물 수 + 1) ÷ 월 거래 수(n12÷12) - 지금 속도로 매물이 다 팔리는 데 걸리는 개월(재고월수). 호가 매물은 붙여넣은 지 30일 이내만. 과거 호가 기록이 없어 백테스트는 못 했고(검증 전),
       곡선 기반 보유 기간보다 길면 그 값(최대 12개월)으로 보유 기간을 늘림(보수적 방향). 붙여넣을 때마다 listingHistory에 쌓아 3~6개월 뒤 검증. */
 var liqCurve = null;
+var _liqLoading = false;
 function loadLiqCurve() {
+    if (_liqLoading || liqCurve) return; _liqLoading = true;
     var ok = function(d) { return d && Array.isArray(d.bins) && d.bins.length >= 4; };
     fetch('/api/data-coverage?mode=liqcurve').then(function(r) { return r.json(); }).then(function(d) { if (!ok(d)) throw new Error('empty'); liqCurve = d; finalizeStaleRows(); })
         .catch(function() { return fetch('/liquidity-curve.json').then(function(r) { return r.json(); }).then(function(d) { if (ok(d)) { liqCurve = d; finalizeStaleRows(); } }); }).catch(function() {});
@@ -22696,7 +22698,8 @@ function finalizeStaleRows(cb) {
 async function boardInputsReady(ms) { // 내 자산·낙찰가 모델이 도착하길 잠깐 기다림(지문을 맞춰 다시 계산을 건너뛰려고)
     try { loadWinbidModel(); } catch (e) {}
     try { loadSaleRuleParams(); } catch (e) {}
-    var t = Date.now(); while (Date.now() - t < ms && (!winbidModel || !myAssets.loaded)) await new Promise(function(r) { setTimeout(r, 50); });
+    try { loadLiqCurve(); } catch (e) {}
+    var t = Date.now(); while (Date.now() - t < ms && (!winbidModel || !myAssets.loaded || !liqCurve || !SALE_RULE_PARAMS.gen)) await new Promise(function(r) { setTimeout(r, 50); });
 }
 function finalizeBidBoardRow(row) {
     var a = row.a, type = row.type, minBid = row.minBid, pyung = row.pyung;
