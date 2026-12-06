@@ -3614,7 +3614,10 @@ def winbid_model(R, now):
         _gl, _gh = float(np.quantile(res[_fi], 0.05)), float(np.quantile(res[_fi], 0.95)); _yv = res[_vi]
         _s_qr, _s_g = _isc(_l, _h, _yv), _isc(np.full(len(_vi), _gl), np.full(len(_vi), _gh), _yv)
         mu2, sd2, co2 = _qrfit(_o)
-        full["rangeQR"] = {"cols": ["lmin", "fails"], "mu": [float(v) for v in mu2], "sd": [float(v) for v in sd2], "lo": co2["lo"], "hi": co2["hi"], "n": int(len(_o)), "use": bool(_s_qr < _s_g),
+        _dom = []
+        for _j in range(2):
+            _q1, _q3 = np.quantile(_Fq[_o][:, _j], [0.25, 0.75]); _dom.append([float(_q1 - 1.5 * (_q3 - _q1)), float(_q3 + 1.5 * (_q3 - _q1))])   # 학습 자료의 보통 범위 울타리(상자그림 규칙) - 이 밖 물건은 앱이 이 방식을 쓰지 않음
+        full["rangeQR"] = {"cols": ["lmin", "fails"], "dom": _dom, "mu": [float(v) for v in mu2], "sd": [float(v) for v in sd2], "lo": co2["lo"], "hi": co2["hi"], "n": int(len(_o)), "use": bool(_s_qr < _s_g),
                            "check": {"검증 n": int(len(_vi)), "물건별 구간점수": round(_s_qr, 4), "전체 한 줄 구간점수": round(_s_g, 4), "물건별 적중%": round(float(((_yv >= _l) & (_yv <= _h)).mean()) * 100, 1), "전체 한 줄 적중%": round(float(((_yv >= _gl) & (_yv <= _gh)).mean()) * 100, 1),
                                      "물건별 폭 중앙%": round(float(np.median(np.exp(_h - _l) - 1)) * 100, 1), "전체 한 줄 폭%": round((np.exp(_gh - _gl) - 1) * 100, 1)}}
         print("  📐 물건별 낙찰 범위:", json.dumps({k2: v2 for k2, v2 in full["rangeQR"].items() if k2 in ("use", "n", "check")}, ensure_ascii=False))
