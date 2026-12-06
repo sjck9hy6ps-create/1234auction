@@ -28,7 +28,6 @@ await page.addInitScript((f) => { window.__rcForce = f; window.__prefetchAhead =
 page.setDefaultTimeout(60000);
 page.on('pageerror', (e) => console.log('페이지 오류:', String(e).slice(0, 200)));
 console.log('앱 여는 중…');
-page.on('pageerror', (e) => console.log('페이지 오류:', String(e).slice(0, 200)));   // 물건 0건 원인 확인용(2026-12-06)
 page.on('console', (m) => { if (m.type() === 'error') console.log('화면 오류:', m.text().slice(0, 200)); });
 page.on('requestfailed', (q) => console.log('요청 실패:', q.url().split('?')[0].slice(0, 120), q.failure() && q.failure().errorText));
 await page.goto(SITE, { waitUntil: 'load' });
