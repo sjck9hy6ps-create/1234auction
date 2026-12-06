@@ -615,6 +615,18 @@ def eval_winbid(df, pt, featurize, pt_all=None, mq=None, newin=None):
     _cc = int(os.environ.get("CASE_CUTOFF", "20260601")); _ce = int(os.environ.get("CASE_END", "99999999"))
     tr = (D["sale"] < _cc).values; te = ((D["sale"] >= _cc) & (D["sale"] < _ce)).values
     print(f"학습 {tr.sum():,} / 시험({_cc}~{_ce}) {te.sum():,}")
+    if os.environ.get("RANGE_STACK") == "1":   # 2026-12-06 낙찰가 범위(오차 폭) 시험을 '종합 예상매도가' 기준으로(저장 없음): 예전 예상매도가 vs 종합 예상매도가를 같은 사례·같은 방식으로 비교. 종합 모델은 2026-06 이전 거래로 학습돼 2026-07 이후만 입찰 전 상태에 가까움
+        _sp = importlib.util.spec_from_file_location("rt", os.path.join(HERE, "range_test.py")); rt = importlib.util.module_from_spec(_sp); _sp.loader.exec_module(rt)
+        Dr = D.reset_index(drop=True); actr = Dr["actual"].values
+        f3 = Dr["fails"].map(lambda v: "?" if v is None or pd.isna(v) else ("0" if int(v) == 0 else ("1" if int(v) == 1 else ("2" if int(v) == 2 else "3+")))).values
+        groups = {"유찰": f3, "지역": Dr["region"].str.split().str[0].values, "근거단계": Dr["lvl"].astype(str).values, "시세대": pd.qcut(Dr["stack"], 3, labels=["저가", "중가", "고가"]).astype(str).values}
+        for nm, col, XX in (("예전 예상매도가", "base", Xb), ("종합 예상매도가", "stack", Xs)):
+            est = Dr[col].values; yy = np.log(actr / est); XXr = XX.reset_index(drop=True)
+            F_ = pd.DataFrame(index=Dr.index); F_["lmin"] = np.log(Dr["minbid"].values / est); F_["fails"] = pd.to_numeric(Dr["fails"], errors="coerce").fillna(-1).astype(float); F_["area"] = Dr["area"].values; F_["fl"] = Dr["fl"].values
+            F_["age"] = 2026 - pd.to_numeric(Dr["by"], errors="coerce"); F_["lest"] = np.log(est); F_["month"] = (Dr["sale"] // 100) % 100
+            F_["reg"] = Dr["region"].astype("category").cat.codes.astype(float); F_["lvl"] = Dr["lvl"].astype("category").cat.codes.astype(float)
+            rt.run("빌라 " + nm, Dr, yy, F_, lambda idx, XXr=XXr, yy=yy: fit_additive(XXr.iloc[idx], yy[idx], FAC), lambda m, idx, XXr=XXr: predict_additive(m, XXr.iloc[idx], FAC), groups, f3, min_tr=300, min_cal=100, min_te=20, start=20260701)
+        return
     act = D["actual"].values
     mA = fit_additive(Xb[tr], np.log(act[tr] / D["base"].values[tr]), FAC)
     mB = fit_additive(Xs[tr], np.log(act[tr] / D["stack"].values[tr]), FAC)
