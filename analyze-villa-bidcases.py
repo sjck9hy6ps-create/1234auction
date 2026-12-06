@@ -106,6 +106,18 @@ def main():
     # 2026-11-04(사용자 원칙): 감정가는 쓰지 않음. 시세 대비 최저가(lb)는 입찰자 수를 정하는 큰 요소라 유지
     FAC = [("lb", 10), ("fails", 120), ("region", 120), ("size", 30), ("floor", 30), ("age", 60), ("lvl", 60), ("season", 300), ("dong", 40)]
     y = np.log(D["ratio"].values)
+    if os.environ.get("VILLA_RANGETEST") == "1":   # 2026-12-06 빌라 예상 낙찰가 상한·하한(물건별 범위) 방식 비교 - 전 기간 전수(저장 없음)
+        _sp = importlib.util.spec_from_file_location("rt", os.path.join(HERE, "range_test.py")); rt = importlib.util.module_from_spec(_sp); _sp.loader.exec_module(rt)
+        Dr = D.reset_index(drop=True); Xr = X.reset_index(drop=True); yr = np.log(Dr["ratio"].values)
+        F = pd.DataFrame(index=Dr.index); F["lmin"] = np.log(Dr["minbid"] / Dr["est"]); F["fails"] = pd.to_numeric(Dr["fails"], errors="coerce").fillna(-1).astype(float); F["area"] = Dr["area"]; F["fl"] = Dr["fl"]
+        F["age"] = 2026 - pd.to_numeric(Dr["by"], errors="coerce"); F["lest"] = np.log(Dr["est"]); F["month"] = (Dr["sale"] // 100) % 100
+        F["reg"] = Dr["region"].astype("category").cat.codes.astype(float); F["dongc"] = (Dr["region"] + "|" + Dr["dong"]).astype("category").cat.codes.astype(float)
+        F["lvl"] = Dr["lvl"].astype("category").cat.codes.astype(float)
+        f3 = Xr["fails"].map(lambda v: "0" if v == "0" else ("1" if v == "1" else ("2" if v == "2" else "3+"))).values
+        groups = {"유찰": f3, "지역": Dr["region"].str.split().str[0].values, "근거단계": Dr["lvl"].astype(str).values, "연식": Xr["age"].values,
+                  "시세대": pd.qcut(Dr["est"], 3, labels=["저가", "중가", "고가"]).astype(str).values, "연도": (Dr["sale"] // 10000).astype(str).values}
+        rt.run("빌라(수도권)", Dr, yr, F, lambda idx: fit_additive(Xr.iloc[idx], yr[idx], FAC), lambda m, idx: predict(m, Xr.iloc[idx], FAC), groups, f3, min_tr=600, min_cal=80, min_te=20, start=20220701)
+        return
     cut = 20260601
     tr = (D["sale"] < cut).values; te = ~tr
     print(f"학습 {tr.sum():,} / 시험(2026-06~) {te.sum():,}")

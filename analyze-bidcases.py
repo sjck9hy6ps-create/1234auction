@@ -763,6 +763,8 @@ def main():
             xf_check_main(R, now); return
         if os.environ.get("WB_FACTORSEARCH") == "1":   # 2026-11-17 사건별 요인 후보 시험 + GBM·사건별 범위 확인(저장 없음)
             factor_search_test(R, now); return
+        if os.environ.get("WB_RANGETEST") == "1":   # 2026-12-06 예상 낙찰가 상한·하한(물건별 범위) 방식 비교 - 5년 전수(저장 없음)
+            range_test_main(R, now); return
         if os.environ.get("WB_SEASON2") == "1":   # 2026-11-17 계절 vs 시장(시군구 가격 지수 함께) 시험(저장 없음)
             season2_test(R, now); return
         if os.environ.get("WB_SEASON") == "1":   # 2026-11-17 시장 분위기(낙찰가율·응찰자 수) - 계절 vs 시장 구분 시험(저장 없음)
@@ -2740,6 +2742,45 @@ def factor_search_test(R, now):
     print("📋 FS_JSON " + json.dumps(out, ensure_ascii=False))
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8").write("### 사건별 요인 후보 시험·GBM·범위\n```json\n" + json.dumps(out, ensure_ascii=False, indent=1) + "\n```\n")
+
+
+def range_test_main(R, now):
+    """2026-12-06(사용자: 예상 낙찰가 상한·하한을 물건별로, 5년 이상 전수로 시험) 저장 없음 - range_test.py 참고"""
+    global WB_FACTORS
+    import importlib.util
+    _sp = importlib.util.spec_from_file_location("rt", os.path.join(os.path.dirname(os.path.abspath(__file__)), "range_test.py")); rt = importlib.util.module_from_spec(_sp); _sp.loader.exec_module(rt)
+    R = R.copy(); R["est"] = R["est_stack"].where(R["est_stack"] > 0)
+    D = R[R["est"].notna() & (R["est"] > 0) & R["actual"].notna() & R["minbid"].notna() & (R["minbid"] > 0) & (R["sale"] >= 20200101)].copy()
+    D = D[np.log(D["actual"] / D["est"]).between(np.log(0.4), np.log(1.6))].sort_values("sale").reset_index(drop=True)
+    D["sale"] = D["sale"].astype(int); y = np.log(D["actual"] / D["est"]).values
+    print(f"  전체 사례 {len(D):,}건 {int(D['sale'].min())}~{int(D['sale'].max())}", flush=True)
+    WB_FACTORS = [("lb", 10), ("fails", 120), ("region", 120), ("tier", 5), ("season", 300), ("floor", 5), ("size", 30), ("own", 120), ("dong", 40), ("flowM", 60), ("flowL", 60), ("flowS", 60), ("flowC", 60), ("jb", 40)]
+    F = pd.DataFrame(index=D.index); F["lmin"] = np.log(D["minbid"] / D["est"]); F["fails"] = D["fails"].fillna(-1).astype(float); F["area"] = D["area"]; F["own"] = D["own"].fillna(0).astype(float); F["month"] = (D["sale"] // 100) % 100
+    for cn_ in ("flow_dong", "flow_sgg", "flow_cx", "flow_dong_v", "flow_sgg_v", "flow_cx_v", "flowR2_p", "flowR2_v", "flowR2_t", "jb", "mi_m3", "mi_m12", "age", "cx3y", "cx12", "floor"):
+        F[cn_] = pd.to_numeric(D[cn_], errors="coerce") if cn_ in D.columns else np.nan
+    F["cap"] = (D["flow_cls"] == "수도권").astype(float); F["reg"] = D["region"].astype("category").cat.codes.clip(lower=0).astype(float)
+    F["lest"] = np.log(D["est"])
+    # 같은 단지(번지) 앞선 낙찰 오차의 흩어짐 - 그 단지 낙찰이 얼마나 들쭉날쭉했나(낙찰 3일 전까지)
+    try:
+        dn = pd.to_datetime(D["sale"].astype(str), format="%Y%m%d").values.astype("datetime64[D]").astype(np.int64)
+        key = (D["region"].astype(str) + "|" + D["dk"].astype(str) + "|" + D["bunji_s"].astype(str)).values
+        cn = np.zeros(len(D)); csd = np.full(len(D), np.nan); idx = {}
+        for i, k in enumerate(key): idx.setdefault(k, []).append(i)
+        for k, ii in idx.items():
+            ii = np.array(ii); dd = dn[ii]
+            for a_, i in enumerate(ii):
+                lo = np.searchsorted(dd, dn[i] - 1095, "left"); hi = np.searchsorted(dd, dn[i] - 3, "right")
+                if hi > lo:
+                    sl = ii[lo:hi]; cn[i] = len(sl)
+                    if len(sl) >= 2: csd[i] = float(np.std(y[sl]))
+        F["cxn_prev"] = cn; F["cxsd_prev"] = csd
+    except Exception as e:
+        print("  단지 흩어짐 요인 건너뜀:", e)
+    f3 = D["fails"].map(lambda v: "?" if v is None or (isinstance(v, float) and np.isnan(v)) else ("0" if v == 0 else ("1" if v == 1 else "2+"))).values
+    tert = pd.qcut(D["est"], 3, labels=["저가", "중가", "고가"]).astype(str).values
+    groups = {"유찰": f3, "지역": D["flow_cls"].fillna("?").astype(str).values, "시세대": tert, "같은단지낙찰": np.where(D["own"].fillna(0) <= 2, "거래1~2", np.where(D["own"].fillna(0) <= 10, "거래3~10", "거래11+")),
+              "연도": (D["sale"] // 10000).astype(str).values}
+    rt.run("아파트", D, y, F, lambda idx: wb_fit(D.iloc[idx]), lambda m, idx: wb_predict(m, D.iloc[idx]), groups, f3, min_tr=1000)
 
 
 def season2_test(R, now):

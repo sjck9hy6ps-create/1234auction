@@ -1,0 +1,116 @@
+"""
+예상 낙찰가 상한·하한(오차 범위) 방식 비교 시험 (2026-12-06, 사용자 요청) - 저장 없음
+목표: 실제 낙찰가가 범위 안에 거의 항상 들어오고(적중 80·90·95%), 범위는 물건마다 정보에 맞게 달라야 함.
+방식 (모두 '그 시점 이전 자료로만' 학습·보정, 분기마다 앞으로 굴려 가며 전수 채점):
+  M0  현재 방식: 유찰 횟수 3군 고정 오차표(보정 구간 오차의 분위수)
+  M0b 전체 고정 한 줄: 모든 물건 같은 폭(정보 없음 기준선)
+  M2  물건별 GBM 분위수(그대로)
+  M3  물건별 GBM 분위수 + 보정(과거 6개월에서 못 맞춘 만큼 넓힘, CQR)
+  M4  물건별 오차 크기 예측으로 과거 오차를 나눠 표준화 → 분위수 × 그 물건 크기
+지표: 적중%(목표), 폭(중앙값 %), 구간 점수(낮을수록 좋음), 집단별 적중(최악 집단), 분기별 최악 적중, 폭-실제오차 상관(변별력)
+"""
+import json, os
+import numpy as np
+import pandas as pd
+from sklearn.ensemble import HistGradientBoostingRegressor
+
+LEVELS = (0.80, 0.90, 0.95)
+METHODS = ("M0 현재(유찰별 표)", "M0b 전체 한 줄", "M2 물건별 GBM", "M3 GBM+보정", "M4 오차크기 표준화")
+
+
+def _hgb(loss, q=None, it=150):
+    kw = dict(loss=loss, max_iter=it, learning_rate=0.06, max_leaf_nodes=15, min_samples_leaf=40, l2_regularization=1.0, random_state=0)
+    if q is not None: kw["quantile"] = q
+    return HistGradientBoostingRegressor(**kw)
+
+
+def _spearman(a, b):
+    a = pd.Series(a).rank().values; b = pd.Series(b).rank().values
+    if len(a) < 10 or np.std(a) == 0 or np.std(b) == 0: return None
+    return float(np.corrcoef(a, b)[0, 1])
+
+
+def run(name, D, y, F, fit, pred, groups, g3, min_tr=1000, min_cal=100, min_te=20, start=20210101):
+    """D: sale(int yyyymmdd) 열이 있는 DataFrame(0..n-1 인덱스), y: log(낙찰가/예상), F: 숫자 요인 표, fit(idx)->모델, pred(모델, idx)->중심 로그비,
+    groups: {집단이름: 라벨 배열}, g3: 유찰 3군 라벨 배열(현재 방식 재현용)"""
+    sale = D["sale"].values.astype(int); y = np.asarray(y, float); n = len(D)
+    d = pd.to_datetime(pd.Series(sale).astype(str), format="%Y%m%d")
+    qid = (d.dt.year * 10 + (d.dt.month - 1) // 3 + 1).values
+    qs = sorted(set(qid[sale >= start]))
+    rows = []; used = []
+    for q in qs:
+        qst = int(pd.Timestamp(year=q // 10, month=((q % 10) - 1) * 3 + 1, day=1).strftime("%Y%m%d"))
+        c0 = int((pd.Timestamp(str(qst)) - pd.DateOffset(months=6)).strftime("%Y%m%d"))
+        tr = np.where(sale < c0)[0]; cal = np.where((sale >= c0) & (sale < qst))[0]; te = np.where(qid == q)[0]
+        if len(tr) < min_tr or len(cal) < min_cal or len(te) < min_te: continue
+        m = fit(tr); pc = np.full(n, np.nan); pc[cal] = pred(m, cal); pc[te] = pred(m, te)
+        rc, rt = y[cal] - pc[cal], y[te] - pc[te]
+        # M4: 물건별 오차 크기 모델
+        ptr = pred(m, tr); ga = _hgb("absolute_error").fit(F.iloc[tr], np.abs(y[tr] - ptr))
+        sc = np.clip(ga.predict(F.iloc[cal]), 0.01, None); st = np.clip(ga.predict(F.iloc[te]), 0.01, None); z = rc / sc
+        g3c, g3t = np.asarray(g3)[cal], np.asarray(g3)[te]
+        for L in LEVELS:
+            a = 1 - L; qlo, qhi = a / 2, 1 - a / 2
+            out = {}
+            # M0b
+            lo0, hi0 = np.quantile(rc, qlo), np.quantile(rc, qhi)
+            out[METHODS[1]] = (pc[te] + lo0, pc[te] + hi0)
+            # M0
+            lo = np.zeros(len(te)); hi = np.zeros(len(te))
+            for gv in set(g3t):
+                mk = g3c == gv
+                l_, h_ = (np.quantile(rc[mk], qlo), np.quantile(rc[mk], qhi)) if mk.sum() >= 30 else (lo0, hi0)
+                lo[g3t == gv] = l_; hi[g3t == gv] = h_
+            out[METHODS[0]] = (pc[te] + lo, pc[te] + hi)
+            # M2, M3
+            gl = _hgb("quantile", qlo).fit(F.iloc[tr], y[tr]); gh = _hgb("quantile", qhi).fit(F.iloc[tr], y[tr])
+            cl, ch = gl.predict(F.iloc[cal]), gh.predict(F.iloc[cal]); tl, th = gl.predict(F.iloc[te]), gh.predict(F.iloc[te])
+            cl, ch = np.minimum(cl, ch), np.maximum(cl, ch); tl, th = np.minimum(tl, th), np.maximum(tl, th)
+            out[METHODS[2]] = (tl, th)
+            s = np.maximum(cl - y[cal], y[cal] - ch); k = min(1.0, np.ceil((len(s) + 1) * L) / len(s)); Qa = float(np.quantile(s, k))
+            out[METHODS[3]] = (tl - Qa, th + Qa)
+            # M4
+            out[METHODS[4]] = (pc[te] + st * np.quantile(z, qlo), pc[te] + st * np.quantile(z, qhi))
+            for mn, (lw, up) in out.items():
+                yt = y[te]; hit = (yt >= lw) & (yt <= up); w = up - lw
+                isc = w + (2 / a) * np.maximum(lw - yt, 0) + (2 / a) * np.maximum(yt - up, 0)
+                dfq = pd.DataFrame({"q": q, "m": mn, "L": L, "hit": hit.astype(float), "w": w, "is": isc, "ae": np.abs(rt), "sale": sale[te], "i": te})
+                rows.append(dfq)
+        used.append((q, len(tr), len(cal), len(te)))
+        print(f"  [{name}] 분기 {q}: 학습 {len(tr):,} 보정 {len(cal):,} 채점 {len(te):,}", flush=True)
+    if not rows: print("  채점할 분기가 없음"); return None
+    S = pd.concat(rows, ignore_index=True)
+    last = pd.Timestamp(str(int(S["sale"].max())))
+    res = {"이름": name, "사례 수(채점)": int(len(S) // (len(LEVELS) * len(METHODS))), "기간": [int(S["sale"].min()), int(S["sale"].max())], "분기": [int(u[0]) for u in used], "결과": {}}
+    for L in LEVELS:
+        SL = S[S["L"] == L]; blk = {}
+        for mn in METHODS:
+            G = SL[SL["m"] == mn]
+            if not len(G): continue
+            r = {"n": int(len(G)), "적중%": round(float(G["hit"].mean()) * 100, 1), "폭 중앙%": round(float(np.median(np.exp(G["w"]) - 1)) * 100, 1),
+                 "구간점수": round(float(G["is"].mean()), 4), "폭-오차 상관": (None if _spearman(G["w"], G["ae"]) is None else round(_spearman(G["w"], G["ae"]), 3))}
+            qh = G.groupby("q")["hit"].agg(["mean", "count"]); qh = qh[qh["count"] >= 30]
+            if len(qh): r["분기 최악 적중%"] = round(float(qh["mean"].min()) * 100, 1); r["분기 적중 범위%"] = [round(float(qh["mean"].min()) * 100, 1), round(float(qh["mean"].max()) * 100, 1)]
+            gh = {}
+            for gn, lab in groups.items():
+                lab = np.asarray(lab, dtype=object)[G["i"].values]; tmp = pd.DataFrame({"g": lab, "h": G["hit"].values}).groupby("g")["h"].agg(["mean", "count"])
+                for k, v in tmp.iterrows():
+                    if v["count"] >= 100: gh[f"{gn}={k}"] = [int(v["count"]), round(float(v["mean"]) * 100, 1)]
+            if gh:
+                worst = min(gh.items(), key=lambda kv: kv[1][1]); r["최악 집단"] = {worst[0]: worst[1]}
+                r["집단 적중 범위%"] = [min(v[1] for v in gh.values()), max(v[1] for v in gh.values())]
+            r["집단별 적중%"] = gh
+            wins = {}
+            for mo in (3, 6, 9, 12):
+                since = int((last - pd.DateOffset(months=mo)).strftime("%Y%m%d")); GG = G[G["sale"] >= since]
+                if len(GG) >= 50: wins[f"최근{mo}개월"] = [int(len(GG)), round(float(GG["hit"].mean()) * 100, 1), round(float(np.median(np.exp(GG["w"]) - 1)) * 100, 1)]
+            r["최근 구간 [n, 적중%, 폭%]"] = wins
+            blk[mn] = r
+        res["결과"][f"{int(L * 100)}%"] = blk
+        print(f"\n  ===== [{name}] 목표 적중 {int(L * 100)}% =====")
+        for mn, r in blk.items():
+            print(f"  {mn}: 적중 {r['적중%']}% · 폭 중앙 {r['폭 중앙%']}% · 점수 {r['구간점수']} · 변별 {r['폭-오차 상관']} · 분기 최악 {r.get('분기 최악 적중%')} · 집단 범위 {r.get('집단 적중 범위%')} · 최악 {r.get('최악 집단')}")
+    print("📋 RANGE_JSON " + json.dumps(res, ensure_ascii=False, default=lambda o: o.item() if hasattr(o, "item") else str(o)))
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8").write(f"### 낙찰가 범위 방식 비교 - {name}\n```json\n" + json.dumps(res, ensure_ascii=False, indent=1, default=lambda o: o.item() if hasattr(o, "item") else str(o))[:900000] + "\n```\n")
+    return res
