@@ -106,6 +106,49 @@ def main():
     # 2026-11-04(사용자 원칙): 감정가는 쓰지 않음. 시세 대비 최저가(lb)는 입찰자 수를 정하는 큰 요소라 유지
     FAC = [("lb", 10), ("fails", 120), ("region", 120), ("size", 30), ("floor", 30), ("age", 60), ("lvl", 60), ("season", 300), ("dong", 40)]
     y = np.log(D["ratio"].values)
+    if os.environ.get("VILLA_ADDF") == "1":   # 2026-12-06 정보 더하기 시험(저장 없음): 모델에 없는 '낙찰 전에 알 수 있는' 정보를 더하면 폭이 줄고 검증(범위 안 비율)이 유지되나
+        _sp = importlib.util.spec_from_file_location("rt", os.path.join(HERE, "range_test.py")); rt = importlib.util.module_from_spec(_sp); _sp.loader.exec_module(rt)
+        Dr = D.reset_index(drop=True); Xr = X.reset_index(drop=True); yr = np.log(Dr["ratio"].values); Tr = T.reindex(D.index).reset_index(drop=True)
+        n = len(Dr); dayv = Tr["day"].values.astype(float); bld = Tr["bld"].values; dk = Tr["dk"].values; order = np.argsort(dayv, kind="stable")
+        # (a) 같은 건물 앞선 낙찰의 오차(낙찰가÷예상매도가) 평균·건수 (3년, 낙찰 3일 전까지) (b) 같은 동 최근 180일 낙찰의 오차 평균·건수
+        def prior(keys, win):
+            m = np.full(n, np.nan); c = np.zeros(n); sdv = np.full(n, np.nan); idx = {}
+            for i in order: idx.setdefault(keys[i], []).append(i)
+            for k, ii in idx.items():
+                ii = np.array(ii); dd = dayv[ii]
+                for a_, i in enumerate(ii):
+                    lo = np.searchsorted(dd, dayv[i] - win, "left"); hi = np.searchsorted(dd, dayv[i] - 3, "right")
+                    if hi > lo:
+                        sl = ii[lo:hi]; c[i] = len(sl); m[i] = float(np.mean(yr[sl]))
+                        if len(sl) >= 3: sdv[i] = float(np.std(yr[sl]))
+            return m, c, sdv
+        bm, bc, bs = prior(bld, 1095); dm, dc, ds = prior(dk, 180)
+        # (c) 같은 건물 거래가(㎡당) 흩어짐 - 낙찰 30일 전까지 2년
+        sdc = np.full(n, np.nan); cnt = np.zeros(n)
+        try:
+            gb = {k: (G["day"].values, np.log(G["ppm"].values)) for k, G in df.groupby("bld")}
+            for i in range(n):
+                t = gb.get(bld[i])
+                if t is None: continue
+                d_, p_ = t; lo = np.searchsorted(d_, dayv[i] - 30 - 730, "left"); hi = np.searchsorted(d_, dayv[i] - 30, "right")
+                if hi - lo >= 2: sdc[i] = float(np.std(p_[lo:hi])); cnt[i] = hi - lo
+                else: cnt[i] = max(hi - lo, 0)
+        except Exception as e: print("  거래 흩어짐 계산 건너뜀:", e)
+        base_F = pd.DataFrame(index=Dr.index); base_F["lmin"] = np.log(Dr["minbid"] / Dr["est"]); base_F["fails"] = pd.to_numeric(Dr["fails"], errors="coerce").fillna(-1).astype(float); base_F["area"] = Dr["area"]; base_F["fl"] = Dr["fl"]
+        base_F["age"] = 2026 - pd.to_numeric(Dr["by"], errors="coerce"); base_F["lest"] = np.log(Dr["est"]); base_F["month"] = (Dr["sale"] // 100) % 100
+        base_F["reg"] = Dr["region"].astype("category").cat.codes.astype(float); base_F["dongc"] = (Dr["region"] + "|" + Dr["dong"]).astype("category").cat.codes.astype(float); base_F["lvl"] = Dr["lvl"].astype("category").cat.codes.astype(float)
+        ext = base_F.copy(); ext["b_prev_mean"] = bm; ext["b_prev_n"] = bc; ext["b_prev_sd"] = bs; ext["d_prev_mean"] = dm; ext["d_prev_n"] = dc; ext["d_prev_sd"] = ds; ext["b_trade_sd"] = sdc; ext["b_trade_n"] = cnt
+        f3 = Xr["fails"].map(lambda v: "0" if v == "0" else ("1" if v == "1" else ("2" if v == "2" else "3+"))).values
+        groups = {"유찰": f3, "지역": Dr["region"].str.split().str[0].values, "근거단계": Dr["lvl"].astype(str).values, "연도": (Dr["sale"] // 10000).astype(str).values}
+        print("  피처 채움률:", {k: round(float(np.isfinite(v).mean()) * 100, 1) for k, v in (("건물 앞선 낙찰", bm), ("동 최근 낙찰", dm), ("건물 거래 흩어짐", sdc))}, flush=True)
+        # 중심값(가산 모델)에도 '동 최근 낙찰 오차' 구간 요인을 더해 본다
+        Xr2 = Xr.copy(); Xr2["dprev"] = pd.cut(pd.Series(dm), [-9, -0.15, -0.05, 0.05, 0.15, 9], labels=["d1", "d2", "d3", "d4", "d5"]).astype(str).values
+        Xr2["bprev"] = pd.cut(pd.Series(bm), [-9, -0.1, 0.1, 9], labels=["b1", "b2", "b3"]).astype(str).values
+        FAC2 = FAC + [("dprev", 40), ("bprev", 40)]
+        res = {}
+        for nm, FF, XX, FC in (("기준(지금 요인)", base_F, Xr, FAC), ("+낙찰 이력·거래 흩어짐(폭용 요인 + 중심값 요인)", ext, Xr2, FAC2)):
+            res[nm] = rt.run("빌라 " + nm, Dr, yr, FF, lambda idx, XX=XX, FC=FC: fit_additive(XX.iloc[idx], yr[idx], FC), lambda m, idx, XX=XX, FC=FC: predict(m, XX.iloc[idx], FC), groups, f3, min_tr=600, min_cal=80, min_te=20, start=20220701)
+        return
     if os.environ.get("VILLA_ABLATE") == "1":   # 2026-12-06 정보 빼기 시험(저장 없음): 같은 사건·같은 시험 구간에서 요인 하나를 빼면 오차 폭·오차가 얼마나 늘어나나 (3개 시험 구간)
         Dr = D.reset_index(drop=True); Xr = X.reset_index(drop=True); yr = np.log(Dr["ratio"].values); out = {}
         age_unknown = (Xr["age"].values == "?")
