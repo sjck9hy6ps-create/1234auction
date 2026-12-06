@@ -98,6 +98,32 @@ def fails_from_ratio(r):
     return None
 
 
+FAILS = []      # 중간에 난 오류(2026-12-06): 다른 계산은 계속하되, 끝에 모두 알리고 실행을 실패로 끝냄
+QUIET = {}      # 자료 한 건씩 넘긴 횟수(빈 값 등) - 알려만 줌
+
+
+def _failed(where):
+    import sys, traceback
+    et, ev, tb = sys.exc_info()
+    last = traceback.extract_tb(tb)[-1] if tb else None
+    FAILS.append(f"{where}번 구간: {et.__name__ if et else '?'}: {str(ev)[:160]} (줄 {last.lineno if last else '?'})")
+    traceback.print_exc()
+
+
+def _quiet(where):
+    QUIET[where] = QUIET.get(where, 0) + 1
+
+
+def report_failures():
+    if QUIET:
+        print("건별로 넘긴 횟수(원래 줄 번호: 횟수):", dict(sorted(QUIET.items())))
+    if FAILS:
+        print(f"::error::계산 {len(FAILS)}곳 실패")
+        for x in FAILS[:50]:
+            print("❌", x)
+        raise SystemExit(1)
+
+
 def main():
     now = datetime.now(timezone.utc).isoformat()
     print("🏃 낙찰사례 검증 시작", now)
@@ -245,6 +271,7 @@ def main():
                 if h_ > 0: HH[(str(r_.sigungu_cd), str(r_.bjdong_cd), str(r_.bun).zfill(4), str(r_.ji).zfill(4))] = h_
             print(f"  🏘 건축물대장 세대수 {len(HH):,}건")
         except Exception as e_:
+            _failed(247)
             print("  🏘 세대수 불러오기 건너뜀:", e_)
         cx_keys, cx_lat, cx_lon, cx_dd, cx_pp, cx_hh = [], [], [], [], [], []
         _trs = tr.sort_values("deal_date")
@@ -267,9 +294,11 @@ def main():
                 if _i is not None: CXLL[(_rn, _dk, _bj)] = (cx_lat[_i], cx_lon[_i])
             print(f"  🏘 사례 좌표 보충용 단지 좌표 {len(CXLL):,}곳")
         except Exception as e_:
+            _failed(269)
             print("  🏘 사례 좌표 보충 건너뜀:", e_)
         print(f"  🏘 생활반경용 단지 {CX['n']:,}곳(세대수 아는 곳 {int((CX['hh'] > 0).sum()):,})")
     except Exception as e_:
+        _failed(272)
         print("  🏘 생활반경 요인 건너뜀:", e_); CX = None
 
     def radius_flow(lat_, lon_, cut_ymd, km, ck_self=None):
@@ -315,6 +344,7 @@ def main():
                         for x in lst:
                             pop[(rg, dong_key(dg), avm.normalize_complex_name(x.get("danji")), bn)] = x.get("tier")
     except Exception as e:
+        _failed(317)
         print("  인기 등급 불러오기 실패(건너뜀):", e)
 
     out = []
@@ -379,6 +409,7 @@ def main():
                         rec_est["est_last3"] = float(np.median(raw[o3] * fi[o3])) * c.area if len(use) >= 3 else est
                         rec_est["est_n"] = len(use); rec_est["est_days"] = days
                     except Exception:
+                        _quiet(381)
                         rec_est = {}
                     break
             rec["est"] = est; rec["own"] = own
@@ -397,6 +428,7 @@ def main():
                 rec["est_rule_f"] = est_rule_asof(g, c, sale_d, cut, cut_ym, idx_at, flow=_fl)
                 rec["est_flow_rate"] = _fl["rate"] if _fl else None
             except Exception:
+                _quiet(399)
                 rec["est_rule_f"] = None
             # 2026-10-11 환금성: 입찰 30일 전 기준 같은 단지·같은 평형(±3㎡) 최근 1년 중개거래 수 - 앱의 "최근 1년 같은 평형 거래"와 같은 정의
             # 낙찰 뒤 6개월 안 같은 단지·같은 평형(±3㎡) 시장 실거래 중위값(되팔기와 무관한 시장 가격) - 지방 성적표에서 예상매도가와 비교
@@ -485,6 +517,7 @@ def main():
                             rec["est_blend" + tag] = ed if not rec.get("est") else 0.5 * rec["est"] + 0.5 * ed
                             rec["est_blend70" + tag] = ed if not rec.get("est") else 0.7 * rec["est"] + 0.3 * ed
         except Exception:
+            _quiet(487)
             pass
         try:  # 2026-11-17 시험용 열: 단지 가격 변동성(같은 평형대 직전 12개월 ln ㎡당가 표준편차)·단지 세대수 - factor_search_test에서만 씀
             _sd3 = int_to_date(c.sale_int); _ct3 = ymd_int(_sd3 - timedelta(days=30)); rec["cx_vol"] = None; rec["cx_hh"] = None
@@ -498,6 +531,7 @@ def main():
                         _i3 = CX["ck"].get(_ck3.mode().iloc[0])
                         if _i3 is not None: rec["cx_hh"] = int(CX["hh"][_i3])
         except Exception:
+            _quiet(500)
             rec["cx_vol"] = rec.get("cx_vol"); rec["cx_hh"] = rec.get("cx_hh")
         try:  # 2026-11-17 시장 지수(시험용 열): 입찰 30일 전 기준 시군구 ㎡당 가격 지수의 3·12개월 변화(월 지수는 3개월 이동중위값) - 계절 vs 시장 분리 시험(season_test)에서만 씀
             _cy = int(ymd_int(int_to_date(c.sale_int) - timedelta(days=30)) // 100); _sh = lambda ym, k: (ym // 100 + (ym % 100 - 1 - k) // 12) * 100 + ((ym % 100 - 1 - k) % 12) + 1
@@ -548,6 +582,7 @@ def main():
                     _af = adaptive_flow(_gd[0], _gd[1], _cut2, 6, 730) if (_gd and _H >= 100) else None
                     rec["afC_t"] = (_af["dens"] * 91.0 / _H * 100.0) if _af else None
                 except Exception:
+                    _quiet(550)
                     pass
             if g is not None and len(g):
                 _ga2 = g.sort_values("deal_date"); _gb = _ga2[(_ga2["size"] - c.area).abs() <= 10]
@@ -558,6 +593,7 @@ def main():
             _af = adaptive_flow(_rg[0], _rg[1], _cut2, 40, 365) if _rg else None
             rec["afS_rate"], rec["afS_z"], rec["afS_vol"] = (_af["rate"], _af["z"], _af["vol"]) if _af else (None, None, None)
         except Exception:
+            _quiet(560)
             pass
         out.append(rec)
     R = pd.DataFrame(out)
@@ -598,6 +634,7 @@ def main():
             R["afTC_s"] = [f"{c_}|T{t_}|{v_}" for c_, t_, v_ in zip(R["flow_cls"], _st_terc("afC_t"), _st_terc("afC_vol"))]
         print("  🌊 적응형 흐름 상태 계산:", {l_: round(float((R[f"af{l_}_s"].str.split("|").str[1] != "-").mean()) * 100, 1) for l_ in _lv})
     except Exception as e_:
+        _failed(600)
         print("  적응형 흐름 상태 건너뜀:", e_)
     R["ratio"] = R["actual"] / R["est"]
     R["err"] = (R["est"] - R["resale"]) / R["resale"]
@@ -607,6 +644,7 @@ def main():
     try:
         R.drop(columns=["notes"], errors="ignore").to_csv("bidcases-R.csv.gz", index=False, compression="gzip")
     except Exception as e:
+        _failed(609)
         print("  사례표 저장 실패(건너뜀):", e)
     obs_cut = ymd_int(datetime.now() - timedelta(days=270))  # 낙찰 후 9개월 이상 지난 건만 재매도 비율 계산
 
@@ -718,7 +756,7 @@ def main():
             if os.environ.get("APT_STACK_ONLY") == "1": return
         if not os.environ.get("APT_STACK_DIR"):
             try: apt_stack_load(R)
-            except Exception as e: print("  종합 평가 연결 건너뜀:", e)
+            except Exception as e: _failed(721); print("  종합 평가 연결 건너뜀:", e)
         if os.environ.get("WB_WIDECMP_DIR"):   # 2026-11-16 종합 평가 사례 넓힘 시험(저장 없음)
             widecmp_test(R, now); return
         if os.environ.get("WB_XFCHECK") == "1":   # 2026-11-18 번지 기준 단지 이력 요인이 운영 요인 위에서 최근 3·6·9·12개월 모두 좋아지는지(저장 없음)
@@ -740,9 +778,9 @@ def main():
         if os.environ.get("WB_BASEDIST_ONLY") == "1":   # 2026-11-16 낙찰비율 분포 보고(저장 없음)
             basedist_test(R, now)
             try: coverage_test(R, now)
-            except Exception as e: print("  집계 실패:", e)
+            except Exception as e: _failed(743); print("  집계 실패:", e)
             try: stackcmp_test(R, now)
-            except Exception as e: import traceback; print("  비교 실패:", e); traceback.print_exc()
+            except Exception as e: _failed(745); import traceback; print("  비교 실패:", e); traceback.print_exc()
             return
         if os.environ.get("WB_NOLB_ONLY") == "1":   # 2026-11-16 시험: 최저가 요인을 뺀 예상 낙찰가 모델 비교(앱·서버 저장값은 안 바뀜) - 끝나면 바로 종료
             nolb_test(R, now); return
@@ -752,21 +790,26 @@ def main():
                 crowd_analysis(R, now)
                 crowd_item_model(R, now)
             except Exception as e:
+                _failed(754)
                 print('  몰림 분석 건너뜀:', e)
             try: liquidity_curve(R, now)
-            except Exception as e: print('  환금성 곡선 실패(건너뜀):', e)
+            except Exception as e: _failed(757); print('  환금성 곡선 실패(건너뜀):', e)
         except Exception as e:
+            _failed(758)
             print('  예상 낙찰가 모델 실패(건너뜀):', e)
         try:
             weekly_report(R, datetime.now(), now)
         except Exception as e:
+            _failed(762)
             print('  주간 리포트 실패(건너뜀):', e)
     except Exception as e:
+        _failed(764)
         print("  지역 경쟁 강도 계산 실패(건너뜀):", e)
     write_back_resale_matches(cases, out)
     try:
         write_back_villa_matches(cases)
     except Exception as e:
+        _failed(769)
         print("  빌라 매칭 실패(건너뜀):", e)
     cyc.upsert_rows([{"id": "bidcase|__validation__", "payload": cyc.clean_json(summary), "fetched_at": now}])
     print("✅ 저장 완료")
@@ -815,6 +858,7 @@ def write_back_resale_matches(cases, out):
                     break
                 print("   저장 실패", r.status_code, r.text[:200])
             except Exception as e:
+                _failed(817)
                 print("   저장 오류", e)
         else:
             print("   ⚠️ 이 묶음은 건너뜀", i)
@@ -1150,6 +1194,7 @@ def crowd_item_model(R, now):
         unc = {"coverage": cov, "dayCommonCorr": None if icc is None else round(icc, 3), "hotDayResid": round(float(hot), 3), "coldDayResid": round(float(cold), 3), "reversal": rev, "hit": within}
         print("  🎲 불확실성:", unc)
     except Exception as e:
+        _failed(1152)
         unc = None; print("  불확실성 계산 건너뜀:", e)
     # 2026-10-25 (낙찰 가능성 높은 구간 점검) 입찰자가 몰릴 것으로 예상된 물건은 예상 낙찰가보다 비싸게 낙찰되나? - 물건별 몰림 수준(몰림 예상/보통/적게 예상)별 예상 낙찰가 잔차를
     # 앞 절반으로 구해 뒤 절반에 적용했을 때 오차가 줄면 보정 값을 예상 낙찰가 모델에 저장(앱이 몰림 수준에 따라 예상 낙찰가를 조정). 아니면 저장 안 함
@@ -1174,6 +1219,7 @@ def crowd_item_model(R, now):
         else:
             print("  → 몰림 수준 보정은 효과가 없어 저장하지 않음")
     except Exception as e:
+        _failed(1176)
         print("  몰림 수준 보정 검증 건너뜀:", e)
     if crowd_adj:
         try:
@@ -1182,6 +1228,7 @@ def crowd_item_model(R, now):
                 _wb = _rr.json()[0].get("payload") or {}; _wb["crowdAdj"] = {**crowd_adj, "generatedAt": now}
                 cyc.upsert_rows([{"id": "signal|__winbid__", "payload": cyc.clean_json(_wb), "fetched_at": now}]); print("  ✅ 몰림 수준 보정표 저장:", crowd_adj)
         except Exception as e:
+            _failed(1184)
             print("  몰림 수준 보정 저장 건너뜀:", e)
     # 배포용: 전체 데이터로 다시 학습
     mf = crowd_fit(X, y, CF)
@@ -1244,13 +1291,14 @@ def crowd_analysis(R, now):
             mfin = m; pr_f = pr
     # 요인 중요도(시험 구간, 순열)
     try:
-        smp = te.sample(min(4000, len(te)), random_state=1)
+        smp = te
         pi = permutation_importance(mfin, smp[ext_f], smp["crowd"], scoring="roc_auc", n_repeats=3, random_state=0)
         imp = sorted(zip(ext_f, pi.importances_mean), key=lambda x: -x[1])[:12]
         NAME = {"lb": "최저가÷시세", "fails_n": "유찰 횟수", "region_c_i": "지역", "tier_c_i": "인기 등급", "season": "입찰 월", "fl": "층", "area_n": "면적", "own_n": "시세 근거 거래 수", "lab": "감정가÷시세", "logmin": "최저가 금액", "age_n": "준공 연차", "cx3y_n": "단지 3년 거래량", "dong3y_n": "동 3년 거래량", "land_c_i": "토지 종류"}
         out["importance"] = [{"feature": NAME.get(f, f.replace("kw_", "특수조건: ")), "auc_drop": round(float(v), 4)} for f, v in imp]
         print("  중요도:", out["importance"])
     except Exception as e:
+        _failed(1253)
         print("  중요도 건너뜀:", e)
     # 요인별 몰림 비율(전체 사례)
     base = D["crowd"].mean()
@@ -1280,6 +1328,7 @@ def crowd_analysis(R, now):
         out["treeLeavesTest"] = sorted(L, key=lambda x: -x["crowdPct"])
         print("  규칙(시험 구간 잎별 몰림):", out["treeLeavesTest"]); print(out["tree"])
     except Exception as e:
+        _failed(1282)
         print("  규칙 건너뜀:", e)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8").write("### 입찰자 몰림 분석\n```json\n" + json.dumps(out, ensure_ascii=False, indent=1)[:9000] + "\n```\n")
@@ -1569,6 +1618,7 @@ def load_flow_coef():
         rbt = (d.get("coeff") or {}).get("riskByTrades")
         if isinstance(rbt, dict) and "error" not in rbt: RISK_BY_TRADES.update(rbt); print("  📉 실거래 기반 하방 표:", {k_: v_["n"] for k_, v_ in RISK_BY_TRADES.items()})
     except Exception as e:
+        _failed(1571)
         print("  흐름 계수 자동 선택 못 읽음(기본값 사용):", e)
 
 
@@ -1715,6 +1765,7 @@ def apt_stack_load(R):
             rows = (res[0]["payload"] or {}).get("rows", {}) if res else {}
             for k, v in rows.items(): mp[str(k)] = (v[0], v[1], None)
         except Exception as e:
+            _failed(1717)
             print("  아파트 종합 평가 값 불러오기 실패:", e)
     R["est_stack"] = R["id"].astype(str).map(lambda i: mp.get(i, (None,))[0])
     R["est_pre"] = R["id"].astype(str).map(lambda i: mp.get(i, (None, None))[1])
@@ -1789,6 +1840,7 @@ def resale_gap_report(R, now):
             _led.record(cyc, nm, {"n": int(len(g)), "err": round(float(g.abs().median()) * 100, 2), "bias": round(float(g.median()) * 100, 2),
                                   "hi10": round(float((g < -0.10).mean()) * 100, 1), "hit10": round(float((g.abs() <= 0.10).mean()) * 100, 1)}, lb)
     except Exception as e:
+        _failed(1791)
         print("  원장 기록 건너뜀(시세·예상매도가):", e)
     out["지역×보유기간"] = {f"{k[0]}|{k[1]}": st(G) for k, G in D.groupby(["cls", "hold"], observed=True) if len(G) >= 60}
     print("  되팔기 간극:", json.dumps({k: out[k] for k in ("n", "전체", "예전시세기준_전체", "지역", "보유기간", "거래수")}, ensure_ascii=False))
@@ -1809,6 +1861,7 @@ def jibang_scorecard(te, p, R0, now):
         _pz = requests.get(f"{SITE_URL}/api/data-coverage?mode=permit", timeout=120).json()
         zones = {region_norm(v[3]) for v in (_pz.get("flagged") or {}).values() if len(v) > 3 and v[3]}; zones.discard(None)
     except Exception as e:
+        _failed(1811)
         print("  허가구역 목록 불러오기 실패(구분 없이 진행):", e)
     METRO = ("부산", "대구", "광주", "대전", "울산", "세종")
     sub = lambda rg: "광역시" if str(rg)[:2] in METRO else "시·군"
@@ -1876,6 +1929,7 @@ def jibang_scorecard(te, p, R0, now):
         RP = pd.concat(parts) if parts else T.iloc[0:0].assign(recR=np.nan)
         RP = RP[RP["recR"].notna()]
     except Exception as e:
+        _failed(1878)
         print("  추천가 재계산 건너뜀:", e); RP = T.iloc[0:0].assign(recR=np.nan)
     def st_rec(G):
         won = (G["actual"].values <= G["recR"].values); out = {"n": int(len(G)), "추천가이하낙찰": prop(won), "실제÷추천가중앙": round(float(np.median(G["actual"].values / G["recR"].values)), 3), "10넘게비쌈": prop(G["actual"].values / G["recR"].values > 1.10)}
@@ -1914,6 +1968,7 @@ def jibang_scorecard(te, p, R0, now):
             sv["note"] = "저장분이 15건 미만"
         res["추천입찰가_저장분"] = sv
     except Exception as e:
+        _failed(1916)
         print("  저장 추천가 채점 건너뜀:", e)
     # ── ③ 예상매도가
     col = "est_rule_f" if "est_rule_f" in R0.columns else "est_rule"
@@ -1947,6 +2002,7 @@ def thin_correction(R0, now):
         _pz = requests.get(f"{SITE_URL}/api/data-coverage?mode=permit", timeout=120).json()
         zones = {region_norm(v[3]) for v in (_pz.get("flagged") or {}).values() if len(v) > 3 and v[3]}; zones.discard(None)
     except Exception as e:
+        _failed(1949)
         print("  허가구역 목록 실패(구분 없이):", e)
     need = ["n6", "mkt_after", "t_n36", "t_last_age", "t_n_other12"]
     if any(c_ not in R0.columns for c_ in need):
@@ -2051,6 +2107,7 @@ def thin_correction(R0, now):
         print("  🧪 시세 후보 시험:", json.dumps({k_: v_["전체"] for k_, v_ in vres["후보"].items()}, ensure_ascii=False))
         res["시세후보시험"] = vres
     except Exception as e:
+        _failed(2053)
         print("  시세 후보 시험 실패:", e)
     # 🔬 편향 원인 진단(2026-11-06): 근거가 얇을 때 예상이 실제보다 높게 나오는 이유 - 특징별로 쪼개 편향(중앙값 %)을 비교. 원인이 한 곳에 몰려 있으면 그곳이 원인
     try:
@@ -2077,6 +2134,7 @@ def thin_correction(R0, now):
         res["편향진단"] = dg
         print("  🔬 편향 진단:", json.dumps(dg, ensure_ascii=False))
     except Exception as e:
+        _failed(2079)
         import traceback; traceback.print_exc(); print("  편향 진단 실패:", e)
     best = min(res["후보"].items(), key=lambda kv: (kv[1]["전체"]["보통오차"], kv[1]["전체"]["10넘게낮게팔림"]))
     res["최선"] = best[0]
@@ -2136,6 +2194,7 @@ def risk_table(R0, now):
                 pop_adj[t_] = {"n": int(len(g_)), "q25": round(adj, 4), "earlyQ25": round(a1, 4), "lateBelowCell": round(base_sh, 3), "lateBelowAdj": round(adj_sh, 3), "use": bool(abs(adj_sh - .25) < abs(base_sh - .25) - 0.01)}
             print("  🔁 거래량 등급 보정:", json.dumps(pop_adj, ensure_ascii=False))
     except Exception as ex:
+        _failed(2138)
         print("  거래량 등급 보정 건너뜀:", ex)
     # 🏆 낙찰 조건 하방(2026-11-08, 사용자: 추천가로 낙찰된 경우의 실현 마진 점검): 입찰가가 시세(est)의 y배일 때 낙찰되는 사례(실제 낙찰가 ÷ 시세 <= y)만 모아 낙찰 뒤 시장가 하방을 잼.
     #    지방에서 추천가로 낙찰됐다면 낙찰 뒤 시장가가 예상매도가보다 중앙 -4.9%(전체 평균 -1.3%) - 낙찰됐다는 사실 자체가 약한 시장·숨은 문제의 신호(승자의 저주). extra(y) = 칸 기준 하방 대비 추가로 더 둘 위험 여유.
@@ -2238,6 +2297,7 @@ def risk_table(R0, now):
         cond = {"표": full_t, "기준": "낙찰가÷시세 <= y 인 사례의 (낙찰 뒤 시장가 하방 - 칸 q25)", "검증": {"이른절반으로 늦은절반": {"기준편차": None if db is None else round(db, 4), "보정편차": None if da is None else round(da, 4)}}, "ev": ev_full, "useEv": use_ev, "evCheck": ev_chk, "use": bool(db is not None and da is not None and da < db - 0.005), "useQ": bool(q_b and qdev(q_a) < qdev(q_b) - 0.005), "qCheck": {"조건없음": None if not q_b else round(qdev(q_b), 4), "낙찰조건": None if not q_a else round(qdev(q_a), 4)}, "useShift": bool(sh_b and (sum(x * n for x, n in sh_a) / sum(n for _, n in sh_a)) < (sum(x * n for x, n in sh_b) / sum(n for _, n in sh_b)) - 0.002), "shiftCheck": {"보정없음": round(sum(x * n for x, n in sh_b) / max(1, sum(n for _, n in sh_b)), 4), "보정": round(sum(x * n for x, n in sh_a) / max(1, sum(n for _, n in sh_a)), 4)}}
         print("  🏆 낙찰 조건 하방:", json.dumps({k_: [(p_["y"], p_["n"], p_["extra"]) for p_ in v_["pts"]] for k_, v_ in full_t.items()}, ensure_ascii=False), "검증", cond["검증"], "use", cond["use"], "shift", cond["useShift"], cond["shiftCheck"], "useQ", cond["useQ"], cond["qCheck"], {k_: [(p_["y"], p_["e25"]) for p_ in v_["pts"]] for k_, v_ in full_t.items()}, {k_: [(p_["y"], p_["shift"]) for p_ in v_["pts"]] for k_, v_ in full_t.items()})
     except Exception as ex:
+        _failed(2240)
         print("  낙찰 조건 하방 건너뜀:", ex)
     out = {**disp_extra, "기간": [lo, hi], "표본": int(len(D)), "칸": tab, "전체칸": allt, "인기보정": pop_adj, "낙찰조건": cond, "정의": "e = 낙찰 뒤 6개월 시장 실거래 중위 ÷ 시세(est_rule_f) - 1"}
     print("  🧱 근거 두께별 하방 표:", json.dumps({k_: [v_["n"], v_["q25"], v_["q50"]] for k_, v_ in tab.items()}, ensure_ascii=False))
@@ -2292,7 +2352,7 @@ def noest_diag(df, tr, R, CX=None):
     # 대체 방식 정확도: 시세가 있는 사례 3000건에서 정확한 지번 시세 대신 대체 방식으로 구한 값이 얼마나 다른지
     rng = np.random.RandomState(7); idxs = [i for i in range(len(df)) if not miss[i]]; rng.shuffle(idxs)
     errs = {"같은 동 같은 평형(정확한 지번 제외)": [], "본번(부번만 다른 지번)": []}; used = 0
-    for i in idxs[:6000]:
+    for i in idxs:
         c = df.iloc[i]; cc = df.iloc[i:i + 1].itertuples().__next__()
         g, gb, gn, cut = cands(cc, exclude_exact=True)
         if g is None: continue
@@ -2340,7 +2400,7 @@ def noest_diag(df, tr, R, CX=None):
             rng2 = np.random.RandomState(11); idx2 = [i for i in range(len(df)) if not miss[i] and np.isfinite(la[i]) and np.isfinite(lo_[i])]; rng2.shuffle(idx2)
             for r_m in (100, 200, 300):
                 errs2 = []; cm = list(df.iloc[:0].itertuples())
-                for i in idx2[:2500]:
+                for i in idx2:
                     cc = df.iloc[i:i + 1].itertuples().__next__()
                     b = nn_est(i, cc, r_m, skip_bunji=True)
                     if b: errs2.append(b[2] / float(er.iloc[i]) - 1)
@@ -2348,6 +2408,7 @@ def noest_diag(df, tr, R, CX=None):
                     ae = np.abs(errs2); nnres[f"반경 {r_m}m 정확도(시세 있는 사례 {len(errs2)}건)"] = {"중앙절대차%": round(float(np.median(ae)) * 100, 1), "75%": round(float(np.quantile(ae, .75)) * 100, 1), "쏠림%": round(float(np.median(errs2)) * 100, 1), "10%이내%": round(float((ae <= 0.10).mean()) * 100, 1)}
             out["좌표 근처 단지 연결"] = nnres
     except Exception as ex_:
+        _quiet(2350)
         import traceback; traceback.print_exc(); out["좌표 근처 단지 연결 오류"] = str(ex_)[:200]
     # 시세 없는 사례의 지역/동 분포 상위
     mm = df[miss]
@@ -2464,7 +2525,7 @@ def alarm_test_main(R, now):
     _sc = scorecard(D, amap)
     try:
         _s1 = scorecard(D, amap, max_lag=1); print("📋 STRICT_NEW " + json.dumps({k: _s1.get(k) for k in ("n", "recWon", "recWonPct", "actualOverRecMed", "winPredN", "winPredMedAbsErrPct", "winPredBiasPct")} | {"allN": _sc.get("n")}, ensure_ascii=False))
-    except Exception as _e: print("  strict 실패:", _e)
+    except Exception as _e: _failed(2467); print("  strict 실패:", _e)
     print("📋 SCORECARD_NEW " + json.dumps({k: _sc.get(k) for k in ("needAdjust", "needAdjustAvg", "needAdjustRaw", "binAlarmRaw", "calibrationAfter", "probGapPct", "winSaved")}, ensure_ascii=False))
     X = globals().get("_SC_X")
     if X is None: print("  성적표 표본 없음"); return
@@ -2483,7 +2544,7 @@ def gbm_app_block(D, cn, cmed, clast, cbav, vol):
         import requests as _rq2
         _fk = _rq2.get(f"{SITE_URL}/api/data-coverage?mode=winbid&x={int(time.time())}", timeout=120).json().get("factorsK")
         if _fk: BASE = [(f, int(k)) for f, k in _fk]; print("  운영 요인:", BASE, flush=True)
-    except Exception as _e: print("  운영 요인 불러오기 실패(기본 요인 사용):", _e)
+    except Exception as _e: _failed(2486); print("  운영 요인 불러오기 실패(기본 요인 사용):", _e)
     last_d = D["d"].max(); HS = (3, 6, 9, 12); CUT = {H: int((last_d - pd.DateOffset(months=H)).strftime("%Y%m%d")) for H in HS}
     y = D["lr"].values; out = {"운영 요인": [f for f, _ in BASE], "검증 구간": {f"{H}개월": [CUT[H], int((D["sale"] >= CUT[H]).sum())] for H in HS}, "결과": {}}
     seginfo = {"신건": D["fails"] == 0, "유찰1": D["fails"] == 1, "유찰2+": D["fails"] >= 2}
@@ -2580,6 +2641,7 @@ def factor_search_test(R, now):
         D["xf_metro"] = np.where(~np.isfinite(pct), "-", np.where(met < 0, "no", np.where(met <= 500, "m1", np.where(met <= 1000, "m2", "m3"))))
         D["xf_loc"] = np.where(~np.isfinite(pct), "-", np.where(pct < 25, "p1", np.where(pct < 50, "p2", np.where(pct < 75, "p3", "p4"))))
     except Exception as e:
+        _failed(2582)
         print("  입지 지수 건너뜀:", e)
     cands = [c for c in D.columns if c.startswith("xf_")]
     print("  후보 요인:", cands, {c: D[c].value_counts().to_dict() for c in cands[:3]})
@@ -2632,7 +2694,7 @@ def factor_search_test(R, now):
                 row_[nm] = [round(float(1 - np.sum((yv - p) ** 2) / np.sum((yv - yv.mean()) ** 2)), 4), round(float(np.corrcoef(p, yv)[0, 1]), 4)]
             rr[f"{H}개월(n={len(teb)})"] = row_
         out["입찰자 수 예측 [R2, 상관]"] = rr; print("  입찰자 수 예측", rr, flush=True)
-    except Exception as e: print("  입찰자 수 예측 실패:", e)
+    except Exception as e: _failed(2635); print("  입찰자 수 예측 실패:", e)
     # --- 3번 (b) GBM, (c) 사건별 범위 ---
     try:
         X = pd.DataFrame(index=D.index); lmin = np.log(D["minbid"] / D["est"]); X["lmin"] = lmin; X["fails"] = D["fails"].fillna(-1); X["area"] = D["area"]; X["own"] = D["own"].fillna(0); X["month"] = (D["sale"] // 100) % 100
@@ -2673,6 +2735,7 @@ def factor_search_test(R, now):
             rres[f"{H}개월"] = res; print("  범위", H, res, flush=True)
         out["GBM vs 표 방식 [보통오차%, 쏠림%, 10%이내%]"] = gres; out["사건별 범위 vs 고정 분포"] = rres
     except Exception as e:
+        _failed(2675)
         import traceback; traceback.print_exc(); print("  GBM·범위 실패:", e)
     print("📋 FS_JSON " + json.dumps(out, ensure_ascii=False))
     if os.environ.get("GITHUB_STEP_SUMMARY"):
@@ -2764,14 +2827,14 @@ def season_test(R, now):
         A = np.c_[Xd.values, Md.values]; yv = np.log(E["ratio"].values); b, *_ = np.linalg.lstsq(A, yv, rcond=None); r = yv - A @ b
         cov = np.linalg.pinv(A.T @ A) @ (A.T * (r ** 2)) @ A @ np.linalg.pinv(A.T @ A); se = np.sqrt(np.diag(cov)); k0 = Xd.shape[1]
         out["월 효과(연도 효과 제거, 1월 대비 낙찰가율 %)"] = {c.replace("m_", ""): [round((np.exp(b[k0 + i]) - 1) * 100, 2), round(float(se[k0 + i]) * 100, 2)] for i, c in enumerate(Md.columns)}
-    except Exception as e: print("  월 효과 회귀 실패:", e)
+    except Exception as e: _failed(2767); print("  월 효과 회귀 실패:", e)
     # 2026 현재 vs 계절 기대: 2026 1~9월 낙찰가율 + (10·11월 계절 지수)
     try:
         g26 = D[(D["y"] == 2026) & (D["m"] <= 9)]; base = float(g26["ratio"].median()) * 100
         for m in (10, 11):
             si = idx["낙찰가율"].get(str(m), {}).get("평균"); act = D[(D["y"] == 2026) & (D["m"] == m)]
             if si is not None and len(act) >= 30: out[f"2026-{m}월 기대 vs 실제"] = {"2026 1~9월 낙찰가율": round(base, 1), "계절 지수": si, "기대": round(base + si, 1), "실제": round(float(act["ratio"].median()) * 100, 1), "건수": int(len(act))}
-    except Exception as e: print("  기대 계산 실패:", e)
+    except Exception as e: _failed(2774); print("  기대 계산 실패:", e)
     # 시세 흐름(같은 단지 시세 대비 아니라 예상 시세 중앙값의 12개월 변화) - 가격이 내리는 중인지
     try:
         mm = D.groupby(["y", "m"])["est"].median(); out["월별 예상 시세 중앙값(만원)"] = {f"{y}-{m:02d}": int(v) for (y, m), v in mm.items() if (y >= 2024)}
@@ -3170,6 +3233,7 @@ def nolb_test(R, now):
                     rows[sn] = {"n": int(mk.sum()), "보통오차%": round(float(np.median(np.abs(ee))) * 100, 2), "10%이내%": round(float((np.abs(ee) <= 0.10).mean()) * 100, 1), "쏠림%(예상-실제 중앙, +면 높게 예상)": round(float(np.median(ee)) * 100, 2), "실제보다 낮게 예상해 낙찰 못한 비율%": round(float((ee < -0.0).mean()) * 100, 1)}
                 out["variants"][nm + suffix] = {"요인": [[f, k] for f, k in WB_FACTORS], "구간별": rows}
         except Exception as ex:
+            _failed(3172)
             out["variants"][nm] = {"error": str(ex)[:200]}
         for _vn in [k_ for k_ in out["variants"] if k_.startswith(nm)]: print("  🧪", _vn, json.dumps(out["variants"][_vn].get("구간별", {}).get("전체", {}), ensure_ascii=False))
     WB_FACTORS = base0
@@ -3267,7 +3331,7 @@ def winbid_model(R, now):
     if len(D) < 3000:
         print("  예상 낙찰가 모델: 사례 부족, 건너뜀"); return
     try: D = add_xf_features(D); print("  후보 요인(단지 이력·변동성) 열 추가:", [c for c in D.columns if c.startswith("xf_")])
-    except Exception as _e: print("  후보 요인 열 추가 실패(건너뜀):", _e)
+    except Exception as _e: _failed(3270); print("  후보 요인 열 추가 실패(건너뜀):", _e)
     last = pd.to_datetime(str(int(D["sale"].max())), format="%Y%m%d")
     cut = int((last - pd.DateOffset(months=12)).strftime("%Y%m%d"))
     tr, te = D[D["sale"] < cut], D[D["sale"] >= cut]
@@ -3279,10 +3343,11 @@ def winbid_model(R, now):
         WB_FACTORS = [tuple(f) for f in _tf if f[0] not in SERVER_ONLY]
         tune_info["factors"] = [[f, k] for f, k in WB_FACTORS]
     except Exception as e:
+        _failed(3281)
         print("  요인 비중 조정 건너뜀:", e); tune_info = {"skipped": str(e)}; WB_FACTORS = list(WB_BASE0)
     f_base = [f for f in WB_FACTORS if f[0] != "jb"]; f_jb = f_base + [WB_JB_FACTOR]
     try: tune_info["xfReport"] = xf_window_report(D, f_base + [WB_JB_FACTOR])
-    except Exception as _e: print("  후보 요인 4구간 기록 건너뜀:", _e)
+    except Exception as _e: _failed(3285); print("  후보 요인 4구간 기록 건너뜀:", _e)
     # 🕐 최근 가중(2026-11-04, 사용자 "개선안 적용"): 학습에서 최근 12개월 사례를 3배(원본 + 2번 더)로 셈. 리포트 12주 비교에서 보통 오차 5.49→5.41%(±10% 안 +0.8%p).
     # 같은 학습/검증 분할에서 가중 없는 모델과 비교해 좋아질 때만 씀(아니면 예전 방식 그대로)
     def _recent_w(df, ref_int):
@@ -3308,6 +3373,7 @@ def winbid_model(R, now):
             principle[nm] = {"medAbsErrPct": round(float(np.median(np.abs(_e))) * 100, 2), "within10Pct": round(float((np.abs(_e) <= 0.10).mean()) * 100, 1), "biasPct": round(float(np.median(-_e / (1 + _e))) * 100, 2), "n": int(len(te))}
         print("  📏 비중 조정 효과(최종 검증 구간):", json.dumps(principle, ensure_ascii=False))
     except Exception as e:
+        _failed(3310)
         print("  비중 조정 효과 계산 건너뜀:", e)
     flow_diag = {}
     try:  # 🌊 흐름 요인 신호 확인: 최종 모델(흐름 없음)의 잔차(실제÷예상, 로그)를 흐름 상태별로 묶어 중앙값을 봄 - 상태마다 잔차가 일정하게 쏠리면 그 요인에 신호가 있다는 뜻
@@ -3319,6 +3385,7 @@ def winbid_model(R, now):
                 flow_diag[fn_] = {"채워진 비율%": round(float((_Xt[fn_].values != "-").mean()) * 100, 1), "상태별(40건+)": {k_: {"n": int(v_["count"]), "잔차중앙%": round(float(v_["median"]) * 100, 1)} for k_, v_ in gg.sort_values("median").iterrows()}}
         print("  🌊 흐름 상태별 잔차(최종 검증 구간):", json.dumps({k: {"채움": v["채워진 비율%"], "최대쏠림%": max(abs(x["잔차중앙%"]) for x in v["상태별(40건+)"].values())} for k, v in flow_diag.items()}, ensure_ascii=False))
     except Exception as e:
+        _failed(3321)
         print("  흐름 신호 확인 건너뜀:", e)
     WB_FACTORS = f_base
     WB_FACTORS = f_base; p0 = wb_predict(wb_fit(TRF), te)
@@ -3354,6 +3421,7 @@ def winbid_model(R, now):
             cyc.upsert_rows([{"id": "signal|__winbid_dong__", "payload": cyc.clean_json({"generatedAt": now, "from": cut, "to": int(D["sale"].max()), "minN": 12, "minMargin": MIN_MARGIN, "rows": rows}), "fetched_at": now}])
             print(f"  📍 법정동별 정확도: {len(rows)}곳 저장 (사례 12건 이상)")
     except Exception as e:
+        _failed(3356)
         print("  법정동별 정확도 건너뜀:", e)
     # 🧭 틈새 진단(2026-10-10, 사용자: "틈새라면 입찰가를 낮춰 수익을 키워야"): 틈새 시군구에서 낙찰가가 모델 예상보다 낮게 나오는지(잔차) 확인 - 최근 12개월 검증 표본
     try:
@@ -3374,27 +3442,33 @@ def winbid_model(R, now):
         if os.environ.get("GITHUB_STEP_SUMMARY"):
             open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8").write("### 틈새 진단\n```json\n" + json.dumps(diag, ensure_ascii=False, indent=1) + "\n```\n")
     except Exception as e:
+        _failed(3376)
         print("  틈새 진단 건너뜀:", e)
     try:
         jibang_scorecard(te, p, R0, now)
     except Exception as e:
+        _failed(3380)
         import traceback; traceback.print_exc(); print("  지방 성적표 건너뜀:", e)
     try:
         thin_correction(R0, now)
     except Exception as e:
+        _failed(3384)
         import traceback; traceback.print_exc(); print("  얇은 근거 보정 실험 건너뜀:", e)
     try:
         resale_gap_report(R0, now)
     except Exception as e:
+        _failed(3388)
         print("  되팔기 간극 건너뜀:", e)
     try:
         est_rule_experiment(R0, wb_fit, wb_predict, now)
     except Exception as e:
+        _failed(3392)
         print("  새 시세 기준 실험 건너뜀:", e)
     try:
         print("  ▶ 시세 기준 지점(40/50/60%) 비교")
         est_rule_experiment(R0, wb_fit, wb_predict, now, (("40%(현재)", "est"), ("50%", "est_q50"), ("60%", "est_q60")), "시세 기준 지점 40/50/60% 비교")
     except Exception as e:
+        _failed(3397)
         print("  시세 기준 지점 비교 건너뜀:", e)
     if os.environ.get("WB_EXP"):  # 2026-10-25 예상 낙찰가 개선 실험(수동 실행 때만) - 앱 계산은 바꾸지 않음
         try:
@@ -3404,6 +3478,7 @@ def winbid_model(R, now):
             print("  R 열:", list(R.columns))
             _we.run(D, tr, te, wb_fit, wb_predict, _zn, est_rule_experiment, R, now)
         except Exception as e:
+            _failed(3406)
             import traceback; traceback.print_exc(); print("  개선 실험 건너뜀:", e)
     try:  # 2026-11-15 생활권(반경) 흐름 요인 시험(사용자: 표본 많게) - 낙찰사례에 좌표가 없던 수도권도 단지 좌표로 채운 뒤, 학습에 안 쓴 최근 12개월에서 요인 하나씩 추가했을 때 비교. 앱·모델은 바꾸지 않음
         _keep = list(WB_FACTORS); _Xte = wb_features(te); _rc = te["flow_cls"].values
@@ -3423,13 +3498,14 @@ def winbid_model(R, now):
         _fxr = {}
         for _cn in (None, "afTC", "afT2", "flowLT", "flowT", "afC"):
             try: _fxr[_cn or "현재 모델"] = _fx_eval(_cn)
-            except Exception as e_: _fxr[_cn or "현재 모델"] = {"실패": str(e_)[:100]}
+            except Exception as e_: _failed(3426); _fxr[_cn or "현재 모델"] = {"실패": str(e_)[:100]}
         WB_FACTORS = _keep
         print("  🏘 생활권 흐름 요인 시험(시험 구간 = 최근 12개월):")
         for _k, _v in _fxr.items(): print("   ", _k, json.dumps(_v, ensure_ascii=False))
         if os.environ.get("GITHUB_STEP_SUMMARY"):
             open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8").write("### 생활권 흐름 요인 시험\n```json\n" + json.dumps(_fxr, ensure_ascii=False, indent=1) + "\n```\n")
     except Exception as e:
+        _failed(3432)
         WB_FACTORS = list(_keep) if "_keep" in dir() else WB_FACTORS
         print("  생활권 흐름 요인 시험 건너뜀:", e)
     full = wb_fit(_recent_w(D, int(D["sale"].max())) if use_rw else D)
@@ -3441,10 +3517,11 @@ def winbid_model(R, now):
             if len(_G): _fi[_c] = {"n": int(len(_G)), "동": round(float(_G["flow_dong"].notna().mean()) * 100, 1), "시군구": round(float(_G["flow_sgg"].notna().mean()) * 100, 1), "단지": round(float(_G["flow_cx"].notna().mean()) * 100, 1), "동거래량": round(float(_G["flow_dong_v"].notna().mean()) * 100, 1), "단지거래량": round(float(_G["flow_cx_v"].notna().mean()) * 100, 1), "반경2km가격": round(float(_G["flowR2_p"].notna().mean()) * 100, 1) if "flowR2_p" in _G.columns else None, "반경2km회전율": round(float(_G["flowR2_t"].notna().mean()) * 100, 1) if "flowR2_t" in _G.columns else None}
         full["flowInfo"] = _fi
     except Exception as _e:
+        _failed(3443)
         print("  흐름 채움 비율 건너뜀:", _e)
     full["flowCoef"] = dict(FLOW_COEF_CLS)   # 앱이 같은 계수로 시세 흐름 반영(주간 자동 선택)
     try: full["riskTable"] = risk_table(R0, now)
-    except Exception as e: print("  위험 표 계산 실패:", e)
+    except Exception as e: _failed(3447); print("  위험 표 계산 실패:", e)
     full["estStack"] = bool(est_stack_on); full["flowIsNew"] = True; full["flowDiag"] = flow_diag; full["estRule"] = True; full["estFlow"] = "est_rule_f" in R.columns; full["factorsK"] = [[f, k] for f, k in WB_FACTORS]
     # 경쟁 예상(2026-10-10): 같은 요인으로 로그 응찰자 수를 맞추는 모델 - 앱이 하위 25%(낮음)·상위 25%(높음)로 표시
     try:
@@ -3455,6 +3532,7 @@ def winbid_model(R, now):
             pbv = wb_predict(mb, Db)
             full["bid"] = {"base": mb["base"], "eff": mb["eff"], "q25": round(float(np.quantile(pbv, 0.25)), 4), "q75": round(float(np.quantile(pbv, 0.75)), 4), "n": int(len(Db)), "from": 20230101}
     except Exception as e:
+        _failed(3457)
         print("  경쟁 예상 모델 건너뜀:", e)
     # 🧭 경쟁 예상별 낙찰가 보정(2026-10-10, 사용자: "틈새라면 입찰가를 낮춰 수익을 확보") - 응찰자 수를 입찰 전 정보로 맞추는 모델(학습 구간 데이터만)로 검증 구간을 낮음/보통/높음으로 나눠,
     # 각 그룹에서 '실제 낙찰가 ÷ 가격 모델 예상'의 로그 잔차 중앙값을 구함 → 앱이 경쟁 예상이 낮음/높음이면 예상 낙찰가를 그만큼 조정
@@ -3472,6 +3550,7 @@ def winbid_model(R, now):
             full["compAdj"] = ca
             print("  🧭 경쟁 예상별 낙찰가 잔차:", json.dumps(ca, ensure_ascii=False))
     except Exception as e:
+        _failed(3474)
         print("  경쟁 예상별 보정 건너뜀:", e)
     full["resQ"] = [round(float(np.quantile(res, q / 100)), 4) for q in range(1, 100)]
     # 📐 구간별 오차 분포(2026-11-03, 사용자: "낙찰 가능성은 예상 낙찰가에서 나오는데 모든 물건에 같은 오차폭을 쓰니 깊은 할인 예측 구간에서 확률이 과신")
@@ -3509,6 +3588,7 @@ def winbid_model(R, now):
         if os.environ.get("GITHUB_STEP_SUMMARY"):
             open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8").write("### 구간별 오차 분포\n```json\n" + json.dumps({k2: v2 for k2, v2 in full["resQB"].items() if k2 != "q"}, ensure_ascii=False, indent=1) + "\n```\n")
     except Exception as e:
+        _failed(3511)
         print("  구간별 오차 분포 건너뜀:", e)
     # 🌊 큰 상승 단지의 상방 꼬리(2026-11-10, 사용자: 입찰자가 몰리는 건 오르는 흐름이 받쳐 주기 때문) - 단지 가격 흐름이 +8% 이상(flowC=up2)인 사례는 모델보다 높게 낙찰되는 꼬리가 두꺼움(검증 7,199건: 10%+ 높게 낙찰 18.6% vs 횡보 5.8%).
     # 이 사례들의 오차 분포를 따로 만들어 앱이 낙찰 가능성(추천가가 이길 확률)을 계산할 때 쓰게 함. 검증: 학습에 안 쓴 최근 12개월(te)을 시간순 60/40으로 나눠, 앞 60%로 만든 분포가 뒤 40%의 해당 사례에서 전체 분포보다 분위 적중오차가 작을 때 use(사용자 방침: 흐름에 맞는 근거식은 결과가 비슷하면 적용)
@@ -3530,6 +3610,7 @@ def winbid_model(R, now):
                                  "median": {"상승 단지": round(float(np.median(res[_up])), 4), "나머지": round(float(np.median(res[np.where(_pc != "up2")[0]])), 4)}}
                 print("  🌊 큰 상승 단지 오차 분포:", json.dumps({k2: v2 for k2, v2 in full["resQF"].items() if k2 != "q"}, ensure_ascii=False))
     except Exception as e:
+        _failed(3532)
         print("  큰 상승 단지 오차 분포 건너뜀:", e)
     full["oos"] = {"from": cut, "n": int(len(te)), "medAbsErrPct": round(float(np.median(np.abs(np.exp(p) * te["est"] / te["actual"] - 1))) * 100, 1)}
     try:
@@ -3548,10 +3629,12 @@ def winbid_model(R, now):
             for _nm, _key in (("규제지역(허가구역) 안", "winbid_permit"), ("비규제지역", "winbid_nonpermit")):
                 if _nm in _grp: _led.record(cyc, _key, {k2: v2 for k2, v2 in _grp[_nm].items() if k2 != "p90"}, "예상 낙찰가 - " + _nm)
         except Exception as _e:
+            _failed(3550)
             print("  규제지역 구분 정확도 건너뜀:", _e)
         _led.record(cyc, "winbid", {"n": int(len(_r)), "err": round(float(np.median(np.abs(_r))) * 100, 2), "bias": round(float(np.median(_r)) * 100, 2),
                                     "hi10": round(float((_r < -0.10).mean()) * 100, 1), "hit10": round(float((np.abs(_r) <= 0.10).mean()) * 100, 1)}, "예상 낙찰가(학습 제외 최근 1년)")
     except Exception as e:
+        _failed(3554)
         print("  원장 기록 건너뜀(예상낙찰가):", e)
     full["generatedAt"] = now; full["dataTo"] = int(D["sale"].max())
     print(f"  예상 낙찰가 모델: 사례 {len(D):,}건, 최근 1년 검증 {full['oos']}")
@@ -3813,7 +3896,7 @@ def scorecard(D, amap, max_lag=None):
     out["recWon"] = int(X["won"].sum()); out["recWonPct"] = round(float(X["won"].mean()) * 100, 1)
     out["actualOverRecMed"] = round(float(X["ratio"].median()), 3)
     try: out["recFeasible"] = rec_feasible_view(X)
-    except Exception as e: print("  입찰 가능 물건 성적 건너뜀:", e)
+    except Exception as e: _failed(3816); print("  입찰 가능 물건 성적 건너뜀:", e)
     W = X[X["win"].notna() & (X["win"] > 0)]
     if len(W):
         e = (W["win"] - W["actual"]) / W["actual"]
@@ -3836,6 +3919,7 @@ def scorecard(D, amap, max_lag=None):
                     _g = Ws[Ws["go"].fillna(False).astype(bool)]
                     if len(_g) >= 20: sv["candOnly"] = _ws(_g, "후보만")
             except Exception as _e3:
+                _failed(3838)
                 print("  구간별 추적 건너뜀:", _e3)
             try:   # 2026-11-18(사용자: 계산된 하한~상한 안에 실제 낙찰가가 들어갔는지가 중요) 예상 낙찰가 하한·상한(오차 분포 하위 25%·상위 25%) 적중률 - 저장한 하한·상한이 있으면 그것, 없으면 저장한 예상 낙찰가에 같은 분포를 적용
                 import requests as _rq5
@@ -3859,9 +3943,11 @@ def scorecard(D, amap, max_lag=None):
                     sv["rangeHit"] = {"n": len(_L), "hitPct": round(float(np.mean(_in)) * 100, 1), "belowPct": round(float(np.mean(_lo)) * 100, 1), "abovePct": round(float(np.mean(_hi)) * 100, 1), "targetPct": 50,
                                       "savedN": int(sum(1 for _, g in _L if not g[2])), "derivedN": int(sum(1 for _, g in _L if g[2])), "widthMedPct": round(float(np.median([(g[1] - g[0]) / r_["win"] for r_, g in _L])) * 100, 1)}
             except Exception as _e2:
+                _failed(3861)
                 print("  범위 적중률 건너뜀:", _e2)
             out["winSaved"] = sv
         except Exception as ex:
+            _failed(3864)
             print("  입찰 전 저장 예상 낙찰가 성적표 건너뜀:", ex)
     # 2026-11-24 새 후보 기준 추적(사용자 승인): 후보 = 예상 낙찰가에 입찰해도 순이익이 지방 500만·수도권 1천만 이상. 앱이 저장한 예상 낙찰가(pb)·+5%(pb5) 지점의 순이익(np·np5)을 이어
     # 실제 낙찰가에서의 순이익을 근사 계산하고, 후보·안전폭·관찰별로 "추천가 이하 낙찰 비율 · 실제 낙찰가에 샀다면 기준 이상 비율 · 손실 비율"을 지역별로 집계
@@ -3890,6 +3976,7 @@ def scorecard(D, amap, max_lag=None):
                         if len(G) >= 1: mt_.append({"label": lab, "n": int(len(G)), "recWonPct": round(float(G["won"].mean()) * 100, 1), "okPct": round(float((G["netAct"] >= G["thrv"]).mean()) * 100, 1), "lossPct": round(float((G["netAct"] < 0).mean()) * 100, 1), "netMed": round(float(G["netAct"].median()), 0)})
                     out["cand"]["marginTiers"] = mt_
                 except Exception as _em:
+                    _failed(3892)
                     print("  마진 구간 추적 건너뜀:", _em)
                 try:   # 2026-11-27(사용자 승인): 👍 좋은 이유(긍정 신호)별 실제 결과 - 기본 기준 통과 물건 중 신호 있음 vs 신호 없음. 신호가 계속 '좋은 물건'을 가리키는지 매주 확인
                     C["posS"] = C["pos"].fillna("").astype(str) if "pos" in C.columns else ""
@@ -3902,8 +3989,10 @@ def scorecard(D, amap, max_lag=None):
                                         "lossPct": round(float((G["netAct"] < 0).mean()) * 100, 1), "netMed": round(float(G["netAct"].median()), 0)})
                     out["cand"]["posTiers"] = pt_
                 except Exception as _ep:
+                    _failed(3904)
                     print("  좋은 이유 추적 건너뜀:", _ep)
     except Exception as _ec:
+        _failed(3906)
         print("  새 후보 기준 추적 건너뜀:", _ec)
     P = X[X["prob"].notna()]
     bins = [(0, 0.10, "10% 미만"), (0.10, 0.25, "10~25%"), (0.25, 0.50, "25~50%"), (0.50, 1.01, "50% 이상")]
@@ -3964,6 +4053,7 @@ def scorecard(D, amap, max_lag=None):
         else:
             out["needAdjust"] = bool(out.get("needAdjustRaw") and False)
     except Exception as e:
+        _failed(3966)
         print("  구간별 경보 계산 실패(건너뜀):", e); out["needAdjust"] = bool(out["needAdjustAvg"])
     try:
         Xs = P.sort_values("sale")
@@ -3973,11 +4063,13 @@ def scorecard(D, amap, max_lag=None):
             gc["brierBefore"] = round(b0, 4); gc["use"] = bool(gc["monotone"] and gc["brierAfter"] < b0 * 0.95)
             out["gapCal"] = gc; print("  🎯 간격 보정(시험 구간):", gc)
     except Exception as e:
+        _failed(3975)
         print("  간격 보정 건너뜀:", e)
     try:
         Xs = P.sort_values("sale")
         out["probCal"] = prob_calibration(Xs["prob"].values, Xs["won"].values)
     except Exception as e:
+        _failed(3980)
         print("  낙찰 가능성 보정 건너뜀:", e); out["probCal"] = None
     # 🧼 깨끗한 예측만(2026-11-03, 사용자: "새로 쌓이는 예측만으로 성적표를 다시 보기") - ① 금액 일치: 입찰 전 저장한 최저가가 실제 최저가와 2% 안 ② 새 예측: 금액 점검(탱크옥션 대조·금액 미확인 보류)이 들어간 뒤(FRESH_FROM) 저장된 것
     def _view(V):
@@ -3994,6 +4086,7 @@ def scorecard(D, amap, max_lag=None):
         FRESH_FROM = "2026-11-01"
         out["clean"] = {"금액일치": _view(X[okm]), "금액불일치": _view(X[X["snapMin"].notna() & ~okm]), "새예측": {"from": FRESH_FROM, **_view(X[okm & (X["at"].astype(str) >= FRESH_FROM)])}, "기준": "저장한 최저가가 실제와 2% 안인 예측만 / 새예측은 FRESH_FROM 이후 저장분"}
     except Exception as e:
+        _failed(3996)
         print("  깨끗한 예측 성적표 건너뜀:", e)
     # 🧭 세그먼트별 성적표(2026-11-07, 사용자: 아파트·빌라·지역마다 시장이 달라 계산식이 달라야 하고, 구독 서비스로도 일관된 기준이 필요) - 지방/경기·인천/서울 × 종류(아파트·빌라)로 나눠
     #   예상 낙찰가 오차·추천가로 낙찰된 비율·실제÷추천가·낙찰 가능성 예측 vs 실제. 서울도 자가 매입 기준이 아니라 다른 세그먼트와 같은 가격 정확도 기준.
@@ -4013,6 +4106,7 @@ def scorecard(D, amap, max_lag=None):
         out["bySegment"] = bs
         print("  세그먼트별 성적표:", json.dumps(bs, ensure_ascii=False)[:900])
     except Exception as e:
+        _failed(4015)
         print("  세그먼트별 성적표 건너뜀:", e)
     out["items"] = [{"case": r["case"], "name": r["name"], "region": r["region"], "sale": int(r["sale"]), "rec": round(r["rec"]), "actual": round(r["actual"]), "won": bool(r["won"]),
                      "prob": None if pd.isna(r["prob"]) else r["prob"], "win": None if pd.isna(r["win"]) else r["win"]} for _, r in X.sort_values("sale", ascending=False).head(60).iterrows()]
@@ -4193,6 +4287,7 @@ def weekly_report(R, now_dt, now_iso):
             # (장유경동리인하이스트 ↔ 군산 소룡동제이파크) → (사건번호, 시군구)가 모두 같을 때만 같은 물건으로 봄
             amap = {(norm_case(x.get("caseNo")), region_norm(x.get("addr"))): x for x in au if isinstance(x, dict) and x.get("caseNo") and not x.get("isBacktest")}
         except Exception as e:
+            _failed(4195)
             print("  경매 목록 불러오기 실패(건너뜀):", e); amap = {}
         tr = []
         for r in W.itertuples():
@@ -4224,6 +4319,7 @@ def weekly_report(R, now_dt, now_iso):
             out["candReview"] = cand_review(W, tr, amap, int(start), int(W["sale"].max()), now_dt)
             cr_ = out["candReview"]; print("  후보 검토:", {k: cr_[k] for k in ("goWon", "goNot", "nonWon", "nonNot")})
         except Exception as e:
+            _failed(4226)
             print("  후보 검토 건너뜀:", e)
     # 6개월 전(5.5~6.5개월) 낙찰 사례의 같은 동·층 거래 흔적 - 동 확인(동 번호 있는 사례) 기준
     lo, hi = ymd(now_dt - timedelta(days=200)), ymd(now_dt - timedelta(days=165))
@@ -4252,17 +4348,19 @@ def weekly_report(R, now_dt, now_iso):
         out["winnerMargin"] = wmo
         print("  낙찰자 실제 비율:", wmo["overall"])
     except Exception as e:
+        _failed(4254)
         print("  낙찰자 마진 건너뜀:", e)
     try:
         out["scorecard"] = scorecard(D, amap)
         try: out["scorecardVilla"] = villa_scorecard()
-        except Exception as e: print("  빌라 성적표 건너뜀:", e)
+        except Exception as e: _failed(4259); print("  빌라 성적표 건너뜀:", e)
         try: out["rangeScore"] = range_scorecard()
-        except Exception as e: print("  낙찰 구간 성적표 건너뜀:", e)
+        except Exception as e: _failed(4261); print("  낙찰 구간 성적표 건너뜀:", e)
         try:   # 2026-11-18(사용자: 입찰 전날 계산한 값과 낙찰 결과를 비교해야 정확한 성적표) 입찰 전날·당일 저장분만 따로 채점(보정 학습은 위 전체 표본으로 계속)
             _sc1 = scorecard(D, amap, max_lag=1); _sc1["maxLag"] = 1; _sc1["allN"] = out["scorecard"].get("n"); out["scorecardStrict"] = _sc1
             print("  입찰 전날·당일 저장분 성적표:", {k: v for k, v in _sc1.items() if k in ("n", "allN", "recWonPct", "winPredN", "winPredMedAbsErrPct")})
         except Exception as _e:
+            _failed(4265)
             print("  입찰 전날 성적표 건너뜀:", _e)
         print("  추천가 성적표:", {k: v for k, v in out["scorecard"].items() if k != "items"})
         try:
@@ -4285,6 +4383,7 @@ def weekly_report(R, now_dt, now_iso):
                     cyc.upsert_rows([{"id": "signal|__winbid__", "payload": cyc.clean_json(_wb), "fetched_at": now_iso}])
                     print("  ✅ 낙찰 가능성 보정표를 예상 낙찰가 모델에 저장")
         except Exception as e:
+            _failed(4287)
             print("  보정표 저장 건너뜀:", e)
         try:
             import accuracy_ledger as _led
@@ -4292,8 +4391,10 @@ def weekly_report(R, now_dt, now_iso):
             if _sc.get("n"):
                 _led.record(cyc, "recbid", {"n": _sc["n"], "recWonPct": _sc.get("recWonPct"), "actualOverRec": _sc.get("actualOverRecMed"), "winPredErr": _sc.get("winPredMedAbsErrPct"), "probGapPct": _sc.get("probGapPct")}, "추천가 성적표(입찰 전 저장분)")
         except Exception as e:
+            _failed(4294)
             print("  원장 기록 건너뜀(추천가):", e)
     except Exception as e:
+        _failed(4296)
         print("  성적표 건너뜀:", e)
     # 2026-10-19(사용자: "리포트에 예상낙찰가 성적표도") - 최근 12주를 4주 단위로 끊어, 각 구간 이전 사례만으로 만든 모델이 그 구간 낙찰가를 얼마나 맞혔는지(주별·지역별·유찰별)
     try:
@@ -4336,6 +4437,7 @@ def weekly_report(R, now_dt, now_iso):
             try:
                 update_compare_history((ws["improved"] or {}).pop("_cases", None) or {}, now_iso)
             except Exception as e:
+                _failed(4338)
                 print("  비교 누적 저장 건너뜀:", e)
             print("  🆕 예상 낙찰가 개선안 비교:", json.dumps(ws["improved"], ensure_ascii=False))
             if ws["improved"]:
@@ -4343,10 +4445,12 @@ def weekly_report(R, now_dt, now_iso):
                 _v = ws["improved"]["variants"]["개선안(둘 다)"]
                 _led.record(cyc, "winbid_v2", {"n": _v["n"], "err": _v["medAbsErrPct"], "bias": _v["biasPct"], "hi10": _v["overPct"], "hit10": _v["within10Pct"]}, "예상 낙찰가 개선안(리포트용, 앱 미적용)")
         except Exception as e:
+            _failed(4345)
             print("  개선안 비교 건너뜀:", e)
         out["winScore"] = ws
         print("  예상 낙찰가 성적표:", ws.get("all"), "주", len(ws["weeks"]))
     except Exception as e:
+        _failed(4349)
         print("  예상 낙찰가 성적표 건너뜀:", e)
     # 2026-10-22(사용자: 예상 낙찰가로 현재 로직을 맞춰 가는 방향 - 아파트·빌라 모두 매주 확인) 구간별 자동 보정이 다음 구간 오차를 줄였나 과거로 검증
     try:
@@ -4360,6 +4464,7 @@ def weekly_report(R, now_dt, now_iso):
         cyc.upsert_rows([{"id": "signal|__winbid_corr__", "payload": cyc.clean_json(cc), "fetched_at": now_iso}])
         print("  낙찰가 자동 보정 검증(아파트):", {k: cc.get(k) for k in ("ok", "blocks", "best", "bestGainPct", "recommend")})
     except Exception as e:
+        _failed(4362)
         print("  낙찰가 자동 보정 검증 건너뜀:", e)
     print(f"  주간 리포트: 기간 {start}~, 사례 {len(W)}건, 정확도 {out.get('accuracy')}")
     cyc.upsert_rows([{"id": "signal|__weekly_report__", "payload": cyc.clean_json(out), "fetched_at": now_iso}])
@@ -4380,8 +4485,10 @@ def weekly_report(R, now_dt, now_iso):
         cyc.upsert_rows([{"id": "signal|__weekly_history__", "payload": cyc.clean_json({"items": hist[-120:]}), "fetched_at": now_iso}])
         print(f"  지난 리포트 목록 {len(hist)}건")
     except Exception as e:
+        _failed(4382)
         print("  지난 리포트 누적 저장 실패(건너뜀):", e)
 
 
 if __name__ == "__main__":
     main()
+    report_failures()

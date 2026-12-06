@@ -6,6 +6,8 @@ import { chromium } from 'playwright';
 import { createClient } from '@supabase/supabase-js';
 import ws from 'ws';
 
+const FAILS = [];   // 일부 저장·계산 실패를 모아 실행을 실패로 끝냄(2026-12-06: 예전에는 기록만 하고 성공 처리)
+process.on('exit', () => { if (FAILS.length) { console.log('::error::일부 실패: ' + [...new Set(FAILS)].join(' / ')); process.exitCode = 1; } });
 const SITE = process.env.SITE_URL || 'https://1234auction.vercel.app';
 const supabase = createClient(process.env.SUPABASE_URL?.trim(), process.env.SUPABASE_SERVICE_ROLE_KEY?.trim(), { auth: { persistSession: false }, realtime: { transport: ws } });
 
@@ -100,7 +102,7 @@ try {
   const evDone = await page.evaluate(() => { window.__villaEvDeadline = 0; let n = 0; villaMetroRows(true).forEach((r) => { try { const e = villaEval(r); if (e && !e.pending) n++; } catch (e) {} }); return n; });
   console.log(`빌라 판정 계산 ${evDone}건`);
   villa = await page.evaluate(() => villaCalcSnapshot());
-} catch (e) { console.log('빌라 미리 계산 실패:', String(e).slice(0, 200)); }
+} catch (e) { FAILS.push('빌라 미리 계산 실패:'); console.log('빌라 미리 계산 실패:', String(e).slice(0, 200)); }
 // ── 이번 주 변동 비교용 요약(2026-10-12, 사용자: 파이프라인 전후로 달라진 값 확인) - 물건별 핵심 값만 뽑아 두고, 아래에서 지난 기준 저장본과 비교 ──
 let summary = null;
 try {
@@ -118,7 +120,7 @@ try {
     });
     return out;
   });
-} catch (e) { console.log('변동 요약 만들기 실패:', String(e).slice(0, 200)); }
+} catch (e) { FAILS.push('변동 요약 만들기 실패:'); console.log('변동 요약 만들기 실패:', String(e).slice(0, 200)); }
 // ── 추천 TOP 10 순위(2026-11-21, 사용자: 아파트·빌라 순위를 미리 계산해 목록에 바로 표시) - 필터 없는 기본 상태(낙찰 가능성 10% 이상)의 종합 점수 상위 10건을 아파트·빌라 따로 저장
 let top10 = null;
 try {
@@ -129,7 +131,7 @@ try {
     return { apt: apt, villa: villa, minP: top10State.minP };
   });
   console.log(`TOP 10 계산: 아파트 ${top10.apt.length}건 · 빌라 ${top10.villa.length}건`);
-} catch (e) { console.log('TOP 10 계산 실패:', String(e).slice(0, 200)); }
+} catch (e) { FAILS.push('TOP 10 계산 실패:'); console.log('TOP 10 계산 실패:', String(e).slice(0, 200)); }
 // ── 가격 그래프·빌라 최근거래가·10년 그래프 미리 만들기(2026-11-15, 사용자: 가격차트 금액을 미리 계산하고, 변동 작은 값은 바로 불러오게)
 //    보드 계산이 끝나면 앱이 임시 지역 자료를 내려 버리므로, 지역(법정동 코드)별로 실거래를 다시 받아 → 그 지역 물건들을 계산 → 자료를 내리는 순서로 진행.
 //    ① 물건별 최근 3년 같은 평형(아파트)·같은 건물 비슷한 면적(빌라) 거래 [날짜, 가격(만), 층, 직거래]
@@ -235,12 +237,12 @@ try {
         return out;
       }, lawd);
       Object.assign(charts, res.charts); Object.assign(hist, res.hist); Object.assign(band, res.band || {}); Object.keys(res.why || {}).forEach((k) => { bandWhy[k] = (bandWhy[k] || 0) + res.why[k]; });
-    } catch (e) { console.log('가격 그래프 계산 실패', lawd, String(e).slice(0, 120)); }
+    } catch (e) { FAILS.push('가격 그래프 계산 실패'); console.log('가격 그래프 계산 실패', lawd, String(e).slice(0, 120)); }
     done++;
     if (done % 20 === 0) console.log(`가격 그래프 계산 ${done}/${lawds.length}곳 · 점 ${Object.keys(charts).length} · 10년 단지 ${Object.keys(hist).length} · ${Math.round((Date.now() - tStart) / 1000)}s`);
   }
   console.log(`가격 그래프 점 ${Object.keys(charts).length}건 (빌라 최근거래가 ${Object.keys(charts).filter((k) => k.endsWith('#n')).length}) · 10년 그래프 ${Object.keys(hist).length}개 단지`);
-} catch (e) { console.log('가격 그래프 미리 계산 실패:', String(e).slice(0, 200)); }
+} catch (e) { FAILS.push('가격 그래프 미리 계산 실패:'); console.log('가격 그래프 미리 계산 실패:', String(e).slice(0, 200)); }
 await browser.close();
 // 2026-10-21(사용자: 입찰후보 저장 계산 불러오는 시간이 김) - 임장 후보를 앞쪽 묶음에 모아 앱이 후보부터 받고 화면을 먼저 채우게 함(나머지는 뒤에서)
 const ids = Object.keys(cache || {}).sort((x, y) => {
@@ -323,7 +325,7 @@ try {
     for (let i = 0; i < NCH; i += 8) await Promise.all(Array.from({ length: Math.min(8, NCH - i) }, (_, k) => fetch(`${SITE}/api/data-coverage?mode=boardCacheChunk&kind=chart&i=${i + k}&v=${cat}`).then((r) => { if (r.ok) okN++; return r.arrayBuffer(); }).catch(() => {})));
     console.log(`그래프 점 캐시 데우기 ${okN}/${NCH}`);
   } else console.log('가격 그래프 점이 너무 적어 올리지 않음');
-} catch (e) { console.log('가격 그래프 점 올리기 실패(무시):', String(e).slice(0, 200)); }
+} catch (e) { FAILS.push('가격 그래프 점 올리기 실패(무시):'); console.log('가격 그래프 점 올리기 실패(무시):', String(e).slice(0, 200)); }
 
 // ── 단지 안 잘 거래되는 평형 요약 올리기(2026-11-21): 입찰후보 목록 간단 표기용 - 한 줄(board|band|0)
 try {
@@ -334,7 +336,7 @@ try {
       console.log('평형 활발도 저장 재시도', error.message); await new Promise((res) => setTimeout(res, 3000 * (t + 1)));
     }
   } else console.log('평형 활발도 계산이 너무 적어 올리지 않음');
-} catch (e) { console.log('평형 활발도 올리기 실패(무시):', String(e).slice(0, 200)); }
+} catch (e) { FAILS.push('평형 활발도 올리기 실패(무시):'); console.log('평형 활발도 올리기 실패(무시):', String(e).slice(0, 200)); }
 
 // ── 추천 TOP 10 올리기: 한 줄(board|top10|0)
 try {
@@ -345,7 +347,7 @@ try {
       console.log('TOP 10 저장 재시도', error.message); await new Promise((res) => setTimeout(res, 3000 * (t + 1)));
     }
   } else console.log('TOP 10 결과가 없어 올리지 않음');
-} catch (e) { console.log('TOP 10 올리기 실패(무시):', String(e).slice(0, 200)); }
+} catch (e) { FAILS.push('TOP 10 올리기 실패(무시):'); console.log('TOP 10 올리기 실패(무시):', String(e).slice(0, 200)); }
 
 // ── 10년 그래프 미리 계산본 올리기(단지 키 해시로 40묶음)
 try {
@@ -368,7 +370,7 @@ try {
     for (let i = 0; i < NCH; i += 8) await Promise.all(Array.from({ length: Math.min(8, NCH - i) }, (_, k) => fetch(`${SITE}/api/data-coverage?mode=boardCacheChunk&kind=hist&i=${i + k}&v=${hat}`).then((r) => { if (r.ok) okN++; return r.arrayBuffer(); }).catch(() => {})));
     console.log(`10년 그래프 캐시 데우기 ${okN}/${NCH}`);
   } else console.log('10년 그래프 미리 계산이 너무 적어 올리지 않음');
-} catch (e) { console.log('10년 그래프 올리기 실패(무시):', String(e).slice(0, 200)); }
+} catch (e) { FAILS.push('10년 그래프 올리기 실패(무시):'); console.log('10년 그래프 올리기 실패(무시):', String(e).slice(0, 200)); }
 
 // ── 이번 주 변동(2026-10-12): 지난 기준 저장본(board|snap|base)과 비교해 board|diff|latest에 저장. 기준은 5일 넘게 지났을 때만 새로 교체(한 주에 여러 번 돌려도 주 단위로 비교) ──
 try {
@@ -403,4 +405,4 @@ try {
       console.log(`변동 비교 기준 저장: ${Object.keys(summary).length}건`);
     }
   } else console.log('변동 요약이 너무 적어 비교 건너뜀');
-} catch (e) { console.log('변동 비교 실패:', String(e).slice(0, 200)); }
+} catch (e) { FAILS.push('변동 비교 실패:'); console.log('변동 비교 실패:', String(e).slice(0, 200)); }
