@@ -21851,8 +21851,8 @@ function winbidRangeFor(wb, row) {
            시험(아파트 23,191건, 앞으로 굴려 채점): 전체 한 줄 90.6%·폭 38.7% → 물건별 88.5%·폭 31.6%, 구간점수 17% 개선. 예상 낙찰가·추천가·확률·25~75% 구간(성적표용)은 안 바뀜 */
         var lo90 = null, hi90 = null, qr = winbidModel.rangeQR;
         var lmQ = row && row.minBid > 0 ? Math.log(row.minBid / wb.est) : NaN, faQ = row && row.fails != null ? row.fails : -1;
-        /* 학습 자료 범위(보통 범위 울타리) 밖 물건(예: 유찰 14회, 최저가가 시세의 1%)은 직선이 그대로 뻗어 엉뚱한 폭이 나오므로 이 방식을 쓰지 않고 이전 표시로 둠 */
-        if (qr && qr.use && qr.dom && qr.mu && qr.lo && qr.hi && isFinite(lmQ) && lmQ >= qr.dom[0][0] && lmQ <= qr.dom[0][1] && faQ >= qr.dom[1][0] && faQ <= qr.dom[1][1]) {
+        /* 최저가÷시세가 학습 자료의 보통 범위(상자그림 울타리) 밖인 물건(예: 최저가가 시세의 1%)은 직선이 그대로 뻗어 엉뚱한 폭이 나오므로 이 방식을 쓰지 않고 이전 표시로 둠(유찰 횟수는 울타리 없음 - 시험과 같은 방식) */
+        if (qr && qr.use && qr.dom && qr.mu && qr.lo && qr.hi && isFinite(lmQ) && lmQ >= qr.dom[0][0] && lmQ <= qr.dom[0][1]) {
             var z0 = (lmQ - qr.mu[0]) / qr.sd[0], z1 = (faQ - qr.mu[1]) / qr.sd[1];
             var ql = qr.lo[0] + qr.lo[1] * z0 + qr.lo[2] * z1, qh = qr.hi[0] + qr.hi[1] * z0 + qr.hi[2] * z1;
             if (isFinite(ql) && isFinite(qh)) { lo90 = cl(Math.round(wb.price * Math.exp(Math.min(ql, qh)))); hi90 = cl(Math.round(wb.price * Math.exp(Math.max(ql, qh)))); if (hi90 < lo90) hi90 = lo90; }
