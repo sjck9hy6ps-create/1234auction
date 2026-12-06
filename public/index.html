@@ -22667,7 +22667,7 @@ function finalizeStaleRows(cb) {
     var nUpFs = todo.filter(function(r) { return r.type === 'apt' && r.dday && r.dday.diffDays >= 0; }).length, fsMsg = '입찰 가까운 아파트를 새 기준으로 다시 판정하는 중이라 후보 수가 늘어나요 ';
     (function step() {
         var t = performance.now();
-        while (i < todo.length && performance.now() - t < 12) { try { finalizeBidBoardRow(todo[i]); } catch (e) {} i++; }
+        while (i < todo.length && performance.now() - t < 12) { try { finalizeBidBoardRow(todo[i]); todo[i]._fin = 1; } catch (e) {} i++; }
         try { if (nUpFs > 30) { if (i < nUpFs) setBidBoardProgress(fsMsg + i + '/' + nUpFs); else { var pgF = document.getElementById('bb-progress'); if (pgF && pgF.innerText.indexOf('새 기준으로 다시 판정') >= 0) setBidBoardProgress(''); } } } catch (e) {}
         /* 2026-11-08(사용자: 임장 후보 수가 적게 보임): 재계산이 끝나는 맨 마지막에야 화면을 다시 그려, 데이터는 255건인데 칩은 111건으로 남아 있었음 - 계산 중에도 4초마다(방금 누른 직후 2초 안은 미룸), 입찰 가까운 아파트가 끝났을 때 한 번 다시 그림 */
         try {
@@ -22681,12 +22681,13 @@ function finalizeStaleRows(cb) {
         if (cb) cb();
         if (_mkRedrawAfterFsr) { _mkRedrawAfterFsr = false; try { renderAuctionMarkers(); } catch (e) {} }
         if (_fsrAgain) { _fsrAgain = false; finalizeStaleRows(); return; }
+        if (!rest.length) setTimeout(persistFinalRows, 3000);
         if (rest.length) { // 나머지는 화면이 한가할 때 조금씩 - 사용자가 만지면(입력·클릭) 잠깐 쉼
             var k = 0, lowStep = function() {
                 if (_fsrBusy) { setTimeout(lowStep, 400); return; }
                 var t2 = performance.now();
-                while (k < rest.length && performance.now() - t2 < 8) { var rr = rest[k++]; try { if (rr.finalSig !== sig) finalizeBidBoardRow(rr); } catch (e) {} }
-                if (k < rest.length) setTimeout(lowStep, 80);
+                while (k < rest.length && performance.now() - t2 < 8) { var rr = rest[k++]; try { if (rr.finalSig !== sig) { finalizeBidBoardRow(rr); rr._fin = 1; } } catch (e) {} }
+                if (k < rest.length) setTimeout(lowStep, 80); else setTimeout(persistFinalRows, 3000);
             };
             setTimeout(lowStep, 3000);
         }
@@ -23113,8 +23114,10 @@ async function refreshBidBoard() {
     if (useSrv) boardCache = await mergeServerBoardCache(boardCache, true); // 임장 후보 묶음만 먼저(2026-10-21) - 나머지는 아래에서 이어 받음
     bidBoardState.forceFresh = false;
     await boardInputsReady(2500);
+    await loadBoardFinalLocal();
     try { var fx0 = await Promise.race([repairMissingCoords(), new Promise(function(r) { setTimeout(function() { r(0); }, 6000); })]); if (fx0) { bidBoardRows = bidBoardRows.map(function(r0) { return r0; }); } } catch (e) {}
     var fsigNow = boardFinalSig();
+    try { var k0 = Object.keys(boardFinalLocal || {})[0]; if (k0 && boardFinalLocal[k0].fs !== fsigNow) { boardFinalLocal = {}; listIdbOp('readwrite', function(st) { return st.delete(BOARD_FINAL_KEY); }); } } catch (e) {}   // 지문이 달라진 옛 저장분은 지움
     var nowMs = Date.now();
     var reuseStep = async function() {
     var reused = {}, stale = {}, sliceT = Date.now();
@@ -23131,6 +23134,8 @@ async function refreshBidBoard() {
             /* 2026-10-15(사용자: 입찰후보 로딩이 느림 - 실측): 저장본의 지문(내 자산·모델 상태)이 지금과 다르면 2,900건을 여기서 한꺼번에 다시 계산해 화면이 1분 넘게 비었음(건당 30~50ms).
                입력값이 같은 저장본은 지문이 달라도 일단 그대로 보여주고, 아래 finalizeStaleRows가 12ms씩 나눠 뒤에서 다시 계산(화면은 즉시). 입력값이 바뀐 것(fresh 아님)은 어차피 지역 자료로 새로 계산하므로 여기서 계산하지 않음. */
             if (!fresh) continue;
+            var fo = boardFinalLocal && boardFinalLocal[wa.id];   // 이 기기에서 이미 다시 계산해 둔 최종 단계 결과(같은 지문이면 그대로)
+            if (fo && fo.row && row.finalSig !== fsigNow && fo.fs === fsigNow && (fo.bs === boardBaseSig(wa) || fo.bs === boardBaseSig(wa, true))) row = Object.assign({}, fo.row, { a: wa, dday: wa.bidDate ? calcAuctionDday(wa.bidDate) : null, fromCache: c.at, stale: false });
             if (!row.finalSig) { row = finalizeBidBoardRow(row); try { var cr0 = boardRowForCache(row); if (cr0) c.row = cr0; } catch (e) {} } // 지문이 없던 저장본은 한 번 계산한 결과(지문 포함)로 바꿔 둠꿔 두어 다음부터 건너뜀
             if (fresh) { reused[wa.id] = row; bidVerdictCache[wa.id] = bidVerdictCache[wa.id] || { sig: '', row: row }; }
             // 2026-10(사용자: "입찰후보 로딩이 아직도 느려") - 하루가 지났거나 계산 방식이 바뀐 저장본도 일단 바로 보여주고
@@ -23306,6 +23311,28 @@ function boardBaseSig(a, flip) {
     return [BOARD_BASE_VER, auctionWonEstSignature(a), a.minBid, a.appraisal, a.bidDate, a.court, a.failCount, a.landType, String(a.memo || '').length,
         Array.isArray(a.bidHistory) ? a.bidHistory.length : 0, a.courtResult || '', a.target || '', a.compTargetMargin || '', a.repair || '', auto ? '' : (a.buildYear || ''), auto || a.elevatorCnt == null ? '' : a.elevatorCnt, a.listingParse ? a.listingParse.at + '/' + a.listingParse.n : '', (a.fieldCheck || {}).cond || '',
         pf].concat(asm ? [asm] : [], e0 ? [e0] : [], adjOf(a) ? ['R'] : [], parseInt(a.unpaidMgmtFee) > 0 ? ['M' + parseInt(a.unpaidMgmtFee)] : []).join('|');   // 미납 관리비가 입력된 물건만(임장 확인표 반영 포함)   // 규제지역 판정이 바뀌면(목록 갱신) 그 물건만 다시 계산
+}
+/* 💾 다시 계산한 최종 단계 결과를 이 기기에 저장(2026-12-06, 사용자 지시): 서버 저장본은 지문(모델·자산·보정표)이 지금과 다르면 기기가 전체를 다시 계산하는데,
+   서버 저장본은 기기에 저장하지 않아(35MB 읽기·쓰기 부담) 같은 기기에서 열 때마다 처음부터 다시 계산했음. 다시 계산해 끝낸 행만 따로 저장해 두었다가 같은 지문이면 그대로 씀.
+   서버가 새 저장본을 만들면 지문이 같아져 이 저장분은 쓰이지 않고 다음 저장 때 지워짐. 계산 결과·방식은 그대로(저장·재사용만). */
+var BOARD_FINAL_KEY = 'bidBoardFinal:v1', boardFinalLocal = null, _pfBusy = false;
+async function loadBoardFinalLocal() { try { boardFinalLocal = (await listIdbOp('readonly', function(st) { return st.get(BOARD_FINAL_KEY); })) || {}; } catch (e) { boardFinalLocal = {}; } }
+function persistFinalRows() {
+    if (_pfBusy) return; _pfBusy = true;
+    try {
+        var sig = boardFinalSig(), seen = {}, list = [];
+        var add = function(r) { if (r && r._fin && r.finalSig === sig && r.id != null && r.a && !r.pending && !seen[r.id]) { seen[r.id] = 1; list.push(r); } };
+        bidBoardRows.forEach(add); Object.keys(bidVerdictCache).forEach(function(id) { var c = bidVerdictCache[id]; if (c) add(c.row); });
+        var out = {}, k = 0;
+        Object.keys(boardFinalLocal || {}).forEach(function(id) { var o = boardFinalLocal[id]; if (o && o.fs === sig && !seen[id]) out[id] = o; });   // 이번에 안 만진 행 중 지문이 같은 것은 유지
+        (function chunk() {
+            var t = performance.now();
+            while (k < list.length && performance.now() - t < 10) { var r = list[k++]; try { var row = boardRowForCache(r); if (row) { delete row._fin; out[r.id] = { fs: sig, bs: boardBaseSig(r.a), row: row }; } } catch (e) {} }
+            if (k < list.length) { setTimeout(chunk, 30); return; }
+            listIdbOp('readwrite', function(st) { return st.put(out, BOARD_FINAL_KEY); }).catch(function() {});
+            boardFinalLocal = out; _pfBusy = false;
+        })();
+    } catch (e) { _pfBusy = false; }
 }
 function boardRowForCache(r) {
     var o = {};
