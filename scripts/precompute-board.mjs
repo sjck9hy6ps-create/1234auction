@@ -28,6 +28,9 @@ await page.addInitScript((f) => { window.__rcForce = f; window.__prefetchAhead =
 page.setDefaultTimeout(60000);
 page.on('pageerror', (e) => console.log('페이지 오류:', String(e).slice(0, 200)));
 console.log('앱 여는 중…');
+page.on('pageerror', (e) => console.log('페이지 오류:', String(e).slice(0, 200)));   // 물건 0건 원인 확인용(2026-12-06)
+page.on('console', (m) => { if (m.type() === 'error') console.log('화면 오류:', m.text().slice(0, 200)); });
+page.on('requestfailed', (q) => console.log('요청 실패:', q.url().split('?')[0].slice(0, 120), q.failure() && q.failure().errorText));
 await page.goto(SITE, { waitUntil: 'load' });
 await page.waitForTimeout(10000);
 await page.evaluate(() => { try { const rp = document.getElementById('remind-panel'); if (rp) rp.style.display = 'none'; } catch (e) {} try { document.getElementById('bid-board').style.display = 'flex'; } catch (e) {} forceRefreshBidBoard(); });
@@ -43,8 +46,8 @@ for (;;) {
   /* 2026-11-22: 11/21 밤 정기 실행이 앱을 열었는데 물건 목록이 0건인 채(실행중 false·행 0)로 80분을 기다리다 실패함 → 5분 동안 시작도 안 하면 앱을 다시 열어 처음부터(최대 3번), 그래도 안 되면 바로 실패(원인 로그 남김) */
   if (!st.running && !st.prog && st.rows === 0 && Date.now() - tRetry > 5 * 60 * 1000) {
     openTries++;
-    if (openTries >= 3) { console.log('앱이 3번 다시 열어도 입찰후보를 시작하지 못함(물건 목록 0건) - 중단'); process.exit(1); }
-    console.log(`입찰후보가 5분 안에 시작되지 않아 앱을 다시 엽니다(${openTries}/3)`);
+    if (openTries >= 5) { console.log('앱이 5번 다시 열어도 입찰후보를 시작하지 못함(물건 목록 0건) - 중단'); process.exit(1); }
+    console.log(`입찰후보가 5분 안에 시작되지 않아 앱을 다시 엽니다(${openTries}/5)`);
     try { const ping = await page.evaluate(async () => { try { const r = await fetch('/api/auction?kind=auctions&limit=1'); return r.status + ' ' + (await r.text()).length + '바이트'; } catch (e) { return String(e).slice(0, 80); } }); console.log('물건 목록 응답:', ping); } catch (e) {}
     await page.goto(SITE + (SITE.includes('?') ? '&' : '?') + 'r=' + Date.now(), { waitUntil: 'load' });
     await page.waitForTimeout(10000);
