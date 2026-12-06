@@ -3597,6 +3597,30 @@ def winbid_model(R, now):
         _failed(3474)
         print("  경쟁 예상별 보정 건너뜀:", e)
     full["resQ"] = [round(float(np.quantile(res, q / 100)), 4) for q in range(1, 100)]
+    # 📐 물건별 낙찰 범위(2026-12-06, 사용자 결정): 최저가÷시세·유찰 횟수로 폭이 달라지는 분위수 회귀(5%·95%) - 상수(구간 수·섞는 비율) 없음.
+    # 학습에 안 쓴 최근 12개월 오차(res)를 시간순 60/40으로 나눠 앞 60%로 만든 범위가 뒤 40%에서 전체 한 줄 범위보다 구간점수가 좋을 때만 use=True
+    try:
+        from sklearn.linear_model import QuantileRegressor
+        _Fq = np.column_stack([np.log(te["minbid"].astype(float) / te["est"].astype(float)).values, pd.to_numeric(te["fails"], errors="coerce").fillna(-1).astype(float).values])
+        _ok = np.isfinite(_Fq).all(axis=1) & np.isfinite(res); _o = np.argsort(te["sale"].values, kind="stable"); _o = _o[_ok[_o]]; _k = int(len(_o) * 0.6)
+        def _qrfit(ix):
+            X = _Fq[ix]; mu = X.mean(0); sd = X.std(0) + 1e-9; o = {}
+            for nm, t in (("lo", 0.05), ("hi", 0.95)):
+                m = QuantileRegressor(quantile=t, alpha=0.0, solver="highs").fit((X - mu) / sd, res[ix]); o[nm] = [float(m.intercept_)] + [float(c) for c in m.coef_]
+            return mu, sd, o
+        def _isc(lo, hi, yv): return float(np.mean((hi - lo) + 40 * (np.maximum(lo - yv, 0) + np.maximum(yv - hi, 0))))
+        _fi, _vi = _o[:_k], _o[_k:]; _mu, _sd, _co = _qrfit(_fi); _Z = (_Fq[_vi] - _mu) / _sd
+        _l = _co["lo"][0] + _Z @ np.array(_co["lo"][1:]); _h = _co["hi"][0] + _Z @ np.array(_co["hi"][1:]); _l, _h = np.minimum(_l, _h), np.maximum(_l, _h)
+        _gl, _gh = float(np.quantile(res[_fi], 0.05)), float(np.quantile(res[_fi], 0.95)); _yv = res[_vi]
+        _s_qr, _s_g = _isc(_l, _h, _yv), _isc(np.full(len(_vi), _gl), np.full(len(_vi), _gh), _yv)
+        mu2, sd2, co2 = _qrfit(_o)
+        full["rangeQR"] = {"cols": ["lmin", "fails"], "mu": [float(v) for v in mu2], "sd": [float(v) for v in sd2], "lo": co2["lo"], "hi": co2["hi"], "n": int(len(_o)), "use": bool(_s_qr < _s_g),
+                           "check": {"검증 n": int(len(_vi)), "물건별 구간점수": round(_s_qr, 4), "전체 한 줄 구간점수": round(_s_g, 4), "물건별 적중%": round(float(((_yv >= _l) & (_yv <= _h)).mean()) * 100, 1), "전체 한 줄 적중%": round(float(((_yv >= _gl) & (_yv <= _gh)).mean()) * 100, 1),
+                                     "물건별 폭 중앙%": round(float(np.median(np.exp(_h - _l) - 1)) * 100, 1), "전체 한 줄 폭%": round((np.exp(_gh - _gl) - 1) * 100, 1)}}
+        print("  📐 물건별 낙찰 범위:", json.dumps({k2: v2 for k2, v2 in full["rangeQR"].items() if k2 in ("use", "n", "check")}, ensure_ascii=False))
+    except Exception as e:
+        _failed(3600)
+        print("  물건별 낙찰 범위 건너뜀:", e)
     # 📐 구간별 오차 분포(2026-11-03, 사용자: "낙찰 가능성은 예상 낙찰가에서 나오는데 모든 물건에 같은 오차폭을 쓰니 깊은 할인 예측 구간에서 확률이 과신")
     # 예상 낙찰가÷시세(=exp(예측)) 구간별로 오차(실제÷예상의 로그) 분포를 따로 만들어 앱이 낙찰 가능성을 구간 분포로 계산하게 함.
     # 학습에 안 쓴 최근 12개월(te)을 시간순 60/40으로 나눠 "앞 60%로 만든 표가 뒤 40%에서 얼마나 맞는지"(분위 적중률 오차)를 전체 단일 분포와 비교해 좋아질 때만 use=True
