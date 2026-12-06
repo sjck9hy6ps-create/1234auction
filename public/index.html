@@ -5526,7 +5526,7 @@ function renderVillaLite(body) {
         var estCell = ve ? (function() { var cl = ve.lvl === '건물5+' ? '#15803d' : (ve.lvl === '건물1~2+동' || ve.lvl === '건물1~2' ? '#b45309' : '#b91c1c'); return '<b title="실제 값이 ' + money(ve.lo) + '~' + money(ve.hi) + ' 사이였던 비율이 80% (백테스트)">' + money(ve.est) + '</b><div class="bb-sub" style="color:' + cl + ';">보통 오차 ±' + ve.errPct + '%</div><div class="bb-sub">' + ve.lvl + ' · 거래 ' + (ve.n1 || ve.n2) + '건</div>' + (ve.capped ? '<div class="bb-sub" style="color:#7c3aed;" title="' + bbEsc(ve.capped.desc) + '">📋 호가 상한 적용(실거래 ' + money(ve.estTrade) + ')</div>' : ''); })() : '<span class="bb-sub">-</span>';
         var marCell = mp ? (function() { var why = (mp.age != null ? '연식 ' + mp.age + '년' : '연식 모름') + (mp.elv != null ? ' · 승강기 ' + (mp.elv > 0 ? '있음' : '없음') : '') + ' · ' + ve.lvl;
             return '<b>마진 ' + toEok(String(mp.margin)) + '</b>' + (mp.capped ? '<div class="bb-sub" style="color:#b45309;">상한 적용(원래 ' + toEok(String(mp.marginRaw)) + ')</div>' : '') + (mp.first ? '<div class="bb-sub" style="color:#b45309;">' + bbEsc(mp.fxWhy) + ' +' + Math.round((mp.fx - 1) * 100) + '%</div>' : (mp.floorMin ? '' : '<div class="bb-sub vt-hide">매도가의 ' + mp.buf + '%</div>')) + (mp.bid ? '<div style="color:' + (mp.feasible ? '#15803d' : '#b91c1c') + ';font-weight:700;">' + (mp.feasible ? '입찰 상한 ' + money(mp.bid) : '최저가로도 마진 부족') + '</div>' : '') + '<div class="bb-sub" title="필요 마진 근거">' + why + '</div>'; })() : '<span class="bb-sub">-</span>';
-        var winCell = wb ? '<span class="vw-win"><b>' + money(wb.price) + '</b><div class="bb-sub" title="낙찰사례 약 6천 건 모델, 보통 오차 약 9%">예상 낙찰가</div></span>' + winRangeForVilla(r, ev, true) + (pn && pn.ev ? '<div class="vw-rec" style="color:#15803d;font-weight:700;"><i class="vr-k">추천</i> <b>' + money(pn.ev.bid) + '</b></div><div class="bb-sub vw-p"><span class="vp-a"><i>낙찰 가능성</i> <b>' + Math.round(pn.ev.p * 100) + '%</b></span><span class="vp-s"> · </span><span class="vp-b"><i>순이익</i> <b>' + money(pn.ev.net) + '</b></span></div>' : '<div class="bb-sub vw-rec vw-p" style="color:#b91c1c;">' + (pn && pn.infeasible ? '최저가로도 마진 부족' : '추천가 없음') + '</div>') : '<span class="bb-sub">-</span>';
+        var winCell = wb ? '<span class="vw-win"><b>' + money(wb.price) + '</b><div class="bb-sub" title="낙찰사례 약 6천 건 모델, 보통 오차 약 9%">예상 낙찰가</div></span>' + winRangeForVilla(r, ev, true) + (pn && pn.ev ? '<div class="vw-rec" style="color:#15803d;font-weight:700;"><i class="vr-k">추천</i> <b>' + money(pn.ev.bid) + '</b></div><div class="bb-sub vw-p"><span class="vp-a"><i>낙찰 가능성</i> <b>' + Math.round(pn.ev.p * 100) + '%</b></span><span class="vp-s"> · </span><span class="vp-b"><i>순이익</i> <b>' + money(shownPe(r, pn.ev).net) + '</b></span></div>' : '<div class="bb-sub vw-rec vw-p" style="color:#b91c1c;">' + (pn && pn.infeasible ? '최저가로도 마진 부족' : '추천가 없음') + '</div>') : '<span class="bb-sub">-</span>';
         h += '<tr data-rid="' + bbEsc(r.id) + '" class="bb2-row ' + (ev.visit.go ? 'go' : 'pass') + '" onclick="openBidDrawer(\'' + idJs + '\')">'
             + '<td data-l="판정">' + (ev.visit.go ? '<span class="bb2-go">🚶 임장</span>' : (ev.visit.watch ? '<span class="bb2-pass" style="color:#92400e;">🤝 양보</span>' : '<span class="bb2-pass">패스</span>')) + (ev.visit.why ? '<div class="bb-sub"' + (ev.issue ? ' style="color:#b91c1c;"' : '') + '>' + bbEsc(ev.visit.why) + '</div>' : '') + ((ev.visit.warns || []).map(function(w) { return '<div class="bb-sub" style="color:#b45309;">' + bbEsc(w) + '</div>'; }).join('')) + '</td>'
             + '<td data-l="입찰일">' + (r.dday ? '<span class="bb-dday' + (r.dday.diffDays >= 0 && r.dday.diffDays <= 3 ? ' soon' : '') + '">' + bbEsc(r.dday.label) + '</span>' : '-') + '<div class="bb-sub">' + bbEsc(r.a.bidDate || '') + '</div>' + bidResultChip(r) + '</td>'
@@ -13045,8 +13045,8 @@ function renderCurCalcSummary(id) {
     if (!box) return;
     var row = null; try { row = id ? (bidBoardRows || []).filter(function(r) { return r.a && String(r.a.id) === String(id) && !r.pending; })[0] : null; } catch (e) { row = null; }
     var rec = null, net = null, sale = null, margin = null, p = null, verdict = '';
-    if (row && row.type === 'apt' && row.pick && row.pick.ev) { rec = row.recBid; net = row.pick.ev.net; sale = row.sale; margin = row.margin; p = row.pick.ev.p; verdict = row.visit && row.visit.go ? '🚶 임장 후보' : ('후보 아님 - ' + String((row.visit && row.visit.why) || '').slice(0, 70)); }
-    else if (row && row.type === 'villa' && row._vev && !row._vev.pending && row._vev.pn && row._vev.pn.ev) { var e = row._vev; rec = e.pn.ev.bid; net = e.pn.ev.net; sale = e.ve && e.ve.est; margin = e.mp && e.mp.margin; p = e.pn.ev.p; verdict = e.visit && e.visit.go ? '🚶 임장 후보' : ('후보 아님 - ' + String((e.visit && e.visit.why) || '').slice(0, 70)); }
+    if (row && row.type === 'apt' && row.pick && row.pick.ev) { rec = row.recBid; net = shownPe(row, row.pick.ev).net; sale = row.sale; margin = row.margin; p = row.pick.ev.p; verdict = row.visit && row.visit.go ? '🚶 임장 후보' : ('후보 아님 - ' + String((row.visit && row.visit.why) || '').slice(0, 70)); }
+    else if (row && row.type === 'villa' && row._vev && !row._vev.pending && row._vev.pn && row._vev.pn.ev) { var e = row._vev; rec = e.pn.ev.bid; net = shownPe(row, e.pn.ev).net; sale = e.ve && e.ve.est; margin = e.mp && e.mp.margin; p = e.pn.ev.p; verdict = e.visit && e.visit.go ? '🚶 임장 후보' : ('후보 아님 - ' + String((e.visit && e.visit.why) || '').slice(0, 70)); }
     else if (row && row.visit && !row.visit.go) { verdict = '후보 아님 - ' + String(row.visit.why || '').slice(0, 80); }
     if (!row) { box.style.display = 'none'; if (g1) g1.style.display = ''; if (g2) g2.style.display = ''; return; }
     var f = function(v) { return v != null && !isNaN(v) ? toEok(String(Math.round(v))) : '-'; };
@@ -23443,8 +23443,9 @@ function top10Rows() {
         try { nm = netAtBidFromRecord(Object.assign({}, a, { target: r.sale, actualBid: ev.bid, holdAuto: r.holdAuto, repair: effRepairFee(a, r.type, r.pyung, a.buildYear || r.estBuildYear || null) })); } catch (e) { nm = null; }
         if (!nm) return;
         var cash = Math.max(nm.cash, 1000), hold = parseInt(r.holdAuto) > 0 ? parseInt(r.holdAuto) : DEFAULT_INTEREST_HOLD_MONTHS, wait = r.dday ? Math.max(0, r.dday.diffDays) / 30 : 0, months = Math.max(1, wait + hold);
-        var rate = ev.net / cash * (12 / months);   // 낙찰되면 연환산 수익률
-        now.push({ r: r, name: r.name, sale: r.sale, ev: ev, cash: nm.cash, hold: hold, wait: Math.round(wait * 10) / 10, months: months, net: ev.net, rate: rate, exp: rate * ev.p, p: ev.p });
+        var cc = canonCost(r); if (cc) { nm = { cash: cc.cash, net: cc.net }; cash = Math.max(cc.cash, 1000); }
+        var rate = nm.net / cash * (12 / months);   // 낙찰되면 연환산 수익률
+        now.push({ r: r, name: r.name, sale: r.sale, ev: Object.assign({}, ev, { net: nm.net, pre: cc ? cc.pre : ev.pre }), cash: nm.cash, hold: hold, wait: Math.round(wait * 10) / 10, months: months, net: nm.net, rate: rate, exp: rate * ev.p, p: ev.p });
     });
     top10Sorted(now);
     return now;
@@ -23468,6 +23469,7 @@ function top10VillaRows() {   // 빌라(수도권): 임장 후보 중 추천가�
         var pe = ev.pn.ev; if (!(pe.bid > 0) || !(pe.net > 0) || !(pe.p >= top10State.minP)) return;
         var a = r.a, yr = ev.mp && ev.mp.age != null ? yrNow - ev.mp.age : null, nm = null, vh = villaHoldFor(ev.liq), hold = parseInt(a.holdMonths) > 0 ? parseInt(a.holdMonths) : (vh ? vh.months : 12);   // 입력한 보유개월 > 생활권 환금성 곡선 > 12개월(생활권 자료 없음)
         try { nm = netAtBidFromRecord(Object.assign({}, a, { target: ev.ve.est, actualBid: pe.bid, holdAuto: hold, repair: effRepairFee(a, 'villa', r.pyung, yr) })); } catch (e) { nm = null; }
+        var ccV = canonCost(r); if (ccV) nm = { net: ccV.net, cash: ccV.cash };   // 상세·목록과 같은 값
         if (!nm || !(nm.net > 0)) return;   // 되팔기까지의 이자를 그 기간만큼 넣고도 순이익이 남는 물건만
         var cash = Math.max(nm.cash, 1000), wait = r.dday ? Math.max(0, r.dday.diffDays) / 30 : 0, months = Math.max(1, wait + hold), rate = nm.net / cash * (12 / months);
         var nmV = villaNameFor(r); if (!nmV || String(nmV).replace(/\s/g, '').length < 2) nmV = String(a.dong || '').split(' ').pop() + ' ' + (a.bunji || '');   // 건물 이름을 못 읽은 빌라는 동·번지로 표시
@@ -23558,7 +23560,7 @@ function bbAptTableHtml(rows, subRow) {
         + '<th class="r">' + liteTh('minBid') + '</th><th class="r">' + liteTh('wbp') + '</th><th class="r">' + liteTh('sale') + infoI('sale') + '</th><th class="r">' + liteTh('rec') + infoI('rec') + '<div class="bb2-subsort" style="justify-content:flex-end;">' + liteTh('recPct', '시세 대비 %') + '</div></th><th class="r">' + liteTh('p') + '</th><th class="r">' + liteTh('comp') + infoI('comp') + '</th><th class="r">' + liteTh('net') + '</th><th class="r">' + liteTh('rate') + '</th>'
         + '</tr></thead><tbody>'
         + rows.slice(0, bidBoardState.liteLimit || pageN()).map(function(r) {
-            var go = r.visit.go, e = r.pick && r.pick.ev, idJs = String(r.id).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+            var go = r.visit.go, e = shownPe(r, r.pick && r.pick.ev), idJs = String(r.id).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
             var pc = e ? Math.round(e.p * 100) : null, col = pc == null ? '#6b7280' : (pc >= 60 ? '#15803d' : (pc >= 35 ? '#b45309' : '#b91c1c'));
             var mr = e && r.sale ? e.pre / r.sale * 100 : null;
             return '<tr data-rid="' + bbEsc(r.id) + '" class="bb2-row ' + (go ? 'go' : 'pass') + (String(bidDrawerId) === String(r.id) ? ' sel' : '') + '" onclick="openBidDrawer(\'' + idJs + '\')">'
@@ -23981,8 +23983,37 @@ var bbDrawerPos = null;
     });
 })();
 function closeBidDrawer() { bidDrawerId = null; document.getElementById('bid-board').classList.remove('with-drawer'); var d = document.getElementById('bb-drawer'); if (d) { d.style.display = 'none'; d.__lastId = null; d.__lastHtml = null; } renderBidBoard(); }
+/* 💠 비용·순이익 한 곳 계산(2026-12-06, 사용자: 보이는 화면마다 비용이 같아야 함) - 목록·카드·상세 요약·가격 칸·비용표·세금 카드·TOP10·리포트가 모두 이 값을 씀.
+   이전에는 ① 목록·카드는 추천가 고르기에서 구간 사이를 직선으로 이어 구한 순이익 ② 상세 비용표는 항목별 합산(세금은 보정 뒤 이익이 아닌 보정 전 이익에 매김)
+   ③ TOP10은 또 다른 식이라 같은 물건이 화면마다 달랐음. 여기서는 추천 입찰가 한 점에서 항목별로 합산하고, 낙찰 조건 보정(아파트)은 세전 이익에 넣은 뒤 세금을 다시 계산함.
+   추천가·낙찰 가능성·후보 판정(계산용 값)은 그대로임 - 보여 주는 숫자만 통일. */
+function canonCost(row) {
+    try {
+        var a = row.a, bid, sale, yr = null, rep = null, shiftWon = 0, pe;
+        if (row.type === 'villa') {
+            var ev = villaEval(row); pe = ev && ev.pn && ev.pn.ev; if (!pe || !ev.ve || !(pe.bid > 0)) return null;
+            bid = pe.bid; sale = ev.ve.est; yr = ev.mp && ev.mp.age != null ? new Date().getFullYear() - ev.mp.age : null;
+            rep = effRepairFee(a, 'villa', row.pyung, yr);
+        } else {
+            pe = row.pick && row.pick.ev; if (!pe || !(pe.bid > 0) || !(row.sale > 0)) return null;
+            bid = pe.bid; sale = row.sale; shiftWon = pe.shift ? Math.round(sale * pe.shift) : 0;
+        }
+        var cl = bidCostLines(row, { bid: bid, sale: sale, buildYear: yr }); if (!cl) return null;
+        var lines = cl.lines;
+        if (rep != null) lines = lines.map(function(x) { return /^수리비/.test(x[0]) ? ['수리비' + (parseInt(a.repair) ? ' (직접 입력)' : ' (연식 기준)'), rep] : x; });
+        var cost = lines.reduce(function(t, x) { return t + x[1]; }, 0), cashCost = lines.reduce(function(t, x) { return t + (x[2] === 'sell' ? 0 : x[1]); }, 0);
+        var pre = sale - bid - cost + shiftWon, tx = cl.taxAt(pre), net = pre - tx.tax;
+        return { bid: bid, sale: sale, lines: lines, cost: cost, shiftWon: shiftWon, pre: Math.round(pre), tax: tx.tax, taxParts: tx.taxParts, net: Math.round(net), loan: cl.loan, cashCost: cashCost, cash: Math.round(bid - cl.loan + cashCost), p: pe.p };
+    } catch (e) { return null; }
+}
+/* 추천가 계산값(pe)에서 순이익·세전만 공통 계산값으로 바꾼 복사본 - 화면 표시용 */
+function shownPe(row, pe) {
+    if (!pe || !(pe.bid > 0)) return pe;
+    var c = canonCost(row); if (!c || c.bid !== pe.bid) return pe;
+    return Object.assign({}, pe, { net: c.net, pre: c.pre });
+}
 function bidCostRowsHtml(cl, lines) {   // 비용 표 행: 입찰·보유 중 비용 → 매도할 때 드는 비용(소계) → 세금
-    var rowH = function(x) { return '<tr><td>− ' + x[0] + '</td><td class="r">' + toEok(String(Math.round(x[1]))) + '</td></tr>'; }, ls = lines || cl.lines, buy = ls.filter(function(x) { return x[2] !== 'sell'; }), sell = ls.filter(function(x) { return x[2] === 'sell'; });
+    var rowH = function(x) { return '<tr><td>' + (x[1] < 0 ? '+ ' : '− ') + x[0] + '</td><td class="r">' + toEok(String(Math.abs(Math.round(x[1])))) + '</td></tr>'; }, ls = lines || cl.lines, buy = ls.filter(function(x) { return x[2] !== 'sell'; }), sell = ls.filter(function(x) { return x[2] === 'sell'; });
     var sellSum = sell.reduce(function(t, x) { return t + x[1]; }, 0), taxSum = (cl.taxParts || []).reduce(function(t, x) { return t + x[1]; }, 0);
     return buy.map(rowH).join('')
         + (sell.length ? '<tr><td colspan="2" class="dr-sub" style="padding-top:6px;"><b>매도할 때 드는 비용</b></td></tr>' + sell.map(rowH).join('') + '<tr><td class="dr-sub">매도 비용 소계</td><td class="r dr-sub">' + toEok(String(Math.round(sellSum))) + '</td></tr>' : '')
@@ -24026,7 +24057,8 @@ function bidCostLines(row, opt) {   // opt(2026-11-10): 빌라 상세처럼 행�
     var pre = sale - bid - cost;
     var tr = calcResaleIncomeTax('dealer', pre, holdM0, adj, rank, recSaleYear(a, holdM)), tax = tr.totalTax;
     var taxParts = [['종합소득세·지방소득세', (tr.incomeTax || 0) + (tr.localTax || 0)], ['건강보험 소득월액', tr.healthTax || 0], ['추가 세목(이익 기준)', tr.extraTax || 0]].filter(function(x) { return x[1] > 0; });
-    return { lines: L, cost: cost, pre: pre, tax: tax, taxParts: taxParts, net: pre - tax, loan: loan.amount, cash: bid - loan.amount + cashCost, cashCost: cashCost, repairAuto: repairAuto };
+    var taxAt = function(pre2) { var t2 = calcResaleIncomeTax('dealer', pre2, holdM0, adj, rank, recSaleYear(a, holdM)); return { tax: t2.totalTax, taxParts: [['종합소득세·지방소득세', (t2.incomeTax || 0) + (t2.localTax || 0)], ['건강보험 소득월액', t2.healthTax || 0], ['추가 세목(이익 기준)', t2.extraTax || 0]].filter(function(x) { return x[1] > 0; }) }; };
+    return { taxAt: taxAt, lines: L, cost: cost, pre: pre, tax: tax, taxParts: taxParts, net: pre - tax, loan: loan.amount, cash: bid - loan.amount + cashCost, cashCost: cashCost, repairAuto: repairAuto };
 }
 /* 📈 상세 창 시세 그래프(2026-11-12 수정 요청: 시세 그래프 없음) - 같은 평형(빌라는 같은 건물 비슷한 면적) 실거래의 점·월별 중앙값 선·거래량 */
 /* 아파트 상세: 그래프·실거래가 비는 이유를 알려줌(2026-11-16, 사용자 요청) - 지역 자료 도착 전/그 번지 거래 기록 없음/다른 평형 거래만 있음 */
@@ -24210,7 +24242,7 @@ function aptBldEnsure(row) {
    현재가 = 유찰로 내려온 지금 최저가(minBid) / 최근거래가 = 이 단지 같은 평형 가장 최근 실거래 1건(상세 창의 실거래 표와 같은 목록, 직거래 포함·표시) */
 function drawerPriceGridHtml(row) {
     if (!row || row.type !== 'apt') return '';
-    var a = row.a, pe = row.pick && row.pick.ev, fmt = function(x) { return x ? toEok(String(Math.round(x))) : '-'; };
+    var a = row.a, pe = shownPe(row, row.pick && row.pick.ev), fmt = function(x) { return x ? toEok(String(Math.round(x))) : '-'; };
     var item = function(label, value, sub, color) {
         return '<div class="indicator-item"><div class="indicator-label">' + label + '</div><div class="indicator-value"' + (color ? ' style="color:' + color + ';"' : '') + '>' + value + '</div>' + (sub ? '<div class="indicator-label" style="margin:2px 0 0;">' + sub + '</div>' : '') + '</div>';
     };
@@ -24401,19 +24433,14 @@ async function renderBidDrawer() {
             + '</table>' + (tr.length > 12 ? '<div class="dr-sub">최근 12건만 · 전체 ' + tr.length + '건</div>' : '') + '</div>';
     } else h += aptNoTradeNote(row);
     // 비용
-    if (cl) {
+    var cc = canonCost(row);
+    if (cc) {
+        var ccL = cc.shiftWon ? cc.lines.concat([['낙찰 조건 보정 <span class="dr-sub">(과거에 이 가격대로 낙찰된 물건은 이후 시세가 예상매도가보다 낮은 경향이 있어 반영)</span>', -cc.shiftWon]]) : cc.lines;
         h += '<div class="dr-sec"><h4>추천 입찰가로 샀을 때</h4><table>'
-            + '<tr><td>예상매도가</td><td class="r">' + fmt(row.sale) + '</td></tr><tr><td>− 입찰가</td><td class="r">' + fmt(row.recBid) + '</td></tr>'
-            + bidCostRowsHtml(cl)
-            + (function() {
-                var pe0 = row.pick && row.pick.ev, adj0 = pe0 && pe0.bid === row.recBid && pe0.shift && row.sale ? Math.round(row.sale * pe0.shift) : 0;
-                if (!adj0) return '<tr><td><b>남는 돈(세후)</b></td><td class="r"><b style="color:' + (cl.net >= 1000 ? '#16a34a' : '#dc2626') + ';">' + toEok(String(Math.round(cl.net))) + '</b></td></tr>';
-                var fin = Math.round(pe0.net);   // 맨 위 카드의 예상 순이익과 같은 값(낙찰 조건 보정 반영)
-                return '<tr><td>남는 돈(세후, 보정 전)</td><td class="r">' + toEok(String(Math.round(cl.net))) + '</td></tr>'
-                    + '<tr><td>' + (adj0 < 0 ? '− ' : '+ ') + '낙찰 조건 보정 <span class="dr-sub">(과거에 이 가격대로 낙찰된 물건은 이후 시세가 예상매도가보다 낮은 경향이 있어 반영)</span></td><td class="r">' + toEok(String(Math.abs(adj0))) + '</td></tr>'
-                    + '<tr><td><b>예상 순이익 (위 카드와 같은 값)</b></td><td class="r"><b style="color:' + (fin >= 1000 ? '#16a34a' : '#dc2626') + ';">' + toEok(String(fin)) + '</b></td></tr>';
-            })()
-            + '<tr><td class="dr-sub">필요 현금(입찰가 − 대출 ' + fmt(cl.loan) + ' + 입찰 후~매도 전 비용 ' + fmt(cl.cashCost) + ', 매도 때 정산되는 수수료·부가세 제외)</td><td class="r dr-sub">' + fmt(cl.cash) + '</td></tr></table></div>';
+            + '<tr><td>예상매도가</td><td class="r">' + fmt(cc.sale) + '</td></tr><tr><td>− 입찰가</td><td class="r">' + fmt(cc.bid) + '</td></tr>'
+            + bidCostRowsHtml(cc, ccL)
+            + '<tr><td><b>예상 순이익 (위 카드와 같은 값)</b></td><td class="r"><b style="color:' + (cc.net >= 1000 ? '#16a34a' : '#dc2626') + ';">' + toEok(String(cc.net)) + '</b></td></tr>'
+            + '<tr><td class="dr-sub">필요 현금(입찰가 − 대출 ' + fmt(cc.loan) + ' + 입찰 후~매도 전 비용 ' + fmt(cc.cashCost) + ', 매도 때 정산되는 수수료·부가세 제외)</td><td class="r dr-sub">' + fmt(cc.cash) + '</td></tr></table></div>';
     }
     h += competitionHtml(row);
     h += rightsPanelHtml(row);
@@ -24433,7 +24460,7 @@ async function renderBidDrawer() {
     if (i1 > 0 && i2 > i1) {
         var card = '';
         if (bidBoardState.lite && row.type === 'apt') {
-            var pe = row.pick && row.pick.ev, go = row.visit && row.visit.go, pcc = pe ? Math.round(pe.p * 100) : null;
+            var pe = shownPe(row, row.pick && row.pick.ev), go = row.visit && row.visit.go, pcc = pe ? Math.round(pe.p * 100) : null;
             var rt = pe && row.sale ? (pe.pre / row.sale * 100).toFixed(1) + '%' : '-';
             card = '<div class="dr-pickcard ' + (go ? 'go' : 'pass') + '"><div class="pk-v">' + (go ? '🚶 임장 추천' : '패스') + (row.visit && row.visit.why ? ' · ' + bbEsc(row.visit.why) : '') + '</div>' + posDrawerHtml(row) + flowPosHtml(row)
                 + (pe ? '<div class="pk-sub">예상 순이익(세후) <b>' + fmt(pe.net) + '</b> · 마진율(세전) ' + rt + (row.pick.max ? '<br>입찰 상한 ' + fmt(row.pick.max.bid) + (isFirstFloor(row.a) ? ' <span title="1층은 중층보다 평균 8.7% 싸고 편차가 커서 필요 마진을 20% 더 둬요" style="color:#b45309;">(1층 +20%)</span>' : '') : '') + (row.ownStats ? '<br>같은 단지 같은 평형 거래: 최근 1년 <b>' + (row.ownStats.n12 || 0) + '건</b> · 올해 ' + (row.ownStats.nYear || 0) + '건' + (row.ownStats.lastAgeM != null ? ' · 마지막 ' + row.ownStats.lastAgeM + '개월 전' : '') : '') + '</div>'
@@ -24962,19 +24989,13 @@ function visitChkRefresh(id) {
 /* 💰 빌라 입찰 후 비용 내역(2026-11-10, 수정 요청: 빌라도 아파트처럼 입찰 후 비용 처리 내용을 포함해서 예상 순마진을 표기) - 아파트 상세와 같은 비용 계산(취득세·등기·대출이자·수수료·명도·수리·이사청소·인수금·미납관리비·세금)을
    빌라 계산이 고른 추천 입찰가·예상매도가 기준으로 한 줄씩 보여 줌. 수리비는 빌라 추천가 계산(villaBidPlan)과 같은 규칙(effRepairFee) */
 function villaCostHtml(row, ev, fmt) {
-    var pe = ev && ev.pn && ev.pn.ev, ve = ev && ev.ve; if (!pe || !ve) return '';
-    var mp = ev.mp, yr = mp && mp.age != null ? new Date().getFullYear() - mp.age : null, cl = null;
-    try { cl = bidCostLines(row, { bid: pe.bid, sale: ve.est, buildYear: yr }); } catch (e) {}
-    if (!cl) return '';
-    var rep = effRepairFee(row.a, 'villa', row.pyung, yr), li = cl.lines.map(function(x) { if (/^수리비/.test(x[0])) return ['수리비' + (parseInt(row.a.repair) ? ' (직접 입력)' : ' (연식 기준)'), rep]; return x; }), cost = li.reduce(function(sum, x) { return sum + x[1]; }, 0);
-    var pre = ve.est - pe.bid - cost, trV = calcResaleIncomeTax('dealer', pre, parseInt(row.a.holdMonths) || 0, adjOf(row.a), myHouseRankFor(row.a), recSaleYear(row.a, parseInt(row.a.holdMonths) || row.holdAuto || DEFAULT_INTEREST_HOLD_MONTHS)), tax = trV.totalTax, net = pre - tax;
-    cl = Object.assign({}, cl, { taxParts: [['종합소득세·지방소득세', (trV.incomeTax || 0) + (trV.localTax || 0)], ['건강보험 소득월액', trV.healthTax || 0], ['추가 세목(이익 기준)', trV.extraTax || 0]].filter(function(x) { return x[1] > 0; }) });
+    var cc = canonCost(row), ve = ev && ev.ve; if (!cc || !ve) return '';
     return '<div class="dr-sec"><h4>추천 입찰가로 샀을 때 (비용 반영)</h4><table>'
-        + '<tr><td>예상매도가</td><td class="r">' + fmt(ve.est) + '</td></tr><tr><td>− 입찰가</td><td class="r">' + fmt(pe.bid) + '</td></tr>'
-        + bidCostRowsHtml(Object.assign({}, cl, { tax: tax }), li)
-        + '<tr><td><b>예상 순마진(세후)</b></td><td class="r"><b style="color:' + (net >= 1000 ? '#16a34a' : '#dc2626') + ';">' + toEok(String(Math.round(net))) + '</b></td></tr>'
-        + '<tr><td class="dr-sub">필요 현금(입찰가 − 대출 ' + fmt(cl.loan) + ' + 입찰 후~매도 전 비용 ' + fmt(cl.cashCost) + ', 매도 때 정산되는 수수료·부가세 제외)</td><td class="r dr-sub">' + fmt(cl.cash) + '</td></tr></table>'
-        + '<div class="dr-sub">예상매도가 ' + fmt(ve.est) + '이 맞는다는 가정의 값이에요(빌라 시세 보통 오차 약 10%).' + (ev.ve.stack && ev.ve.stack.l10 ? ' 하위 10% 값(' + fmt(ev.ve.stack.l10) + ')에 팔리면 순마진은 약 ' + fmt(Math.round(net - (ve.est - ev.ve.stack.l10))) + '이에요(세금 변화 제외).' : '') + '</div></div>';
+        + '<tr><td>예상매도가</td><td class="r">' + fmt(cc.sale) + '</td></tr><tr><td>− 입찰가</td><td class="r">' + fmt(cc.bid) + '</td></tr>'
+        + bidCostRowsHtml(cc, cc.lines)
+        + '<tr><td><b>예상 순이익 (위 카드와 같은 값)</b></td><td class="r"><b style="color:' + (cc.net >= 1000 ? '#16a34a' : '#dc2626') + ';">' + toEok(String(cc.net)) + '</b></td></tr>'
+        + '<tr><td class="dr-sub">필요 현금(입찰가 − 대출 ' + fmt(cc.loan) + ' + 입찰 후~매도 전 비용 ' + fmt(cc.cashCost) + ', 매도 때 정산되는 수수료·부가세 제외)</td><td class="r dr-sub">' + fmt(cc.cash) + '</td></tr></table>'
+        + '<div class="dr-sub">예상매도가 ' + fmt(ve.est) + '이 맞는다는 가정의 값이에요(빌라 시세 보통 오차 약 10%).' + (ve.stack && ve.stack.l10 ? ' 하위 10% 값(' + fmt(ve.stack.l10) + ')에 팔리면 순이익은 약 ' + fmt(Math.round(cc.net - (ve.est - ve.stack.l10))) + '이에요(세금 변화 제외).' : '') + '</div></div>';
 }
 /* 💰 빌라 가격 한눈에 카드(2026-11-15, 사용자: 빌라는 같은 단지가 아니라 생활권의 비슷한 조건 매물 최근 거래가 필요) - 최근거래가 = 반경 1km·비슷한 면적(±20%) 최근 18개월 거래 중 가장 최근 1건(임장 탭 '생활권 최근 거래'와 같은 목록, 직거래·신축 포함해 표시) */
 /* 생활권 비교 건물의 승강기 유무(건축물대장) 불러오기 - 서버 캐시를 한 번에 물어봄(batchFetchVillaBuildingInfo). 끝나면 열려 있는 상세를 다시 그림 */
@@ -25018,7 +25039,7 @@ function villaRecentPick(row) {
     return { c: cc, nearAll: nearAll, near: near, tier: tier, kindLabel: kindLabel, subjBy: subjBy, myElv: myElv, myKind: myKind, pend: pend, compBy: compBy };
 }
 function villaPriceGridHtml(row, ev, fmt) {
-    var a = row.a, ve = ev.ve, pe = ev.pn && ev.pn.ev, wb = ev.wb;
+    var a = row.a, ve = ev.ve, pe = shownPe(row, ev.pn && ev.pn.ev), wb = ev.wb;
     var item = function(label, value, sub, color) {
         return '<div class="indicator-item"><div class="indicator-label">' + label + '</div><div class="indicator-value"' + (color ? ' style="color:' + color + ';"' : '') + '>' + value + '</div>' + (sub ? '<div class="indicator-label" style="margin:2px 0 0;">' + sub + '</div>' : '') + '</div>';
     };
@@ -25064,7 +25085,7 @@ async function renderVillaDrawer(d, row) {
     var ev = villaEval(row), ve = ev.ve, mp = ev.mp, wb = ev.wb, pn = ev.pn, st = hsBld[row.id] || { loading: true };
     var idJs = String(row.id).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     var fmt = function(x) { return x ? toEok(String(Math.round(x))) : '-'; };
-    var go = ev.visit.go, pe = pn && pn.ev;
+    var go = ev.visit.go, pe = shownPe(row, pn && pn.ev);
     var h = '<div class="dr-h"><h3>' + favStar(a, idJs) + bbEsc(villaNameFor(row)) + top10Badge(row) + (a.caseNo ? ' <span style="font-size:12px;font-weight:normal;color:#6b7280;">· ' + bbEsc(a.caseNo) + '</span>' : '') + '</h3><button class="dr-x" onclick="closeBidDrawer()">✕</button></div>'
         + '<div class="dr-top-btns"><button onclick="bidBoardGo(\'' + idJs + '\')">🗺️ 지도</button><button onclick="openCyclePanel()">📈 사이클</button></div>' + bidExclBoxHtml(row, idJs) + rightsStopBannerHtml(row)
         + '<div class="dr-sub">' + bbEsc(row.region) + (row.pyung ? ' · ' + row.pyung + '평(' + Math.round(row.pyung * 3.305785) + '㎡)' : '') + (row.floor ? ' · ' + row.floor + '층' : '') + (a.buildYear ? ' · ' + a.buildYear + '년' : '') + (row.dday ? ' · 입찰 ' + bbEsc(row.dday.label) + ' ' + bbEsc(a.bidDate || '') : '') + '</div>'
@@ -33183,7 +33204,7 @@ async function savePredSnapshots() {
             if (sn && age < 3 && sn.minBid === r.minBid && sn.go !== undefined && (r.type !== 'villa' || sn.vv === 2) && r.dday.diffDays > 1) return;   // 입찰 하루 전·당일은 매일 다시 저장(2026-11-18, 사용자: 입찰 전날 값을 성적표 기준으로)
             var snapNew = { at: today, minBid: r.minBid, fails: r.fails, sale: Math.round(r.sale), recBid: r.recBid ? Math.round(r.recBid) : null, aggr: r.recAggr ? Math.round(r.recAggr) : null,
                 win: Math.round(wbx.price), rg: (r.type === 'apt' ? (function() { var g = winbidRangeFor(r.winbid, r); return g ? [g.p25, g.p75] : null; })() : null), prob: r.type === 'villa' ? (r.recBid ? (function() { var pv = villaProbAt(wbx, r.recBid); return pv != null ? Math.round(pv * 100) / 100 : null; })() : null) : (function() { var pr = r.winbid.probRecRaw != null ? r.winbid.probRecRaw : r.winbid.probRec; return pr != null ? Math.round(pr * 100) / 100 : null; })(), probC: r.type === 'villa' ? null : (r.winbid.probRec != null && r.winbid.probCal2 ? Math.round(r.winbid.probRec * 100) / 100 : null), own: r.own, type: r.type,   // 2026-11-14 probC = 보정된 낙찰 가능성(prob는 보정 학습용 원래 값 그대로)
-                go: !!(r.visit && r.visit.go), net: (r.type === 'villa' ? (r._vev && r._vev.pn && r._vev.pn.ev ? Math.round(r._vev.pn.ev.net) : null) : (r.pick && r.pick.ev ? Math.round(r.pick.ev.net) : null)), nv: r.noVisit ? r.noVisit.lvl : null, why: r.visit && r.visit.go ? '' : String((r.visit && r.visit.why) || '').slice(0, 60),
+                go: !!(r.visit && r.visit.go), net: (function() { var c0 = canonCost(r); return c0 ? c0.net : (r.type === 'villa' ? (r._vev && r._vev.pn && r._vev.pn.ev ? Math.round(r._vev.pn.ev.net) : null) : (r.pick && r.pick.ev ? Math.round(r.pick.ev.net) : null)); })(), nv: r.noVisit ? r.noVisit.lvl : null, why: r.visit && r.visit.go ? '' : String((r.visit && r.visit.why) || '').slice(0, 60),
                 safe: !!(r.visit && r.visit.safe), watch: !!(r.visit && r.visit.watch), reg: r.regionCls || null, thr: r.type === 'apt' ? candNetMinOf(r) : null,   // 2026-11-24 새 후보 기준 추적용: 예상 낙찰가(pb)·+5%(pb5)에 입찰할 때 순이익(np·np5) - 리포트가 실제 낙찰가에서의 순이익을 이어서 계산
                 pos: r.type === 'apt' && posList(r).length ? posList(r).join(',') : (r.type === 'villa' && r._vev && r._vev.visit && r._vev.visit.pos && r._vev.visit.pos.length ? r._vev.visit.pos.join(',') : ''), pb: r.type === 'apt' && r.pick && r.pick.atPred ? r.pick.atPred.bid : null, np: r.type === 'apt' && r.pick && r.pick.atPred ? Math.round(r.pick.atPred.net) : null, pb5: r.type === 'apt' && r.pick && r.pick.atPred5 ? r.pick.atPred5.bid : null, np5: r.type === 'apt' && r.pick && r.pick.atPred5 ? Math.round(r.pick.atPred5.net) : null };
             /* 2026-12-03 빌라 저장 오류 수정: 빌라 행의 r.sale·r.recBid·r.visit는 아파트용 계산 값이라 저장본이 전부 '후보 아님(빌라는 아직 계산하지 않아요)'였음 → 빌라 탭에 보이는 값(_vev)으로 저장하고 vv:2로 표시(성적표는 vv:2만 추천가·후보를 채점) */
@@ -35089,13 +35110,13 @@ function uxTabOf(el) {
 function uxCardHtml(row) {
     var isV = row.type === 'villa', ev = null, pe, go, wbP, sale, prob0, cl = null, why, warns;
     if (isV) {
-        ev = villaEval(row); pe = ev.pn && ev.pn.ev; go = ev.visit.go; wbP = ev.wb && ev.wb.price; sale = (ev.ve && ev.ve.est) || row.sale; prob0 = pe && pe.p;
+        ev = villaEval(row); pe = shownPe(row, ev.pn && ev.pn.ev); go = ev.visit.go; wbP = ev.wb && ev.wb.price; sale = (ev.ve && ev.ve.est) || row.sale; prob0 = pe && pe.p;
         why = go || !ev.visit.why ? [] : [ev.visit.why]; warns = ev.visit.warns || [];
-        try { var yr = ev.mp && ev.mp.age != null ? new Date().getFullYear() - ev.mp.age : null; if (pe && ev.ve) cl = bidCostLines(row, { bid: pe.bid, sale: ev.ve.est, buildYear: yr }); } catch (e) {}
+        cl = canonCost(row);
     } else {
-        pe = row.pick && row.pick.ev; go = row.visit && row.visit.go; wbP = row.winbid && row.winbid.price; sale = row.sale; prob0 = pe && pe.p;   // 목록·가격 칸과 같은 값
+        pe = shownPe(row, row.pick && row.pick.ev); go = row.visit && row.visit.go; wbP = row.winbid && row.winbid.price; sale = row.sale; prob0 = pe && pe.p;   // 목록·가격 칸과 같은 값
         why = (row.noVisit && row.noVisit.why) || []; warns = row.warns || [];
-        try { cl = bidCostLines(row); } catch (e) {}
+        cl = canonCost(row);
     }
     var f = function(x) { return x || x === 0 ? toEok(String(Math.round(x))) : '-'; };
     var tile = function(l, v, cls, bcls) { return '<div class="ux-tile ' + (cls || '') + '"><i>' + l + '</i><b class="' + (bcls || '') + '">' + v + '</b></div>'; };
