@@ -106,6 +106,32 @@ def main():
     # 2026-11-04(사용자 원칙): 감정가는 쓰지 않음. 시세 대비 최저가(lb)는 입찰자 수를 정하는 큰 요소라 유지
     FAC = [("lb", 10), ("fails", 120), ("region", 120), ("size", 30), ("floor", 30), ("age", 60), ("lvl", 60), ("season", 300), ("dong", 40)]
     y = np.log(D["ratio"].values)
+    if os.environ.get("VILLA_WIDTHDIAG") == "1":   # 2026-12-06 빌라 낙찰가 폭(오차)이 어디서 오는지 원인 분해(저장 없음) - 시간순: 2026-06 이전 학습, 이후 채점
+        Dr = D.reset_index(drop=True); Xr = X.reset_index(drop=True); yr = np.log(Dr["ratio"].values)
+        trm = (Dr["sale"] < 20260601).values; tem = ~trm
+        m_ = fit_additive(Xr[trm], yr[trm], FAC); pr_ = predict(m_, Xr[tem], FAC); res_ = yr[tem] - pr_; T = Dr[tem].reset_index(drop=True)
+        iqr = lambda v: round(float(np.quantile(v, .75) - np.quantile(v, .25)) * 100, 1); p90 = lambda v: round(float(np.quantile(v, .95) - np.quantile(v, .05)) * 100, 1)
+        out = {"채점 사례": int(tem.sum()), "전체 오차 폭 [가운데50%, 90%]": [iqr(res_), p90(res_)]}
+        def grp(name, lab):
+            o = {}
+            for k in sorted(set(lab)):
+                mk = np.asarray(lab) == k
+                if mk.sum() >= 40: o[str(k)] = [int(mk.sum()), iqr(res_[mk]), p90(res_[mk])]
+            out[name] = o
+        bd = pd.to_numeric(T.get("bidders"), errors="coerce").values
+        grp("응찰자 수(낙찰 뒤에야 아는 값 - 원인 확인용)", np.where(np.isnan(bd), "?", np.where(bd <= 1, "1명", np.where(bd <= 2, "2명", np.where(bd <= 4, "3~4명", np.where(bd <= 9, "5~9명", "10명+"))))))
+        grp("유찰", Xr["fails"].values[tem]); grp("예상매도가 근거 단계", T["lvl"].astype(str).values); grp("연식", Xr["age"].values[tem]); grp("층", Xr["floor"].values[tem]); grp("평형", Xr["size"].values[tem])
+        lm = np.log(T["minbid"] / T["est"]).values; grp("최저가÷시세", np.where(lm < np.log(.5), "50%미만", np.where(lm < np.log(.7), "50~70%", np.where(lm < np.log(.9), "70~90%", "90%+"))))
+        # 응찰자 수를 알고 있다면 폭이 얼마나 줄어드나(= 응찰자 수 예측이 얼마나 가치 있나): 응찰자 수 집단별 중앙값을 빼고 남은 폭
+        ok = ~np.isnan(bd)
+        if ok.sum() > 200:
+            cat = np.where(bd[ok] <= 1, 0, np.where(bd[ok] <= 2, 1, np.where(bd[ok] <= 4, 2, np.where(bd[ok] <= 9, 3, 4))))
+            r2 = res_[ok].copy()
+            for k in range(5):
+                if (cat == k).sum() >= 20: r2[cat == k] -= np.median(r2[cat == k])
+            out["응찰자 수를 정확히 알 때 남는 폭 [가운데50%, 90%]"] = [iqr(r2), p90(r2)]
+        # 같은 건물 앞선 낙찰 오차 흩어짐이 폭을 설명하나
+        print("📋 WIDTHDIAG_JSON " + json.dumps(out, ensure_ascii=False)); return
     if os.environ.get("VILLA_RANGETEST") == "1":   # 2026-12-06 빌라 예상 낙찰가 상한·하한(물건별 범위) 방식 비교 - 전 기간 전수(저장 없음)
         _sp = importlib.util.spec_from_file_location("rt", os.path.join(HERE, "range_test.py")); rt = importlib.util.module_from_spec(_sp); _sp.loader.exec_module(rt)
         Dr = D.reset_index(drop=True); Xr = X.reset_index(drop=True); yr = np.log(Dr["ratio"].values)
