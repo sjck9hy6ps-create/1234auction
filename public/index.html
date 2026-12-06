@@ -5412,6 +5412,9 @@ function villaEval(row) {
         /* 2026-12-03: 저장본 허용(보정 모델 도입 전 식별값·시세 생성 시각 차이)은 사용자 화면에서만 - 사전 계산(window.__forceLiq)에선 항상 새로 계산(전에는 사전 계산도 옛 판정을 그대로 다시 저장할 수 있었음) */
         if (!okE && !window.__forceLiq) { var qa = String(pe0.sig).split('|'), qb = String(sig).split('|'), norm = function(L) { return L.slice(0, -1).map(function(v) { return v === 'fx3wa' ? 'fx3' : v; }).join('|'); }; if (qa.length === qb.length && qa.length > 2 && norm(qa) === norm(qb)) okE = true; }
         if (!okE) { var pa = String(pe0.sig).split('|'), pb = String(sig).split('|'); if (pa.length === pb.length && pa[1] !== pb[1] && pa[1] !== '0' && pa[1] !== '1' && pb[1] !== '0' && pb[1] !== '1') { pa[1] = pb[1]; okE = pa.join('|') === sig; } }
+        /* 2026-12-06(사용자: 빌라 탭에서 계속 새로 계산 - 모든 계산은 새벽에): 서버 저장본과 식별값이 '건축물대장 정보를 받았는지'(5번째 칸)·'받는 중인지'(13번째 칸) 두 칸만 다르면(서버가 계산할 땐 대장 정보가 없던 물건에
+           앱이 나중에 채움, 2,327건 중 13건 실측) 저장본을 그대로 보여 줌 - 대장 반영은 다음 새벽 계산에서. 다른 칸이 다르면 예전처럼 다시 계산 */
+        if (!okE && !window.__forceLiq) { var ra = String(pe0.sig).split('|'), rb = String(sig).split('|'); if (ra.length === rb.length && ra.length > 13) { [4, 12].forEach(function(k) { ra[k] = rb[k] = '*'; }); ra[ra.length - 1] = rb[rb.length - 1] = '*'; if (ra.join('|') === rb.join('|')) okE = true; } }
         if (okE) { delete villaEvPend[row.id]; var re0 = Object.assign({}, pe0, { sig: sig, t: t, liq: lq }); row._vev = re0; return re0; }
     }
     if (window.__villaEvDeadline && performance.now() > window.__villaEvDeadline) return { sig: 'pending', pending: true, t: t, liq: lq, ve: null, mp: null, wb: null, pn: null, visit: { go: false, why: '계산 중' } }; // 한 번에 몰아 계산해 화면이 멈추지 않게 14ms씩 나눔
