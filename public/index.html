@@ -18642,7 +18642,7 @@ function auctionWonEstSignature(a) {
 // 목표매도가)이 있으면 그걸 최우선으로 쓰고, 없을 때만(주로 아직 상세정보를 안 채운 순수
 // 입찰희망 일괄등록 건) findSimilarComps 재계산으로 폴백함.
 var awCreateCount = 0, awBudgetUntil = 0, awPending = false, awNeedMore = false; // 지도 배지 그릴 때 추정값 계산 시간 예산(첫 지역 로딩 때 수천 건을 한 번에 계산해 20초 멈추던 문제)
-function getAuctionWonEstimates(a, budgeted) {
+function getAuctionWonEstimatesRaw(a, budgeted) {
     var sig = auctionWonEstSignature(a);
     var cached = auctionWonEstCache[a.id];
     // ⚠️ 2026-09(본오동 830-16 vs 776-2 사례로 발견 - getBidCaseEstimates와 동일한 버그):
@@ -20928,7 +20928,7 @@ function aptStackPredict(x) {
     }
     return Math.max(M.clip[0], Math.min(M.clip[1], v));
 }
-function computeBidBoardRow(a) {
+function computeBidBoardRowRaw(a) {
     var type = (a.propType === 'apt' || a.propType === 'villa') ? a.propType : null;
     var lawd = bidBoardLawdOf(a);
     var bunjiFull = fullBunjiFromAddr(a.addr, a.dong, a.bunji);
@@ -21179,6 +21179,35 @@ function regionPpmIdx(lawd) {
     return fn;
 }
 // 지도 배지(낙찰사례·입찰희망 등)도 입찰후보와 같은 규칙으로 예상매도가를 냄: 6개월 3건+ → 지역별 규칙, 부족하면 단계별 추론
+/* 🔒 같은 값은 어디서나 같게 (2026-12-06, 사용자: "같은 값이 서로 다른 위치에 표시되면 반드시 같은 값이 나와야 해")
+   예상매도가·시세 계산이 지도에 그때 같이 불러와 있던 이웃 시군구 자료(allAptList·색인)를 섞어 써서, 같은 물건이 계산 시점마다 값이 달랐음
+   (거래 없는 단지: 그 지역만 있으면 6.5억, 이웃 구가 같이 있으면 10.7억). 계산하는 동안만 '그 물건의 시군구 자료'만 보이게 고정해, 지도 상태와 상관없이 항상 같은 값. */
+var lawdViewCache = {};
+function lawdOnlyView(lawd) {
+    var src = dataCache[lawd]; if (!src) return null;
+    var c = lawdViewCache[lawd];
+    if (c && c.src === src && c.rent === rentCacheByLawd[lawd]) return c;
+    var sv = { a: allAptList, r: allRentList, i1: aptIndexByDongBunji, i2: aptIndexByName, i3: aptIndexByDong };
+    try {
+        allAptList = src; allRentList = rentCacheByLawd[lawd] || [];
+        buildAptMatchIndex();
+        c = { src: src, rent: rentCacheByLawd[lawd], a: allAptList, r: allRentList, i1: aptIndexByDongBunji, i2: aptIndexByName, i3: aptIndexByDong };
+    } finally { allAptList = sv.a; allRentList = sv.r; aptIndexByDongBunji = sv.i1; aptIndexByName = sv.i2; aptIndexByDong = sv.i3; }
+    lawdViewCache[lawd] = c;
+    return c;
+}
+var lawdPinned = null;
+function withLawdOnly(a, fn) {
+    var lawd = null; try { lawd = bidBoardLawdOf(a); } catch (e) {}
+    if (!lawd || lawdPinned === lawd) return fn();
+    var v = lawdOnlyView(lawd); if (!v) return fn();
+    var sv = { a: allAptList, r: allRentList, i1: aptIndexByDongBunji, i2: aptIndexByName, i3: aptIndexByDong, p: lawdPinned };
+    allAptList = v.a; allRentList = v.r; aptIndexByDongBunji = v.i1; aptIndexByName = v.i2; aptIndexByDong = v.i3; lawdPinned = lawd;
+    try { return fn(); }
+    finally { allAptList = sv.a; allRentList = sv.r; aptIndexByDongBunji = sv.i1; aptIndexByName = sv.i2; aptIndexByDong = sv.i3; lawdPinned = sv.p; }
+}
+function computeBidBoardRow(a) { return withLawdOnly(a, function() { return computeBidBoardRowRaw(a); }); }
+function getAuctionWonEstimates(a, budgeted) { return withLawdOnly(a, function() { return getAuctionWonEstimatesRaw(a, budgeted); }); }
 function aptRuleSale(a) {
     if (!a || a.propType !== 'apt') return null;
     var lawd = bidBoardLawdOf(a), pyung = parseFloat(a.pyung);
