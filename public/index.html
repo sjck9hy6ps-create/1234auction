@@ -5407,12 +5407,16 @@ function villaIssueFor(row, ve) {
     return { level: f >= 4 ? 'high' : 'mid', why: why };
 }
 var VILLA_SPREAD_MAX = 0.3;   // 주변 거래 가격 퍼짐 기준(2026-11-28)
+function villaSigNorm(sg) { var q = String(sg).split('|'); if (q.length > 13) { q[4] = q[12] = '*'; q[q.length - 1] = '*'; } return q.join('|'); }
 function villaEval(row) {
     var st = hsBld[row.id] || {}, t = st.info && st.info.title, lawd = bidBoardLawdOf(row.a);
     var vc = villaVeCache[row.id], vcOk = villaVeOk(vc, row.a);
     var lq = villaLiqFinal ? villaLiqCache[row.id] : null;
     var sig = ['m12', vcOk ? 1 : 0, lq ? 1 + lq.r500.a6 : 0, lq && lq.sp != null ? (lq.sp >= VILLA_SPREAD_MAX ? 2 : 1) : 0, t ? 1 : 0, villaWinModel ? 1 : 0, row.minBid, row.a.floor, row.a.pyung, row.a.buildYear || '', row.a.bidDate || '', row.a.appraisal || '', st.loading ? 1 : 0, (row.a.listingParse && row.a.listingParse.at) || '', (row.a.listingParse && row.a.listingParse.n) || 0, row.a.repair || '', row.a.assumedDeposit || '', row.a.assumedFixed || '', row.a.assumedPrior || '', row.a.rights ? (row.a.rights.pastedAt || 1) + ':' + (row.a.rights.editedAt || 0) : '', row.a.unpaidMgmtFee || '', row.a.etc || '', 'fx3wa', villaStack ? villaStack.generatedAt : ''].join('|');
     if (row._vev && row._vev.sig === sig) return row._vev;
+    /* 2026-12-06(사용자: 빌라 탭 새로 계산 중이 계속 나옴 - 근본 원인): 서버 저장분을 그대로 쓴 판정(fromSrv)은 앱 쪽 상태(건축물대장 연식을 받았는지·받는 중인지·대장 조회가 끝나는 순서)가 바뀔 때마다
+       식별값이 달라져 앱이 다시 계산했음 → 그 칸들만 다르면 서버 저장분을 그대로 유지(대장 반영은 다음 새벽 계산) */
+    if (row._vev && row._vev.fromSrv && !window.__forceLiq && villaSigNorm(row._vev.sig) === villaSigNorm(sig)) return row._vev;
     var pe0 = villaEvPend[row.id];
     if (pe0) {
         /* 2026-11-10: 서버 저장본과 앱의 식별값이 '반경 500m 최근 6개월 거래 수' 한 칸에서 1~2건씩 어긋나 약 20%가 전부 다시 계산됐음(물건당 약 50ms). 판정 로직엔 이 값이 0건인지 아닌지만 쓰이므로
@@ -5426,7 +5430,7 @@ function villaEval(row) {
         /* 2026-12-06(사용자: 빌라 탭에서 계속 새로 계산 - 모든 계산은 새벽에): 서버 저장본과 식별값이 '건축물대장 정보를 받았는지'(5번째 칸)·'받는 중인지'(13번째 칸) 두 칸만 다르면(서버가 계산할 땐 대장 정보가 없던 물건에
            앱이 나중에 채움, 2,327건 중 13건 실측) 저장본을 그대로 보여 줌 - 대장 반영은 다음 새벽 계산에서. 다른 칸이 다르면 예전처럼 다시 계산 */
         if (!okE && !window.__forceLiq) { var ra = String(pe0.sig).split('|'), rb = String(sig).split('|'); if (ra.length === rb.length && ra.length > 13) { [4, 12].forEach(function(k) { ra[k] = rb[k] = '*'; }); ra[ra.length - 1] = rb[rb.length - 1] = '*'; if (ra.join('|') === rb.join('|')) okE = true; } }
-        if (okE) { delete villaEvPend[row.id]; var re0 = Object.assign({}, pe0, { sig: sig, t: t, liq: lq }); row._vev = re0; return re0; }
+        if (okE) { delete villaEvPend[row.id]; var re0 = Object.assign({}, pe0, { sig: sig, t: t, liq: lq, fromSrv: true }); row._vev = re0; return re0; }
     }
     /* 2026-12-06(사용자 결정: 모든 계산은 월요일 새벽에 한 번만): 서버 저장분을 받은 상태에서, 서버 계산 뒤에 올라오거나 입력이 바뀐 빌라는 앱이 직접 계산하지 않고 '월요일 새벽 계산 대기'로 둠.
        이 기기에서 이미 계산돼 있던 물건(사용자가 방금 고친 경우)과 사전 계산(window.__forceLiq)은 그대로 계산 */
