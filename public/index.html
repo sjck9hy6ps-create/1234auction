@@ -23155,6 +23155,18 @@ async function refreshBidBoard() {
     };
     await reuseStep();
     if (useSrv) { boardCache = await mergeServerBoardCache(boardCache); await reuseStep(); } // 나머지 묶음까지 받은 뒤 아직 못 쓴 물건 재사용
+    /* 2026-12-06(사용자 결정: 모든 계산은 월요일 새벽에 한 번만) - 서버 미리 계산에 없거나 입력값이 달라진 물건(주말에 올린 CSV 등)은 앱이 지역 자료를 받아 직접 계산하지 않고
+       '월요일 새벽 계산 대기'로 둠. 서버 저장분을 못 받았거나(예전처럼 직접 계산), 🔄 다시 계산을 눌렀거나, 이 기기에서 이미 계산돼 있던 물건을 방금 고친 경우는 그대로 직접 계산. */
+    var dawnWaitN = 0;
+    if (useSrv && window.__srvMergedOk && work.length) {
+        var dwWait = {}, dwKeep = [];
+        work.forEach(function(a) { var pv = rowsById[a.id]; var mine = pv && !pv.pending && !pv.awaitingDawn && !pv.skippedPast && !bidBoardState.updated[a.id]; if (mine) dwKeep.push(a); else dwWait[a.id] = true; });
+        dawnWaitN = Object.keys(dwWait).length;
+        if (dawnWaitN) {
+            bidBoardRows = bidBoardRows.map(function(r) { return dwWait[r.id] ? Object.assign({}, r, { pending: false, awaitingDawn: true, verdict: 'nodata', reasons: ['월요일 새벽 계산 뒤에 표시돼요'], warns: [] }) : r; });
+            work = dwKeep; renderBidBoard();
+        }
+    }
     var noCode = work.filter(function(a) { return !a.bCode && !a._lawd && a.lat && a.lon; });
     for (var j = 0; j < noCode.length; j += 8) {
         setBidBoardProgress('물건 위치 확인 중 ' + Math.min(j + 8, noCode.length) + '/' + noCode.length);
@@ -23225,7 +23237,7 @@ async function refreshBidBoard() {
     // 지도에서 보던 지역이 목록에서 빠졌으면 되살림
     var didCompute = order.length > 0;
     if (keepLawd && dataCache[keepLawd]) { mergedLawdCds.add(keepLawd); touchLawdCd(keepLawd); } else if (didCompute) rebuildMergedLists(); // 새로 계산한 게 없으면 지도 자료를 다시 합치지 않음(왕복할 때마다 멈추던 원인 후보, 2026-10-21)
-    setBidBoardProgress('');
+    setBidBoardProgress(dawnWaitN ? '새로 올라오거나 바뀐 물건 ' + dawnWaitN + '건은 월요일 새벽 계산 뒤에 표시돼요' : '');
     setTimeout(prefetchCandidateRegions, 4000); // 상세 창을 열 때 기다리지 않게 후보 지역 실거래가를 한가할 때 미리 받아 둠(2026-10-21)
     setTimeout(fillHouseholdsInBackground, 2000); // 회전율용 세대수를 뒤에서 천천히 채움
     // 계산 결과 저장(다음에 열 때 바로 보이게) - 등록에서 빠진 물건은 지움
@@ -23279,11 +23291,13 @@ function wbBaseRuleOk(r) {
     return b.rule === (winbidModel.estFlow ? 'ruleF' : 'rule') || (b.rule === 'stack' && !!winbidModel.estStack);
 }
 async function mergeServerBoardCache(local, onlyFirst) {
+    if (onlyFirst) window.__srvMergedOk = false;
     try {
         var parts;
         if (onlyFirst) { srvBoardParts(); parts = await window.__srvBoardFirstP; }
         else { parts = await srvBoardParts(); }
         if (!parts) return local;
+        window.__srvMergedOk = true;   // 서버가 미리 계산해 둔 저장분을 받았음(받지 못하면 예전처럼 직접 계산)
         var merged = 0;
         parts.forEach(function(p) { Object.keys((p && p.items) || {}).forEach(function(id) { var sv = p.items[id], lc = local[id]; if (!lc || !lc.row || (sv.at || 0) > (lc.at || 0) || (!wbBaseRuleOk(lc.row) && wbBaseRuleOk(sv.row))) { local[id] = sv; merged++; } }); });
         console.log('미리 계산된 입찰후보 ' + merged + '건 받음');
