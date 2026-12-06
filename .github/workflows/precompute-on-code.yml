@@ -1,0 +1,52 @@
+name: 계산 버전·세율 파일이 바뀌면 입찰후보 사전 계산 바로 돌리기
+
+# 2026-12-06(사용자: 코드를 고치지 않는 한 앱이 다시 계산하는 일이 없어야 함): 입찰후보 저장본은 '계산 버전(BOARD_CALC_VER·BOARD_BASE_VER)'과 세율 파일 갱신일이 지금과 같아야 쓰임.
+# 계산 방식을 바꾸는 배포(버전을 올림)나 세율 파일 갱신이 낮에 올라가면 다음 새벽 사전 계산 때까지 기기마다 다시 계산했음 → 버전이 바뀐 푸시에서만 사전 계산을 바로 시작.
+# 화면만 고친 배포(버전 그대로)에서는 아무것도 하지 않음. 새 앱이 배포된 뒤에 사전 계산이 앱을 열어야 하므로 배포 반영을 기다린 다음 시작.
+on:
+  push:
+    branches: [main]
+    paths: ['public/index.html', 'public/tax-rates.json']
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: precompute-on-code
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: 버전·세율 파일이 바뀌었는지 확인
+        id: chk
+        run: |
+          changed=0; want=""
+          if git show HEAD~1:public/index.html >/dev/null 2>&1; then
+            old=$(git show HEAD~1:public/index.html | grep -E "^var BOARD_(CALC|BASE)_VER = " | sed -E 's/(var BOARD_[A-Z]+_VER = [0-9]+).*/\1/')
+          else old=""; fi
+          new=$(grep -E "^var BOARD_(CALC|BASE)_VER = " public/index.html | sed -E 's/(var BOARD_[A-Z]+_VER = [0-9]+).*/\1/')
+          if [ "$old" != "$new" ]; then changed=1; want=$(echo "$new" | head -1); echo "계산 버전 바뀜: [$old] -> [$new]"; fi
+          if ! git diff --quiet HEAD~1 HEAD -- public/tax-rates.json; then changed=1; echo "세율 파일 바뀜"; fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+      - name: 새 앱이 배포될 때까지 기다림(최대 15분)
+        if: steps.chk.outputs.changed == '1'
+        run: |
+          new=$(grep -E "^var BOARD_CALC_VER = " public/index.html | sed -E 's/^var BOARD_CALC_VER = ([0-9]+).*/\1/')
+          for i in $(seq 1 90); do
+            live=$(curl -s "https://1234auction.vercel.app/?x=$(date +%s)" | grep -E "^var BOARD_CALC_VER = " | sed -E 's/^var BOARD_CALC_VER = ([0-9]+).*/\1/')
+            [ "$live" = "$new" ] && { echo "배포 확인(버전 $new)"; break; }
+            sleep 10
+          done
+      - name: 입찰후보 사전 계산 시작
+        if: steps.chk.outputs.changed == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run precompute-board.yml --repo "$GITHUB_REPOSITORY"
