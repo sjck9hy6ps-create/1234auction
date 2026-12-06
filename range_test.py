@@ -128,3 +128,48 @@ def run(name, D, y, F, fit, pred, groups, g3, min_tr=1000, min_cal=100, min_te=2
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8").write(f"### 낙찰가 범위 방식 비교 - {name}\n```json\n" + json.dumps(res, ensure_ascii=False, indent=1, default=lambda o: o.item() if hasattr(o, "item") else str(o))[:900000] + "\n```\n")
     return res
+
+
+def lbrange_test(name, D, y, lmin, fit, pred, edges_list=((-0.35, -0.2, -0.1, 0.0), (-0.5, -0.3, -0.15, -0.05, 0.05)), min_tr=600, start=20220701, level=0.90, min_group=40, shrink=60):
+    """물건별 범위 시험(2026-12-06): 최저가÷예상매도가(lmin=log) 구간별 잔차 분포로 범위를 만들면 적중이 목표(90%)에 맞고 폭이 줄어드나.
+    잔차는 '그 시기 이전 자료로 학습한 모델'의 앞으로 굴린 예측 오차(분기마다)만 사용. 범위는 그 시기 이전 잔차로만 만들고 이후 분기에서 채점."""
+    sale = D["sale"].values.astype(int); y = np.asarray(y, float); n = len(D); lmin = np.asarray(lmin, float)
+    d = pd.to_datetime(pd.Series(sale).astype(str), format="%Y%m%d")
+    qid = (d.dt.year * 10 + (d.dt.month - 1) // 3 + 1).values
+    qs = sorted(set(qid[sale >= start])); res = np.full(n, np.nan)
+    for q in qs:
+        qst = int(pd.Timestamp(year=q // 10, month=((q % 10) - 1) * 3 + 1, day=1).strftime("%Y%m%d"))
+        c0 = int((pd.Timestamp(str(qst)) - pd.DateOffset(months=6)).strftime("%Y%m%d"))
+        tr = np.where(sale < c0)[0]; te = np.where(qid == q)[0]
+        if len(tr) < min_tr or len(te) < 20: continue
+        m = fit(tr); res[te] = y[te] - pred(m, te)
+    ok = ~np.isnan(res); a = 1 - level; qlo, qhi = a / 2, 1 - a / 2
+    qs2 = [q for q in qs if (qid[ok] == q).sum() >= 30]
+    rows = []
+    for q in qs2[2:]:
+        qst = int(pd.Timestamp(year=q // 10, month=((q % 10) - 1) * 3 + 1, day=1).strftime("%Y%m%d"))
+        past = ok & (sale < qst); te = np.where(ok & (qid == q))[0]
+        if past.sum() < 150: continue
+        rp = res[past]; g_lo, g_hi = np.quantile(rp, qlo), np.quantile(rp, qhi)
+        out = {"M0 전체 한 줄": (np.full(len(te), g_lo), np.full(len(te), g_hi))}
+        for ei, edges in enumerate(edges_list):
+            gp = np.searchsorted(edges, lmin[past]); gt = np.searchsorted(edges, lmin[te]); lo = np.zeros(len(te)); hi = np.zeros(len(te))
+            for g in set(gt):
+                mk = gp == g; ng = int(mk.sum()); w = ng / (ng + shrink)
+                l_, h_ = (np.quantile(rp[mk], qlo), np.quantile(rp[mk], qhi)) if ng >= 10 else (g_lo, g_hi)
+                lo[gt == g] = w * l_ + (1 - w) * g_lo; hi[gt == g] = w * h_ + (1 - w) * g_hi
+            out[f"M{ei + 1} 최저가비율 {len(edges) + 1}구간"] = (lo, hi)
+        for mn, (lo, hi) in out.items():
+            yt = res[te]; rows.append(pd.DataFrame({"q": q, "m": mn, "hit": ((yt >= lo) & (yt <= hi)).astype(float), "w": hi - lo, "lmin": lmin[te]}))
+    if not rows: print("  채점할 분기가 없음"); return None
+    S = pd.concat(rows, ignore_index=True); R = {"이름": name, "목표": level, "분기": [int(x) for x in qs2[2:]], "결과": {}}
+    for mn, G in S.groupby("m"):
+        qh = G.groupby("q")["hit"].agg(["mean", "count"]); qh = qh[qh["count"] >= 30]
+        lg = G.assign(b=np.searchsorted((-0.35, -0.15, 0.0), G["lmin"])).groupby("b")["hit"].agg(["mean", "count"])
+        R["결과"][mn] = {"n": int(len(G)), "적중%": round(float(G["hit"].mean()) * 100, 1), "폭 중앙%": round(float(np.median(np.exp(G["w"]) - 1)) * 100, 1),
+                       "분기 적중 범위%": [round(float(qh["mean"].min()) * 100, 1), round(float(qh["mean"].max()) * 100, 1)] if len(qh) else None,
+                       "최저가비율별 적중%": {int(k): [int(v["count"]), round(float(v["mean"]) * 100, 1)] for k, v in lg.iterrows() if v["count"] >= 30}}
+        print(f"  {mn}: 적중 {R['결과'][mn]['적중%']}% 폭 {R['결과'][mn]['폭 중앙%']}% 분기범위 {R['결과'][mn]['분기 적중 범위%']} 비율별 {R['결과'][mn]['최저가비율별 적중%']}")
+    print("📋 LBRANGE_JSON " + json.dumps(R, ensure_ascii=False))
+    if os.environ.get("GITHUB_STEP_SUMMARY"): open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8").write(f"### 최저가비율별 범위 시험 - {name}\n```json\n" + json.dumps(R, ensure_ascii=False, indent=1) + "\n```\n")
+    return R

@@ -209,6 +209,11 @@ def main():
                   "시세대": pd.qcut(Dr["est"], 3, labels=["저가", "중가", "고가"]).astype(str).values, "연도": (Dr["sale"] // 10000).astype(str).values}
         rt.run("빌라(수도권)", Dr, yr, F, lambda idx: fit_additive(Xr.iloc[idx], yr[idx], FAC), lambda m, idx: predict(m, Xr.iloc[idx], FAC), groups, f3, min_tr=600, min_cal=80, min_te=20, start=20220701)
         return
+    if os.environ.get("VILLA_LBRANGE") == "1":   # 2026-12-06 물건별 범위(최저가비율 구간별 잔차) 시험 - 저장 없음
+        _sp = importlib.util.spec_from_file_location("rt", os.path.join(HERE, "range_test.py")); rt = importlib.util.module_from_spec(_sp); _sp.loader.exec_module(rt)
+        Dr = D.reset_index(drop=True); Xr = X.reset_index(drop=True); yr = np.log(Dr["ratio"].values)
+        rt.lbrange_test("빌라", Dr, yr, np.log(Dr["minbid"] / Dr["est"]).values, lambda idx: fit_additive(Xr.iloc[idx], yr[idx], FAC), lambda m, idx: predict(m, Xr.iloc[idx], FAC), min_tr=600, start=20220701)
+        return
     cut = 20260601
     tr = (D["sale"] < cut).values; te = ~tr
     print(f"학습 {tr.sum():,} / 시험(2026-06~) {te.sum():,}")
