@@ -5318,7 +5318,7 @@ async function villaRestoreCalc() {
         // 서버가 매주 토요일 새벽에 계산해 둔 것이 브라우저 저장본보다 새로우면 그것으로 바꿔 씀(저장본이 없거나 없는 물건은 채움)
         var sd = await (window.villaSrvP || villaFetchServerCalc()); window.villaSrvP = null;
         if (!sd) sd = await villaFetchServerCalc();   // 2026-11-10: 앱을 켠 직후 미리 받아 두는 시도가 아파트 묶음 66개와 겹쳐 시간 초과로 실패(null)해도 다시 시도하지 않아 빌라 2,300여 건을 전부 다시 계산했음 - 탭을 여는 시점에 한 번 더 받음
-        if (sd) { villaApplyCalc(sd, !(d && d.at >= sd.at)); villaSaveCalcSoon(); }
+        if (sd) { window.__villaSrvOk = true; villaApplyCalc(sd, !(d && d.at >= sd.at)); villaSaveCalcSoon(); }
     } catch (e) {}
     try { villaFlushHsPend(); } catch (e) {}
     villaRestoreState = 2;
@@ -5418,6 +5418,9 @@ function villaEval(row) {
         if (okE) { delete villaEvPend[row.id]; var re0 = Object.assign({}, pe0, { sig: sig, t: t, liq: lq }); row._vev = re0; return re0; }
     }
     if (window.__villaEvDeadline && performance.now() > window.__villaEvDeadline) return { sig: 'pending', pending: true, t: t, liq: lq, ve: null, mp: null, wb: null, pn: null, visit: { go: false, why: '계산 중' } }; // 한 번에 몰아 계산해 화면이 멈추지 않게 14ms씩 나눔
+    /* 2026-12-06(사용자 결정: 모든 계산은 월요일 새벽에 한 번만): 서버 저장분을 받은 상태에서, 서버 계산 뒤에 올라오거나 입력이 바뀐 빌라는 앱이 직접 계산하지 않고 '월요일 새벽 계산 대기'로 둠.
+       이 기기에서 이미 계산돼 있던 물건(사용자가 방금 고친 경우)과 사전 계산(window.__forceLiq)은 그대로 계산 */
+    if (!window.__forceLiq && window.__villaSrvOk && villaRestoreState === 2 && !row._vev) return { sig: 'dawnwait', pending: false, dawnWait: true, t: t, liq: lq, ve: null, mp: null, wb: null, pn: null, visit: { go: false, why: '월요일 새벽 계산 뒤에 표시돼요' } };
     delete villaEvPend[row.id];
     var ev = { sig: sig, t: t, liq: lq, ve: null, mp: null, wb: null, pn: null, visit: { go: false, why: '' } };
     if (vcOk) ev.ve = vc.ve;
