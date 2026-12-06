@@ -15,13 +15,18 @@ import pandas as pd
 from sklearn.ensemble import HistGradientBoostingRegressor
 
 LEVELS = (0.80, 0.90, 0.95)
-METHODS = ("M0 현재(유찰별 표)", "M0b 전체 한 줄", "M2 물건별 GBM", "M3 GBM+보정", "M4 오차크기 표준화")
+METHODS = ("M0 현재(유찰별 표)", "M0b 전체 한 줄", "M2 물건별 GBM", "M3 GBM+보정", "M4 오차크기 표준화", "M5 GBM+집단별 보정", "M6 GBM+집단별+최근가중")
 
 
 def _hgb(loss, q=None, it=150):
     kw = dict(loss=loss, max_iter=it, learning_rate=0.06, max_leaf_nodes=15, min_samples_leaf=40, l2_regularization=1.0, random_state=0)
     if q is not None: kw["quantile"] = q
     return HistGradientBoostingRegressor(**kw)
+
+
+def _wq(v, w, k):
+    o = np.argsort(v); v = np.asarray(v)[o]; w = np.asarray(w)[o]; c = np.cumsum(w); t = min(1.0, k) * c[-1]
+    return float(v[min(len(v) - 1, int(np.searchsorted(c, t, "left")))])
 
 
 def _spearman(a, b):
@@ -69,6 +74,15 @@ def run(name, D, y, F, fit, pred, groups, g3, min_tr=1000, min_cal=100, min_te=2
             out[METHODS[2]] = (tl, th)
             s = np.maximum(cl - y[cal], y[cal] - ch); k = min(1.0, np.ceil((len(s) + 1) * L) / len(s)); Qa = float(np.quantile(s, k))
             out[METHODS[3]] = (tl - Qa, th + Qa)
+            # M5 집단별(유찰군) 보정 - 표본 적은 집단은 전체 보정과 섞음 / M6 + 최근 사례 가중(3개월마다 반감)
+            agem = (pd.Timestamp(str(qst)) - pd.to_datetime(pd.Series(sale[cal]).astype(str), format="%Y%m%d")).dt.days.values / 30.4; wr = 0.5 ** (agem / 3.0)
+            for mi, wts in ((5, np.ones(len(s))), (6, wr)):
+                Qall = _wq(s, wts, k); Qg = {}
+                for gv in set(g3c):
+                    mk = g3c == gv; ng = int(mk.sum())
+                    Qg[gv] = (ng * _wq(s[mk], wts[mk], k) + 30 * Qall) / (ng + 30) if ng >= 5 else Qall
+                Qt = np.array([Qg.get(gv, Qall) for gv in g3t])
+                out[METHODS[mi]] = (tl - Qt, th + Qt)
             # M4
             out[METHODS[4]] = (pc[te] + st * np.quantile(z, qlo), pc[te] + st * np.quantile(z, qhi))
             for mn, (lw, up) in out.items():
