@@ -16,7 +16,7 @@ _spec = importlib.util.spec_from_file_location("ab", os.path.join(HERE, "analyze
 ab = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(ab)
 avm = ab.avm
 rng = np.random.default_rng(3)
-MAX_TEST = int(os.environ.get("MAX_TEST", "30000"))
+MAX_TEST = int(os.environ.get("MAX_TEST", "1000000000"))
 
 
 def cls_of(region):

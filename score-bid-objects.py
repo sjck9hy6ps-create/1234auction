@@ -394,7 +394,7 @@ def activity_backtest(D, T):
     return {"전체 되팔림%": round(float(Q.sold12.mean()) * 100, 1), "결과": g, "n": int(len(Q))}
 
 
-def activity_persistence(T, n=4000):
+def activity_persistence(T, n=10**9):
     """판정의 근거 확인(2026-10-14): 직전 12개월 매매로 '활발'이라 본 평형대가 그 뒤 12개월(그 시점 이후 실제 매매)에도 거래가 더 많았나 - 낙찰 후 되팔림 흔적 대신 '매매 기록'으로 본 검증"""
     pool = T[(T.dt >= "2023-01-01") & (T.dt <= T.dt.max() - pd.Timedelta(days=365))]
     if len(pool) < 1000: return None

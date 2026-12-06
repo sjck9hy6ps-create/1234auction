@@ -18,7 +18,7 @@ def load(name, fn):
 bv = load("bv", "backtest-villa.py"); vf = load("vf", "analyze-villa-factors.py"); cyc = load("cyc", "analyze-cycle.py")
 avm = bv.avm
 SITE = os.environ.get("SITE_URL", "https://1234auction.vercel.app")
-N_TRAIN = int(os.environ.get("N_TRAIN", "300000"))   # 2026-11-11: 학습 표본 상한 5만→30만(실제로는 직전 24개월 거래 전부가 들어가 상한에 걸리지 않음)
+N_TRAIN = int(os.environ.get("N_TRAIN", "1000000000"))   # 2026-11-11: 학습 표본 상한 5만→30만(실제로는 직전 24개월 거래 전부가 들어가 상한에 걸리지 않음)
 TRAIN_MONTHS = int(os.environ.get("TRAIN_MONTHS", "24"))   # 학습은 기준일 직전 24개월 거래만(시험: 직전 12~24개월이 2023년 이후 전부보다 정확)
 
 

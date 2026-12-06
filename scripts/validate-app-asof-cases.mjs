@@ -10,8 +10,13 @@ const OUT = process.env.OUT_FILE || 'rows.json';
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, timezoneId: 'Asia/Seoul', locale: 'ko-KR' });
 page.on('pageerror', (e) => console.log('페이지 오류:', String(e).slice(0, 160)));
-await page.goto(SITE, { waitUntil: 'load' });
-await page.waitForFunction(() => typeof auctionList !== 'undefined' && auctionList.length > 100 && typeof bidCaseList !== 'undefined' && bidCaseList.length > 1000, null, { timeout: 180000 });
+for (let t = 1; ; t++) {   // 화면이 늦게 열리면 다시 연다(2026-12-06: 한 번의 시간 초과로 지역 전체가 빠졌음)
+  try {
+    await page.goto(SITE, { waitUntil: 'load', timeout: 180000 });
+    await page.waitForFunction(() => typeof auctionList !== 'undefined' && auctionList.length > 100 && typeof bidCaseList !== 'undefined' && bidCaseList.length > 1000, null, { timeout: 240000 });
+    break;
+  } catch (e) { console.log('화면 열기 실패', t, String(e.message).slice(0, 120)); if (t >= 5) throw e; await page.waitForTimeout(60000 * t); }
+}
 await page.waitForTimeout(5000);
 await page.addScriptTag({ path: 'scripts/lib/asof-harness-cases.js' });
 if (process.env.ABLATE === '1') await page.evaluate(() => { window.__ablate = true; });
@@ -29,14 +34,22 @@ const plan = await page.evaluate(([from, pf, to]) => {
 }, [FROM, PREFIXES, TO]);
 console.log('대상 사례', plan.total, '지역', Object.keys(plan.byLawd).length);
 const rows = [], failed = [];
-for (const l of Object.keys(plan.byLawd).sort()) {
-  try {
-    const r = await page.evaluate(([lawd, ids, yrs]) => { const set = new Set(ids); return __vc.processCases(lawd, bidCaseList.filter((c) => set.has(c.id)), 35, yrs ? { years: yrs } : null); }, [l, plan.byLawd[l], LONG_YEARS]);
-    r.forEach((x) => rows.push(x));
-  } catch (e) { failed.push(l); console.log('❌', l, String(e.message || e).slice(0, 140)); }
+let todo = Object.keys(plan.byLawd).sort();
+for (let round = 1; round <= 3 && todo.length; round++) {   // 실패한 지역은 다시 계산
+  if (round > 1) { console.log('실패 지역 다시 계산', todo.length); await page.waitForTimeout(60000); }
+  const again = [];
+  for (const l of todo) {
+    try {
+      const r = await page.evaluate(([lawd, ids, yrs]) => { const set = new Set(ids); return __vc.processCases(lawd, bidCaseList.filter((c) => set.has(c.id)), 35, yrs ? { years: yrs } : null); }, [l, plan.byLawd[l], LONG_YEARS]);
+      r.forEach((x) => rows.push(x));
+    } catch (e) { again.push(l); console.log('❌', l, String(e.message || e).slice(0, 140)); }
+  }
+  todo = again;
 }
+failed.push(...todo);
 await browser.close().catch(() => {});
 fs.writeFileSync(OUT, JSON.stringify(rows));
 console.log('rows', rows.length, '오류 행', rows.filter((r) => r.err).length, '보정 적용', rows.filter((r) => r.stk).length, '실패 지역', failed.length);
+if (failed.length) { console.log('끝내 실패한 지역', failed.join(',')); process.exit(1); }
 if (!rows.length) process.exit(0);
 

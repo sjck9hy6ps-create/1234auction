@@ -14,7 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 _s = importlib.util.spec_from_file_location("bv", os.path.join(HERE, "backtest-villa.py"))
 bv = importlib.util.module_from_spec(_s); _s.loader.exec_module(bv)
 avm = bv.avm
-N_TEST = int(os.environ.get("N_TEST", "40000"))
+N_TEST = int(os.environ.get("N_TEST", "1000000000"))
 
 
 def wq(vals, w, q):

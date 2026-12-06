@@ -16,7 +16,7 @@ ab = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ab)
 avm = ab.avm
 rng = np.random.default_rng(7)
-MAX_TEST = int(os.environ.get("MAX_TEST", "40000"))  # 지역 구분마다 최대 시험 거래 수
+MAX_TEST = int(os.environ.get("MAX_TEST", "1000000000"))  # 지역 구분마다 최대 시험 거래 수
 
 
 def nrm(x):

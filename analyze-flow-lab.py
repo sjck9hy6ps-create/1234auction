@@ -317,7 +317,7 @@ def backtest_coeff():
     rng = np.random.default_rng(7)
     # 대상 거래: 2025-01 이후, 같은 단지·크기(±3㎡)의 앞선 거래가 30일 전 기준 6개월 안에 3건 이상
     tt = tr[tr["m"] >= (2025 - 2017) * 12].copy()
-    tt = tt.sample(n=min(len(tt), 40000), random_state=7)
+    tt = tt.sample(frac=1.0, random_state=7)   # 전체 사용(2026-12-06), 순서만 섞음
     by_c = {k: g_.sort_values("deal_date") for k, g_ in tr[tr["m"] >= (2024 - 2017) * 12].groupby("ckey")}
     def ord_(d):
         d = np.asarray(d, dtype=np.int64); y = d // 10000; m = (d // 100) % 100; dd = d % 100; y = y - (m <= 2); era = y // 400; yoe = y - era * 400
@@ -449,8 +449,8 @@ try:
     def run_bt(test_lo, gap, tag):
         """시험 달 12개월(test_lo..test_lo+11), 라이브러리는 시험 시작 gap개월 전까지(gap=12면 같은 단지의 최근 12개월 흔적을 제외한 진짜 과거 구간)"""
         hi = test_lo - gap
-        LX, LY, LT, LC = collect(range(t_lo, hi + 1), max(1, 160000 // max(hi - t_lo + 1, 1)))
-        QX, QY, QT, QC = collect(range(test_lo, test_lo + 12), max(1, 60000 // 12))
+        LX, LY, LT, LC = collect(range(t_lo, hi + 1), 10**9)
+        QX, QY, QT, QC = collect(range(test_lo, test_lo + 12), 10**9)
         mu, sd = LX.mean(axis=0), LX.std(axis=0) + 1e-6; Lz, Qz = (LX - mu) / sd, (QX - mu) / sd
         res = {}
         for cl in ("수도권", "지방", "전체"):
@@ -469,7 +469,7 @@ try:
     bt = {}
     for tag, test_lo, gap in (("최근1년·간격3", NOW_M - 14, 3), ("최근1년·간격12", NOW_M - 14, 12), ("그 전 1년·간격12", NOW_M - 26, 12), ("그 전 1년·간격3", NOW_M - 26, 3)):
         try: bt[tag] = run_bt(test_lo, gap, tag)
-        except Exception as e: log("시험 건너뜀", tag, e)
+        except Exception as e: log("시험 실패", tag, e); raise
     # 줄이는 비율: 간격12 시험 두 해 평균(클래스별)
     shrink = {}
     for cl in ("수도권", "지방"):
@@ -480,7 +480,7 @@ try:
     REPORT["analog"] = {"backtest": bt, "libraryMonths": [int(lib_hi), t_lo], "testMonths": [int(t_test_lo), int(t_test_lo + 11)], "K": K, "shrink": shrink}
     # 현재 예측: 라이브러리 = 결과가 나온 모든 달(t ≤ NOW_M-3)
     hi2 = NOW_M - 1 - 12      # 지금 달에서 12개월 넘게 지난 구간만(같은 단지의 최근 흔적 제외 - 진짜 과거 구간과 비교)
-    LX2, LY2, LT2, LC2 = collect(range(t_lo, hi2 + 1), max(1, 220000 // max(hi2 - t_lo + 1, 1)))
+    LX2, LY2, LT2, LC2 = collect(range(t_lo, hi2 + 1), 10**9)
     mu2, sd2 = LX2.mean(axis=0), LX2.std(axis=0) + 1e-6; Lz2 = (LX2 - mu2) / sd2
     tnow = NOW_M - 1                       # 마지막 완결 달(진행 중인 달 제외)
     Fx = build_features(tnow); okc = np.isfinite(Fx).all(axis=1); ci_ok = np.where(okc)[0]

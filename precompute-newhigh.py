@@ -45,8 +45,9 @@ def events(typ):
     prior = prior.groupby(level=[0, 1, 2]).ffill().rename("prior").reset_index()
     d = d.merge(prior, on=key + ["deal_date"], how="left")
     new_from = NOW.year - (2 if typ == "apt" else 3)
+    raw = d[["region", "dong", "danji", "deal_date", "build_year", "ppp"]]
     d = d[(d["ppp"] > d["prior"] + 1e-9) & ~(d["build_year"] >= new_from)]
-    return d[["region", "dong", "deal_date"]]
+    return d[["region", "dong", "deal_date"]], raw
 
 def ranking(ev, typ):
     bs = buckets(typ)
@@ -68,33 +69,40 @@ def save(typ, sido, lst):
                       json=[{"id": f"signal|__newhigh__|{typ}|{sido or 'all'}", "payload": {"list": lst[:200], "generatedAt": now}, "fetched_at": now}], timeout=60)
     r.raise_for_status()
 
-def crosscheck(typ, lst):
-    """작은 지역 1곳의 마지막 구간을 DB 함수 결과와 대조(함수가 시간 초과면 건너뜀)"""
-    s, e = buckets(typ)[5]
-    try:
-        r = requests.post(f"{avm.SUPABASE_URL}/rest/v1/rpc/rpc_new_high_dongs", headers={**avm.HEADERS, "Content-Type": "application/json"}, timeout=200,
-                          json={"p_cutoff": s, "p_end": e, "p_sido": "세종", "p_type": typ, "p_min_size": 10, "p_max_size": 300, "p_limit": 2000})
-        r.raise_for_status()
-        db = {(x["region"], x["dong"]): int(x["cnt"]) for x in r.json()}
-    except Exception as ex:
-        print(f"  대조 건너뜀({typ}): {str(ex)[:150]}")
-        return
-    mine = {(o["region"], o["dong"]): o["counts"][5] for o in lst if o["counts"][5] > 0}
-    diff = [k for k in set(db) | set(mine) if db.get(k, 0) != mine.get(k, 0)]
-    print(f"  대조({typ} 세종): DB {len(db)}곳 합 {sum(db.values())} / 여기 {len(mine)}곳 합 {sum(mine.values())} / 다른 곳 {len(diff)}")
+def crosscheck(typ, raw, lst):
+    """세종 전체를 거래 하나씩 직접 세어 대조 - 다르면 저장하지 않고 실패"""
+    bs = buckets(typ); new_from = NOW.year - (2 if typ == "apt" else 3)
+    hist = {}
+    for r in raw[raw["region"].str.startswith("세종")].itertuples(index=False):
+        hist.setdefault((r.region, r.dong, r.danji), []).append((r.deal_date, r.ppp, r.build_year))
+    want = {}
+    for (rg, dg, _), rows in hist.items():
+        rows.sort(key=lambda x: x[0]); best, day, daymax = None, None, None
+        for d, p, by in rows:
+            if d != day:
+                if daymax is not None: best = daymax if best is None else max(best, daymax)
+                day, daymax = d, None
+            if p == p:
+                daymax = p if daymax is None else max(daymax, p)
+                if best is not None and p > best + 1e-9 and not by >= new_from:
+                    for i, (s, e) in enumerate(bs):
+                        if s <= d < e: want.setdefault((rg, dg), [0] * 6)[i] += 1
+    mine = {(o["region"], o["dong"]): o["counts"] for o in lst}
+    if want != mine:
+        raise SystemExit(f"대조 불일치({typ} 세종): 직접 {sum(map(sum, want.values()))}건 / 계산 {sum(map(sum, mine.values()))}건")
+    print(f"  대조 통과({typ} 세종): {len(want)}곳 {sum(map(sum, want.values()))}건")
 
 def main():
     for typ in ("apt", "villa"):
-        ev = events(typ)
+        ev, raw = events(typ)
+        crosscheck(typ, raw, ranking(ev[ev["region"].str.startswith("세종")], typ))
         for sido in SIDO:
             lst = ranking(ev[ev["region"].str.startswith(sido)], typ)
-            if sido == "세종":
-                crosscheck(typ, lst)
             save(typ, sido, lst)
         all_list = ranking(ev, typ)
         save(typ, None, all_list)
         print(f"{typ} 저장 완료: 전국 {len(all_list)}곳, 상위 3곳 {[(o['region'], o['dong'], o['total']) for o in all_list[:3]]}")
-        del ev
+        del ev, raw
 
 if __name__ == "__main__":
     main()
