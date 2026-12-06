@@ -35171,6 +35171,9 @@ window.addEventListener('load', function() {
 .ux-tile { background:#fff; border:1px solid #eef0f3; border-radius:10px; padding:8px 10px; min-width:0; }
 .ux-tile i { display:block; font-style:normal; font-size:11px; color:#8b95a1; }
 .ux-tile b { display:block; font-size:18px; letter-spacing:-.3px; overflow-wrap:anywhere; }
+.ux-tile.wide { grid-column:1 / -1; } .ux-tile small { display:block; font-size:10.5px; line-height:1.35; color:#6b7280; margin-top:2px; }
+#bb-drawer:not(.show-explain) .ux-tile .ux-par { display:inline !important; }
+#bb-drawer .ux-merged { display:none !important; }
 .ux-tile.main b { color:#1d4ed8; } .ux-tile b.up { color:#15803d; } .ux-tile b.dn { color:#b91c1c; }
 .ux-chk { margin-top:9px; display:flex; flex-wrap:wrap; gap:6px; }
 .ux-chk em { font-style:normal; font-size:12px; font-weight:700; background:#fff7ed; color:#c2410c; border:1px solid #fdba74; border-radius:999px; padding:3px 9px; }
@@ -35247,6 +35250,20 @@ function uxTabOf(el) {
     if (/실거래|평형|환금성|경쟁|그래프|생활권|사이클|매물|호가/.test(t) || el.querySelector(':scope > svg, :scope svg') || /^회전율/.test(el.textContent || '') || /되팔림|실거래는 없|실거래를 불러/.test((el.textContent || '').slice(0, 60))) return '실거래';
     return '요약';
 }
+/* 💰 가격 한눈에 칸 합치기(2026-12-06, 사용자: 요약 카드와 가격·비용 탭에 금액이 나뉘어 두 번 보임) - 가격 한눈에 상자가 쓰는 같은 함수의 값(감정가·현재가·최근거래가와 그 근거·예상 순수익 설명)을 요약 카드에 넣음 */
+function uxGridItems(row, ev) {
+    var out = {}, html = '';
+    try { html = row.type === 'villa' ? villaPriceGridHtml(row, ev, function(x) { return x ? toEok(String(Math.round(x))) : '-'; }) : drawerPriceGridHtml(row); } catch (e) {}
+    if (!html) return out;
+    var box = document.createElement('div'); box.innerHTML = html;
+    Array.prototype.forEach.call(box.querySelectorAll('.indicator-item'), function(it) {
+        var ls = it.querySelectorAll('.indicator-label'), l = (ls[0] || {}).textContent || '', k = /^감정가/.test(l) ? 'appr' : /^현재가/.test(l) ? 'cur' : /^최근거래가/.test(l) ? 'rec' : /^예상 순수익/.test(l) ? 'net' : null;
+        if (!k) return;
+        var pm = l.match(/\(([^)]*)\)/);
+        out[k] = { v: ((it.querySelector('.indicator-value') || {}).innerHTML) || '-', sub: ls[1] ? ls[1].innerHTML : '', cond: pm ? pm[1] : '' };
+    });
+    return out;
+}
 function uxCardHtml(row) {
     var isV = row.type === 'villa', ev = null, pe, go, wbP, sale, prob0, cl = null, why, warns;
     if (isV) {
@@ -35259,7 +35276,8 @@ function uxCardHtml(row) {
         cl = canonCost(row);
     }
     var f = function(x) { return x || x === 0 ? toEok(String(Math.round(x))) : '-'; };
-    var tile = function(l, v, cls, bcls) { return '<div class="ux-tile ' + (cls || '') + '"><i>' + l + '</i><b class="' + (bcls || '') + '">' + v + '</b></div>'; };
+    var tile = function(l, v, cls, bcls, sub) { return '<div class="ux-tile ' + (cls || '') + '"><i>' + l + '</i><b class="' + (bcls || '') + '">' + v + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'; };
+    var gi = uxGridItems(row, ev);
     var chk = [];
     why.concat(warns).forEach(function(w) {
         var s = String(w).replace(/^[^0-9A-Za-z가-힣]+/, '').split(/ - |: |\(/)[0].trim();
@@ -35268,7 +35286,9 @@ function uxCardHtml(row) {
     var prob = prob0 != null ? Math.round(prob0 * 1000) / 10 + '%' : '-';
     return '<div class="ux-card ' + (go ? 'go' : '') + '"><div class="ux-top">' + (go ? '🚶 임장 추천' : '패스') + '<span>' + bbEsc((row.a && row.a.bidDate) || '') + ' 입찰</span></div><div class="ux-tiles">'
         + tile('추천 입찰가', f(pe ? pe.bid : (isV ? null : row.recBid)), 'main') + tile('예상 낙찰가', f(wbP)) + tile('예상매도가', f(sale))
-        + tile('예상 순이익(세후)', pe ? f(pe.net) : '-', '', pe ? (pe.net >= 0 ? 'up' : 'dn') : '') + tile('낙찰 가능성', prob) + tile('필요 현금', cl ? f(cl.cash) : '-')
+        + tile('예상 순이익(세후)', pe ? f(pe.net) : '-', '', pe ? (pe.net >= 0 ? 'up' : 'dn') : '', gi.net && gi.net.sub ? gi.net.sub : '') + tile('낙찰 가능성', prob) + tile('필요 현금', cl ? f(cl.cash) : '-')
+        + (gi.appr ? tile('감정가', gi.appr.v) : '') + (gi.cur ? tile('현재가(유찰 반영 최저가)', gi.cur.v, '', '', gi.cur.sub) : '')
+        + (gi.rec ? tile('최근거래가', gi.rec.v, 'wide', '', (gi.rec.cond ? '(' + gi.rec.cond + ')<br>' : '') + gi.rec.sub) : '')
         + '</div>' + (chk.length ? '<div class="ux-chk">' + chk.slice(0, 5).map(function(x) { return '<em>' + bbEsc(x) + '</em>'; }).join('') + (chk.length > 5 ? '<em>외 ' + (chk.length - 5) + '</em>' : '') + '</div>' : '') + '</div>';
 }
 function uxApply(d) {
@@ -35319,6 +35339,7 @@ function uxTrim(d) {
 }
 /* 가격·비용 탭 정리: 카드와 같은 숫자는 숨기고, 긴 상자(세금·입찰가 고르기·수리)는 제목만 */
 function uxFold(d) {
+    Array.prototype.forEach.call(d.querySelectorAll('.indicator-box'), function(bx) { var tt = bx.querySelector(':scope > .indicator-title'); if (tt && /가격 한눈에/.test(tt.textContent) && !bx.closest('.ux-card')) bx.classList.add('ux-merged'); });   // 요약 카드로 합쳤으므로 가격·비용 탭의 같은 상자는 숨김
     Array.prototype.forEach.call(d.querySelectorAll('.indicator-item'), function(it) {
         var l = it.querySelector('.indicator-label'), t = l ? l.textContent : '';
         if (/^(예상 ?매도가|추천 입찰가|낙찰 가능성|예상 낙찰가|예상 순이익)/.test(t)) it.classList.add('ux-dup');
