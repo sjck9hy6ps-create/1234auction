@@ -21852,12 +21852,14 @@ function winbidRangeFor(wb, row) {
         var lo90 = null, hi90 = null, qr = winbidModel.rangeQR;
         var lmQ = row && row.minBid > 0 ? Math.log(row.minBid / wb.est) : NaN, faQ = row && row.fails != null ? row.fails : -1;
         /* 최저가÷시세가 학습 자료의 보통 범위(상자그림 울타리) 밖인 물건(예: 최저가가 시세의 1%)은 직선이 그대로 뻗어 엉뚱한 폭이 나오므로 이 방식을 쓰지 않고 이전 표시로 둠(유찰 횟수는 울타리 없음 - 시험과 같은 방식) */
+        var usedQR = false;
         if (qr && qr.use && qr.dom && qr.mu && qr.lo && qr.hi && isFinite(lmQ) && lmQ >= qr.dom[0][0] && lmQ <= qr.dom[0][1]) {
             var z0 = (lmQ - qr.mu[0]) / qr.sd[0], z1 = (faQ - qr.mu[1]) / qr.sd[1];
             var ql = qr.lo[0] + qr.lo[1] * z0 + qr.lo[2] * z1, qh = qr.hi[0] + qr.hi[1] * z0 + qr.hi[2] * z1;
-            if (isFinite(ql) && isFinite(qh)) { lo90 = cl(Math.round(wb.price * Math.exp(Math.min(ql, qh)))); hi90 = cl(Math.round(wb.price * Math.exp(Math.max(ql, qh)))); if (hi90 < lo90) hi90 = lo90; }
+            if (isFinite(ql) && isFinite(qh)) { lo90 = cl(Math.round(wb.price * Math.exp(Math.min(ql, qh)))); hi90 = cl(Math.round(wb.price * Math.exp(Math.max(ql, qh)))); if (hi90 < lo90) hi90 = lo90; usedQR = true; }
         }
-        return { p25: lo25, p75: hi75, p10: cl(at(10)), p90: cl(at(90)), p5: cl(at(5)), p95: cl(at(95)), lo90: lo90, hi90: hi90, wide: lo90 != null, mid: Math.round(wb.price), src: src, lowPct: Math.round(gq[0] * 1000) / 10, highPct: Math.round(gq[1] * 1000) / 10 };
+        if (qr && qr.use && lo90 == null) { lo90 = cl(at(5)); hi90 = cl(at(95)); }   // 울타리 밖 물건도 같은 '약 90%' 기준으로: 같은 예상 비율 구간의 과거 5~95% 분포(서버 분포표)
+        return { p25: lo25, p75: hi75, p10: cl(at(10)), p90: cl(at(90)), p5: cl(at(5)), p95: cl(at(95)), lo90: lo90, hi90: hi90, wide: lo90 != null, qr: usedQR, mid: Math.round(wb.price), src: src, lowPct: Math.round(gq[0] * 1000) / 10, highPct: Math.round(gq[1] * 1000) / 10 };
     } catch (e) { return null; }
 }
 /* 🎯 예상 낙찰가 신뢰도·구간 표시 (2026-11-24, 사용자 승인: 물건별 신뢰도와 구간을 보기 좋게)
@@ -24368,7 +24370,7 @@ function drawerRangeChartHtml(row) {
         var svg = ''; if (pts.length >= 2) { try { svg = buildPriceChartSvg(pts, drawerChartRange, bands, allBy2, drawerRentPoints(row), { layers: drawerLayers }); } catch (e) { svg = ''; } }
         if (!svg) svg = '<div class="dr-sub" style="padding:6px 0;">' + (!dataCache[row.lawd || bidBoardLawdOf(row.a)] ? '시세 그래프: 지역 실거래를 불러오는 중이에요…' : '시세 그래프: 이 평형 거래가 ' + pts.length + '건뿐이라 그릴 수 없어요') + '</div>';
         var rLo = rg.wide ? rg.lo90 : rg.p25, rHi = rg.wide ? rg.hi90 : rg.p75, inRange = rg.mid >= rLo && rg.mid <= rHi, sg = function(v) { return (v > 0 ? '+' : '') + v + '%'; };
-        var basis = rg.wide ? '<b>계산</b>: 이 앱의 예상 낙찰가 계산을 학습에 쓰지 않은 과거 낙찰에 적용했을 때 <b>실제 낙찰가 ÷ 예상 낙찰가</b>가 5%~95% 사이에 들어온 폭을, 이 물건의 <b>최저가÷시세와 유찰 횟수</b>에 맞춰 계산했어요(과거 낙찰 10건 중 약 9건이 이 범위에서 낙찰). 높게 입찰할수록 낙찰 가능성이 올라가요.' : '<b>계산</b>: 이 앱의 예상 낙찰가 계산을 학습에 쓰지 않은 과거 낙찰에 적용했을 때 <b>실제 낙찰가 ÷ 예상 낙찰가</b>가 하위 25%였던 지점을 <b>하한</b>, 상위 25%였던 지점을 <b>상한</b>으로 이 물건의 예상 낙찰가에 적용했어요(' + rg.src + ' 사용: 하한 ' + sg(rg.lowPct) + ', 상한 ' + sg(rg.highPct) + '). 낙찰 뒤에는 실제 낙찰가가 이 하한~상한 안에 들었는지 리포트 성적표에서 확인해요.';
+        var basis = rg.wide ? '<b>계산</b>: 이 앱의 예상 낙찰가 계산을 학습에 쓰지 않은 과거 낙찰에 적용했을 때 <b>실제 낙찰가 ÷ 예상 낙찰가</b>가 5%~95% 사이에 들어온 폭을, ' + (rg.qr ? '이 물건의 <b>최저가÷시세와 유찰 횟수</b>에 맞춰 계산했어요' : '이 물건과 예상 낙찰 비율이 비슷한 과거 낙찰의 분포로 계산했어요(최저가가 시세보다 매우 낮아 물건별 계산 범위 밖)') + '(과거 낙찰 10건 중 약 9건이 이 범위에서 낙찰). 높게 입찰할수록 낙찰 가능성이 올라가요.' : '<b>계산</b>: 이 앱의 예상 낙찰가 계산을 학습에 쓰지 않은 과거 낙찰에 적용했을 때 <b>실제 낙찰가 ÷ 예상 낙찰가</b>가 하위 25%였던 지점을 <b>하한</b>, 상위 25%였던 지점을 <b>상한</b>으로 이 물건의 예상 낙찰가에 적용했어요(' + rg.src + ' 사용: 하한 ' + sg(rg.lowPct) + ', 상한 ' + sg(rg.highPct) + '). 낙찰 뒤에는 실제 낙찰가가 이 하한~상한 안에 들었는지 리포트 성적표에서 확인해요.';
         return '<div class="dr-sec"><h4>예상 낙찰가 하한 · 상한 <span class="dr-sub" style="display:inline;">' + (hp2 && hp2.loading ? '<span class="dr-sub" style="display:inline;">(이전 거래 불러오는 중…)</span>' : '') + '</h4>' + drawerRangeBtns() + drawerLegendHtml(!!(allBy2 && Object.keys(allBy2).length)) + (function() { var rp = drawerRentPoints(row); return !rp ? '<div class="dr-sub">' + (!dataCache[row.lawd || bidBoardLawdOf(row.a)] ? '전세·월세: 이 지역 자료를 불러오는 중이에요(받으면 선이 나타나요)' : '전세·월세: 이 지역에서 받은 전월세 자료가 없어요') + '</div>' : (!rp.jeonse.length ? '<div class="dr-sub">전세: 이 단지·평형의 전세 거래가 없어요(전월세 자료는 2024-07 이후, 같은 번지·같은 평형 ±3㎡ 기준)</div>' : (rp.jeonse.length < 2 ? '<div class="dr-sub">전세 거래가 ' + rp.jeonse.length + '건뿐이라 선을 그릴 수 없어요</div>' : '')); })() + svg
             + '<div class="dr-sub" style="line-height:1.8;"><span style="white-space:nowrap;"><i style="display:inline-block;width:10px;height:10px;background:#15803d;opacity:0.9;margin-right:3px;vertical-align:-1px;"></i><b>예상 낙찰가 하한</b> ' + fmt(rLo) + ' (예상 낙찰가 대비 ' + sg(Math.round((rLo / rg.mid - 1) * 1000) / 10) + ')</span><br>'
             + '<span style="white-space:nowrap;"><i style="display:inline-block;width:10px;height:10px;background:#15803d;opacity:0.9;margin-right:3px;vertical-align:-1px;"></i><b>예상 낙찰가 상한</b> ' + fmt(rHi) + ' (' + sg(Math.round((rHi / rg.mid - 1) * 1000) / 10) + ')</span><br>'
