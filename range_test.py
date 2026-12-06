@@ -173,3 +173,44 @@ def lbrange_test(name, D, y, lmin, fit, pred, edges_list=((-0.35, -0.2, -0.1, 0.
     print("📋 LBRANGE_JSON " + json.dumps(R, ensure_ascii=False))
     if os.environ.get("GITHUB_STEP_SUMMARY"): open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8").write(f"### 최저가비율별 범위 시험 - {name}\n```json\n" + json.dumps(R, ensure_ascii=False, indent=1) + "\n```\n")
     return R
+
+
+def qr_range_test(name, D, y, F, fit, pred, min_tr=1000, start=20210101, level=0.90, first_hist=300):
+    """상수 없는 물건별 범위 시험(2026-12-06, 사용자: 결과에 맞춘 상수·기준 금지): 분기마다 앞으로 굴린 예측 오차(그 시기 이전 자료로 학습)를 모으고,
+    범위는 '그 분기 이전의 오차'로만 만든다 - ①전체 한 줄 ②분위수 회귀(5·95%)를 최저가비율 / +유찰 / +시세·평형·연식 으로. 구간 수·섞는 비율 같은 손잡이 없음."""
+    from sklearn.linear_model import QuantileRegressor
+    sale = D["sale"].values.astype(int); y = np.asarray(y, float); n = len(D)
+    d = pd.to_datetime(pd.Series(sale).astype(str), format="%Y%m%d")
+    qid = (d.dt.year * 10 + (d.dt.month - 1) // 3 + 1).values
+    qs = sorted(set(qid[sale >= start])); res = np.full(n, np.nan)
+    for q in qs:
+        qst = int(pd.Timestamp(year=q // 10, month=((q % 10) - 1) * 3 + 1, day=1).strftime("%Y%m%d"))
+        c0 = int((pd.Timestamp(str(qst)) - pd.DateOffset(months=6)).strftime("%Y%m%d"))
+        tr = np.where(sale < c0)[0]; te = np.where(qid == q)[0]
+        if len(tr) < min_tr or len(te) < 20: continue
+        m = fit(tr); res[te] = y[te] - pred(m, te); print(f"  [{name}] 분기 {q}: 학습 {len(tr):,} 채점 {len(te):,}", flush=True)
+    a = 1 - level; rows = []
+    METH = (("QR 최저가비율", ["lmin"]), ("QR 최저가비율+유찰", ["lmin", "fails"]), ("QR 최저가비율+유찰+시세·평형·연식", ["lmin", "fails", "lest", "area", "age"]))
+    for q in [q for q in qs if (qid[~np.isnan(res)] == q).sum() >= 30]:
+        qst = int(pd.Timestamp(year=q // 10, month=((q % 10) - 1) * 3 + 1, day=1).strftime("%Y%m%d"))
+        tr = np.where(~np.isnan(res) & (sale < qst))[0]; te = np.where(~np.isnan(res) & (qid == q))[0]
+        if len(tr) < first_hist: continue
+        M = {"G 전체 한 줄": (np.full(len(te), np.quantile(res[tr], a / 2)), np.full(len(te), np.quantile(res[tr], 1 - a / 2)))}
+        for nm, cols in METH:
+            Xt = F.iloc[tr][cols]; Xe = F.iloc[te][cols]; med = Xt.median(); Xt = Xt.fillna(med).values; Xe = Xe.fillna(med).values; mu = Xt.mean(0); sd = Xt.std(0) + 1e-9
+            lo = QuantileRegressor(quantile=a / 2, alpha=0.0, solver="highs").fit((Xt - mu) / sd, res[tr]).predict((Xe - mu) / sd)
+            hi = QuantileRegressor(quantile=1 - a / 2, alpha=0.0, solver="highs").fit((Xt - mu) / sd, res[tr]).predict((Xe - mu) / sd)
+            M[nm] = (np.minimum(lo, hi), np.maximum(lo, hi))
+        for mn, (lo, hi) in M.items():
+            yt = res[te]; rows.append(pd.DataFrame({"q": q, "m": mn, "hit": ((yt >= lo) & (yt <= hi)).astype(float), "w": hi - lo, "is": (hi - lo) + (2 / a) * (np.maximum(lo - yt, 0) + np.maximum(yt - hi, 0)), "lmin": F["lmin"].values[te]}))
+    if not rows: print("  채점할 분기가 없음"); return None
+    S = pd.concat(rows, ignore_index=True); R = {"이름": name, "목표": level, "결과": {}}
+    for mn, G in S.groupby("m"):
+        qh = G.groupby("q")["hit"].agg(["mean", "count"]); qh = qh[qh["count"] >= 30]
+        lg = G.assign(b=pd.qcut(G["lmin"], 4, labels=False, duplicates="drop")).groupby("b")["hit"].mean()
+        R["결과"][mn] = {"n": int(len(G)), "적중%": round(float(G["hit"].mean()) * 100, 1), "폭 중앙%": round(float(np.median(np.exp(G["w"]) - 1)) * 100, 1), "구간점수": round(float(G["is"].mean()), 4),
+                       "분기 적중 범위%": [round(float(qh["mean"].min()) * 100, 1), round(float(qh["mean"].max()) * 100, 1)] if len(qh) else None, "최저가비율 4분위별 적중%": [round(float(v) * 100, 1) for v in lg.values]}
+        print(f"  {mn}: " + json.dumps(R["결과"][mn], ensure_ascii=False))
+    print("📋 QRRANGE_JSON " + json.dumps(R, ensure_ascii=False, default=lambda o: o.item() if hasattr(o, "item") else str(o)))
+    if os.environ.get("GITHUB_STEP_SUMMARY"): open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8").write(f"### 상수 없는 물건별 범위 시험 - {name}\n```json\n" + json.dumps(R, ensure_ascii=False, indent=1, default=lambda o: o.item() if hasattr(o, "item") else str(o)) + "\n```\n")
+    return R

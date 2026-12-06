@@ -2780,6 +2780,9 @@ def range_test_main(R, now):
     tert = pd.qcut(D["est"], 3, labels=["저가", "중가", "고가"]).astype(str).values
     groups = {"유찰": f3, "지역": D["flow_cls"].fillna("?").astype(str).values, "시세대": tert, "같은단지낙찰": np.where(D["own"].fillna(0) <= 2, "거래1~2", np.where(D["own"].fillna(0) <= 10, "거래3~10", "거래11+")),
               "연도": (D["sale"] // 10000).astype(str).values}
+    if os.environ.get("WB_QRRANGE") == "1":
+        F["age"] = pd.to_numeric(D["age"], errors="coerce") if "age" in D.columns else np.nan
+        rt.qr_range_test("아파트", D, y, F, lambda idx: wb_fit(D.iloc[idx]), lambda m, idx: wb_predict(m, D.iloc[idx]), min_tr=1000, start=20210101); return
     rt.run("아파트", D, y, F, lambda idx: wb_fit(D.iloc[idx]), lambda m, idx: wb_predict(m, D.iloc[idx]), groups, f3, min_tr=1000)
 
 
