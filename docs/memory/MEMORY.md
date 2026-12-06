@@ -15,7 +15,6 @@
 - [UI redesign (아실 style)](ui-redesign-asil.md) — topbar/chipbar/sidebar/right-tools + simple badges; how it's wired
 - [Court reduction rules](court-reduction-rules.md) — 유찰 저감률 법원별 실측(서울20/인천·경기30/광주전남 30→20); user believed 수도권20·지방30
 - [Goal: realized profit & niche](goal-realized-profit-niche.md) — judge by profit after resale, not win odds; seek overlooked niche segments, not obvious #1 picks
-- [My assets & tax profile](my-assets-tax-profile.md) — 매매사업자; 오피스텔 재고 + 중랑 분양권 예정 → 3번째 주택; 💼 내 자산 tab drives tax calcs
 - [User app usage flow](user-app-usage-flow.md) — CSV 등록 → 입찰후보 판정 → 상세 확인 → 최소순익 1천 입찰; 내 자산·낙찰사례 업로드
 - [First deal = risk first](first-deal-risk-priority.md) — one win/resale builds starting capital; focus on accuracy+reliability of amounts, not extra conservatism
 - [Bulk auction & geocode fix](bulk-auction-geocode-fix.md) — 대전 원인: 같은 건물 대량경매(🏢 rule) + 343 wrong-city coords; buildYear from 건축물대장

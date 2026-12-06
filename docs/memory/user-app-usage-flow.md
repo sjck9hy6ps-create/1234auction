@@ -15,4 +15,4 @@ Core loop (지방 아파트 focus: 부산·전남광주·대전; 빌라 later):
 4. Bid rule: 최소 순수익 1,000만, 매매사업자 세금(종소세 누진, 85㎡ 초과 부가세), 수리비는 가능성으로 비용에 포함.
 5. 💼 내 자산: holdings → 주택 수/세율; 매도 가정 시뮬레이션.
 6. 낙찰사례 CSV 대량 업로드(과거 2022~) → 검증·백테스트 근거.
-Style: wants evidence (backtests) before rule changes; rejects 감정가/최저가-based logic; plain Korean labels. Related: [[goal-realized-profit-niche]], [[my-assets-tax-profile]], [[plain-language-ui]].
+Style: wants evidence (backtests) before rule changes; rejects 감정가/최저가-based logic; plain Korean labels. Related: [[goal-realized-profit-niche]], [[plain-language-ui]].

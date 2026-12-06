@@ -108,7 +108,7 @@
 
 ## 7. 사용자 방침(꼭 지킬 것)
 - **사용자에게는 항상 한국어, 쉬운 말**(통계 용어 피함). 추천가는 1개, 옵션을 늘리지 말 것.
-- 코드 수정·커밋·푸시·Actions 실행은 직접 진행(저장소 `main`, 작성자 `srreuk <[removed]>`, 커밋 끝에 `Co-Authored-By` 줄).
+- 코드 수정·커밋·푸시·Actions 실행은 직접 진행(저장소 `main`, 작성자 `srreuk`, 커밋 끝에 `Co-Authored-By` 줄).
 - API 키는 채팅에 반복하지 말 것(비밀값 사용).
 - 실제 목록에 시험 데이터를 넣지 말 것. 데이터 삭제 전 확인.
 - 빌라는 수도권만. 낙찰사례 지도 배지는 폐지, 경매 배지는 입찰후보·내 재산(낙찰·매도완료)만.
@@ -145,7 +145,6 @@
 - [UI redesign (아실 style)](ui-redesign-asil.md) — topbar/chipbar/sidebar/right-tools + simple badges; how it's wired
 - [Court reduction rules](court-reduction-rules.md) — 유찰 저감률 법원별 실측(서울20/인천·경기30/광주전남 30→20); user believed 수도권20·지방30
 - [Goal: realized profit & niche](goal-realized-profit-niche.md) — judge by profit after resale, not win odds; seek overlooked niche segments, not obvious #1 picks
-- [My assets & tax profile](my-assets-tax-profile.md) — 매매사업자; 오피스텔 재고 + 중랑 분양권 예정 → 3번째 주택; 💼 내 자산 tab drives tax calcs
 - [User app usage flow](user-app-usage-flow.md) — CSV 등록 → 입찰후보 판정 → 상세 확인 → 최소순익 1천 입찰; 내 자산·낙찰사례 업로드
 - [First deal = risk first](first-deal-risk-priority.md) — one win/resale builds starting capital; focus on accuracy+reliability of amounts, not extra conservatism
 - [Bulk auction & geocode fix](bulk-auction-geocode-fix.md) — 대전 원인: 같은 건물 대량경매(🏢 rule) + 343 wrong-city coords; buildYear from 건축물대장
