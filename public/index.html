@@ -4584,12 +4584,6 @@ function villaProbAt(wb, bid) {
     for (var i = 1; i < q.length; i++) if (thr <= q[i]) { var t = (thr - q[i - 1]) / ((q[i] - q[i - 1]) || 1); return (i + t) / 100; }
     return 0.99;
 }
-function villaBid90(wb, row) {   // 2026-12-06(사용자 결정 c): 낙찰 가능성 90%가 되는 입찰가 - villaProbAt와 같은 오차 분포의 90% 지점
-    try {
-        var q = villaWinModel && villaWinModel.resQ; if (!wb || !(wb.est > 0) || !q || q.length < 99) return null;
-        var v = Math.round(wb.est * Math.exp(wb.pred + q[89])); if (row && row.minBid && v < row.minBid) v = row.minBid; return v;
-    } catch (e) { return null; }
-}
 function villaBidPlan(row, ve, mp, wb) {
     if (!mp || !mp.bid || !wb || !row.minBid) return null;
     var a = row.a, yr = mp.age != null ? new Date().getFullYear() - mp.age : null;
@@ -21882,8 +21876,8 @@ function winRangeHtml(o) {   // o: { type, price, lo, hi, rec, fails, ratio, min
             + '<span class="wrg-chip" style="color:' + C.c + ';background:' + C.bg + ';border-color:' + C.bd + ';"><i>' + C.dots + '</i>' + C.t + '</span>';
         if (lo > 0 && hi > 0) {
             var d0 = o.price * 0.7, d1 = o.price * 1.3, pos = function(v) { return Math.max(0, Math.min(100, (v - d0) / (d1 - d0) * 100)); }, L = pos(lo), W = Math.max(2, pos(hi) - L);
-            h += '<div class="wrg-bar"><i class="wrg-band" style="left:' + L.toFixed(1) + '%;width:' + W.toFixed(1) + '%;background:' + C.band + ';"></i><i class="wrg-tick" style="left:' + pos(o.price).toFixed(1) + '%;"></i>' + (o.rec > 0 && o.rec >= d0 && o.rec <= d1 ? '<i class="wrg-rec" style="left:' + pos(o.rec).toFixed(1) + '%;"></i>' : '') + (o.p90 > 0 && o.p90 >= d0 && o.p90 <= d1 ? '<i class="wrg-tick" title="낙찰 가능성 90% 입찰가" style="left:' + pos(o.p90).toFixed(1) + '%;background:#15803d;box-shadow:0 0 0 1px #fff;"></i>' : '') + '</div>'
-                + '<div class="wrg-txt">' + f(lo) + ' ~ ' + f(hi) + (o.p90 > 0 ? ' <span style="color:#15803d;" title="이 가격 이상으로 입찰하면 과거 검증에서 약 90%가 낙찰됐어요">· 90% ' + f(o.p90) + '</span>' : '') + '</div>';
+            h += '<div class="wrg-bar"><i class="wrg-band" style="left:' + L.toFixed(1) + '%;width:' + W.toFixed(1) + '%;background:' + C.band + ';"></i><i class="wrg-tick" style="left:' + pos(o.price).toFixed(1) + '%;"></i>' + (o.rec > 0 && o.rec >= d0 && o.rec <= d1 ? '<i class="wrg-rec" style="left:' + pos(o.rec).toFixed(1) + '%;"></i>' : '') + '</div>'
+                + '<div class="wrg-txt">' + f(lo) + ' ~ ' + f(hi) + '</div>';
         }
         return h + '</div>';
     } catch (e) { return ''; }
@@ -21892,13 +21886,13 @@ function winRangeForRow(r, compact) {   // 아파트 행
     try {
         if (!r || !r.winbid || !r.winbid.price) return '';
         var rg = winbidRangeFor(r.winbid, r), est = r.winbid.est || r.sale;
-        return winRangeHtml({ type: 'apt', price: r.winbid.price, lo: rg ? rg.p25 : null, hi: rg ? rg.p75 : null, p90: rg ? rg.p90 : null, rec: r.recBid, fails: r.fails, ratio: est > 0 && r.minBid ? r.minBid / est : null, compact: compact });
+        return winRangeHtml({ type: 'apt', price: r.winbid.price, lo: rg ? rg.p25 : null, hi: rg ? rg.p75 : null, rec: r.recBid, fails: r.fails, ratio: est > 0 && r.minBid ? r.minBid / est : null, compact: compact });
     } catch (e) { return ''; }
 }
 function winRangeForVilla(r, ev, compact) {   // 빌라 행
     try {
         if (!ev || !ev.wb || !ev.wb.price || !ev.ve || !(ev.ve.est > 0)) return '';
-        return winRangeHtml({ type: 'villa', price: ev.wb.price, p90: villaBid90(ev.wb, r), rec: ev.pn && ev.pn.ev ? ev.pn.ev.bid : null, fails: parseInt(villaFailsFromRatio(r.minBid, parseFloat(r.appraisal) || parseFloat(r.a && r.a.appraisal) || 0), 10), minBid: r.minBid, compact: compact });
+        return winRangeHtml({ type: 'villa', price: ev.wb.price, rec: ev.pn && ev.pn.ev ? ev.pn.ev.bid : null, fails: parseInt(villaFailsFromRatio(r.minBid, parseFloat(r.appraisal) || parseFloat(r.a && r.a.appraisal) || 0), 10), minBid: r.minBid, compact: compact });
     } catch (e) { return ''; }
 }
 /* 입찰 전날 저장값에서 하한·상한 - 저장한 하한·상한(rg)이 있으면 그대로, 없으면 저장한 예상 낙찰가(win)와 예상매도가(sale)로 같은 분포(하위 25%·상위 25%)를 적용해 계산(2026-11-18) */
@@ -24434,7 +24428,7 @@ async function renderBidDrawer() {
         var cnH = crowdNoteHtml(row); compNote = cnH ? cnH : (compNote || ''); // 입찰자 수는 한 가지만 보여줌
         h += '<div class="dr-wb"><div class="dr-wb-h">🎲 예상 낙찰가 <b>' + fmt(row.winbid.price) + '</b><span class="dr-sub" style="margin:0 0 0 6px;">이 물건 조건으로 계산한, 이 가격 이하로 낙찰될 확률이 약 50%인 값 ' + infoI('winp') + '</span></div>'
             + (function() { var bh = winRangeForRow(row, false); return bh ? '<div style="margin:4px 0 6px;max-width:340px;">' + bh + '</div>' : ''; })()
-            + (function() { var rg = winbidRangeFor(row.winbid, row); return rg ? '<div>예상 낙찰가 하한 <b>' + fmt(rg.p25) + '</b> · 상한 <b>' + fmt(rg.p75) + '</b> <span class="dr-sub" style="margin:0;">(과거 낙찰의 절반이 이 사이 · ' + rg.src + ')</span></div><div>낙찰 가능성 90% 입찰가 <b style="color:#15803d;">' + fmt(rg.p90) + '</b> <span class="dr-sub" style="margin:0;">(이 가격 이상으로 입찰하면 과거 검증에서 약 90%가 낙찰)</span></div>' : ''; })()
+            + (function() { var rg = winbidRangeFor(row.winbid, row); return rg ? '<div>예상 낙찰가 하한 <b>' + fmt(rg.p25) + '</b> · 상한 <b>' + fmt(rg.p75) + '</b> <span class="dr-sub" style="margin:0;">(과거 낙찰의 절반이 이 사이 · ' + rg.src + ')</span></div>' : ''; })()
             + (wbp != null ? '<div>추천 입찰가로 쓰면 <b style="color:' + wcol + ';">낙찰 가능성 약 ' + wbp + '%</b> · 예상 낙찰가보다 ' + (wbg >= 0 ? '<b>' + wbg + '%</b> 높음' : '<b>' + Math.abs(wbg) + '%</b> 낮음')
                 + (row.winbid.probAggr != null ? ' · 적극 입찰가면 약 ' + Math.round(row.winbid.probAggr * 100) + '%' : '') + '</div>' : '')
             + (row.winbid.amountSuspect ? '<div style="color:#b91c1c;">⚠️ 최저가가 시세와 너무 달라요 - 입력 금액이 잘못됐을 수 있어 낙찰 가능성은 계산하지 않았어요(CSV를 다시 올리면 바로잡아요)</div>' : '')
