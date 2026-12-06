@@ -106,6 +106,28 @@ def main():
     # 2026-11-04(사용자 원칙): 감정가는 쓰지 않음. 시세 대비 최저가(lb)는 입찰자 수를 정하는 큰 요소라 유지
     FAC = [("lb", 10), ("fails", 120), ("region", 120), ("size", 30), ("floor", 30), ("age", 60), ("lvl", 60), ("season", 300), ("dong", 40)]
     y = np.log(D["ratio"].values)
+    if os.environ.get("VILLA_ABLATE") == "1":   # 2026-12-06 정보 빼기 시험(저장 없음): 같은 사건·같은 시험 구간에서 요인 하나를 빼면 오차 폭·오차가 얼마나 늘어나나 (3개 시험 구간)
+        Dr = D.reset_index(drop=True); Xr = X.reset_index(drop=True); yr = np.log(Dr["ratio"].values); out = {}
+        age_unknown = (Xr["age"].values == "?")
+        def meas(fac, cut):
+            trm = (Dr["sale"] < cut).values; tem = ~trm
+            m_ = fit_additive(Xr[trm], yr[trm], fac); res = yr[tem] - predict(m_, Xr[tem], fac)
+            ae = np.abs(np.exp(res) - 1)
+            r = {"n": int(tem.sum()), "오차중앙%": round(float(np.median(ae)) * 100, 2), "50%폭": round(float(np.quantile(res, .75) - np.quantile(res, .25)) * 100, 2), "90%폭": round(float(np.quantile(res, .95) - np.quantile(res, .05)) * 100, 2)}
+            au = age_unknown[tem]
+            if au.sum() >= 40: r["연식불명 90%폭"] = round(float(np.quantile(res[au], .95) - np.quantile(res[au], .05)) * 100, 2); r["연식불명 오차중앙%"] = round(float(np.median(ae[au])) * 100, 2)
+            if (~au).sum() >= 40: r["연식확인 90%폭"] = round(float(np.quantile(res[~au], .95) - np.quantile(res[~au], .05)) * 100, 2)
+            return r
+        last = pd.to_datetime(str(int(Dr["sale"].max())), format="%Y%m%d"); cuts = {f"최근{mo}개월": int((last - pd.DateOffset(months=mo)).strftime("%Y%m%d")) for mo in (3, 6, 9)}
+        names = [f for f, _ in FAC]
+        for cn, cut in cuts.items():
+            o = {"전체 요인": meas(FAC, cut), "요인 없음(상수)": meas([], cut)}
+            for f in names: o["빼기: " + f] = meas([x for x in FAC if x[0] != f], cut)
+            for f in names: o["하나만: " + f] = meas([x for x in FAC if x[0] == f], cut)
+            out[cn] = o
+            print(f"  [{cn}] 전체 {o['전체 요인']}")
+            for f in names: print(f"    빼기 {f}: 90%폭 {o['빼기: ' + f]['90%폭']} (전체 {o['전체 요인']['90%폭']}) · 오차중앙 {o['빼기: ' + f]['오차중앙%']} (전체 {o['전체 요인']['오차중앙%']})", flush=True)
+        print("📋 ABLATE_JSON " + json.dumps(out, ensure_ascii=False)); return
     if os.environ.get("VILLA_WIDTHDIAG") == "1":   # 2026-12-06 빌라 낙찰가 폭(오차)이 어디서 오는지 원인 분해(저장 없음) - 시간순: 2026-06 이전 학습, 이후 채점
         Dr = D.reset_index(drop=True); Xr = X.reset_index(drop=True); yr = np.log(Dr["ratio"].values)
         trm = (Dr["sale"] < 20260601).values; tem = ~trm
