@@ -5059,6 +5059,7 @@ async function villaLiqCompute() {
     var now = Date.now(), D = 86400000, rows = villaMetroRows(true), nd0 = new Date(), cm0 = nd0.getFullYear() * 12 + nd0.getMonth();
     for (var ri = 0; ri < rows.length; ri++) {
         var r = rows[ri], a = r.a; if (!(a.lat && a.lon) || !villaPts[bidBoardLawdOf(a)]) continue;
+        if (!window.__forceLiq && villaLiqSrv[r.id] && villaLiqCache[r.id]) continue;   // 서버가 새벽에 계산해 준 생활권 값은 앱이 다시 계산해 덮어쓰지 않음(사전 계산은 예외)
         var ia = Math.floor(a.lat / CA), ib = Math.floor(a.lon / CB), o = { r500: { a6: 0, a12: 0, a24: 0 }, r1000: { a6: 0, a12: 0, a24: 0 }, s12: 0, pm12: null, sp: null, spv: villaCompModel ? 1 : 0 }, myA = (parseFloat(a.pyung) || 0) * 3.305785, sPr = [], cmp = [], gS = [], gP = [], gB = [], gD = [];
         for (var da = -2; da <= 2; da++) for (var db = -2; db <= 2; db++) {
             var cell = grid[(ia + da) * 100000 + (ib + db)]; if (!cell) continue;
@@ -5283,7 +5284,7 @@ function villaApplyCalc(d, force) {
     Object.keys(d.ve || {}).forEach(function(id) { if (force || !villaVeCache[id]) { villaVeCache[id] = d.ve[id]; n++; } });
     Object.keys(d.ev || {}).forEach(function(id) { if (force || !villaEvPend[id]) villaEvPend[id] = d.ev[id]; });
     Object.keys(d.rc || {}).forEach(function(id) { if (force || !villaRcCache[id]) villaRcCache[id] = d.rc[id]; });
-    var nl = 0, nlSkip = 0; Object.keys(d.liq || {}).forEach(function(id) { if (d.liq[id] && (d.liq[id].s12 == null || !d.liq[id].spv || (window.__forceLiq && !(d.liq[id].gd && d.liq[id].gd.ver === 2) && d.liq[id].gd !== null))) { nlSkip++; return; } if (force || !villaLiqCache[id]) { villaLiqCache[id] = d.liq[id]; nl++; } });   // s12(같은 평형 12개월 거래 수)가 없는 옛 저장값은 받지 않음(2026-11-24)
+    var nl = 0, nlSkip = 0; Object.keys(d.liq || {}).forEach(function(id) { if (d.liq[id] && (d.liq[id].s12 == null || !d.liq[id].spv || (window.__forceLiq && !(d.liq[id].gd && d.liq[id].gd.ver === 2) && d.liq[id].gd !== null))) { nlSkip++; return; } if (force || !villaLiqCache[id]) { villaLiqCache[id] = d.liq[id]; if (d.srv) villaLiqSrv[id] = 1; nl++; } });   // s12(같은 평형 12개월 거래 수)가 없는 옛 저장값은 받지 않음(2026-11-24)
     /* 2026-12-02: 저장된 생활권(liq)이 물건 대부분을 덮을 때만 '계산 끝'으로 봄(좋은 집 점수가 없는 옛 저장본을 건너뛰는 사전 계산에선 나머지를 새로 계산해야 하고, 일부만 저장된 경우에도 나머지가 영영 비지 않게) */
     if (nl && nl >= 0.8 * villaMetroRows(true).length && !(window.__forceLiq && nlSkip)) villaLiqFinal = true;
     var byId = {}; villaMetroRows(true).forEach(function(r) { byId[r.id] = r; });
@@ -5318,7 +5319,9 @@ async function villaRestoreCalc() {
         // 서버가 매주 토요일 새벽에 계산해 둔 것이 브라우저 저장본보다 새로우면 그것으로 바꿔 씀(저장본이 없거나 없는 물건은 채움)
         var sd = await (window.villaSrvP || villaFetchServerCalc()); window.villaSrvP = null;
         if (!sd) sd = await villaFetchServerCalc();   // 2026-11-10: 앱을 켠 직후 미리 받아 두는 시도가 아파트 묶음 66개와 겹쳐 시간 초과로 실패(null)해도 다시 시도하지 않아 빌라 2,300여 건을 전부 다시 계산했음 - 탭을 여는 시점에 한 번 더 받음
-        if (sd) { window.__villaSrvOk = true; villaApplyCalc(sd, !(d && d.at >= sd.at)); villaSaveCalcSoon(); }
+        /* 2026-12-06(원인 규명: 빌라 탭에서 입찰 가까운 195건을 앱이 다시 계산): 이 기기에 저장해 둔 스냅샷의 시각(at)은 저장한 때라 항상 서버 계산 시각보다 새롭다고 취급돼, 서버가 새벽에 계산한 값이 한 번도 덮어쓰지 못하고
+           앱이 자기 기기에서 계산한 값(위치 확인된 거래만 세어 반경 500m 6개월 거래가 서버 62건 vs 앱 17건처럼 적게 나옴)이 계속 남았음 → 서버 저장분이 있으면 항상 서버 값을 씀 */
+        if (sd) { window.__villaSrvOk = true; sd.srv = true; villaApplyCalc(sd, true); villaSaveCalcSoon(); }
     } catch (e) {}
     try { villaFlushHsPend(); } catch (e) {}
     villaRestoreState = 2;
@@ -5340,7 +5343,7 @@ function villaSaveCalcSoon() {
     clearTimeout(villaSaveT);
     villaSaveT = setTimeout(function() { var snap = villaCalcSnapshot(); listIdbOp('readwrite', function(st) { return st.put(snap, VILLA_CALC_KEY); }); }, 4000);
 }
-var villaVeCache = {}, villaLoadBusy = false;
+var villaVeCache = {}, villaLoadBusy = false, villaLiqSrv = {};
 /* 2026-11-10: 식별값에 서버 시세 '계산 시각' 대신 이 물건의 서버 시세 값만 넣음 - 서버 시세가 매일 새로 계산돼 계산 시각이 바뀌면 사전 계산(주 1회) 저장본이 하루 만에 전부 무효가 돼
    빌라 탭을 열 때마다 다시 계산하던 문제. 이제는 그 물건의 값이 실제로 바뀐 때만 다시 계산 */
 function villaStackSig(a) { var sk = villaStack && villaStack.rows && a.id != null ? villaStack.rows[String(a.id)] : null; return sk ? [sk.est, sk.l10, sk.nr == null ? '' : sk.nr].join(':') : 'n'; }
