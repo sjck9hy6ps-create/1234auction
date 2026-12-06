@@ -24275,6 +24275,7 @@ function chartPreEnsure(row) {
 function drawerTrades(row) {
     var a = row.a, area = (parseFloat(a.pyung) || 0) * 3.305785, tf = parseInt(a.floor), out = [];
     var bunjiFull = row.bunjiFull || fullBunjiFromAddr(a.addr, a.dong, a.bunji);
+    var areaTol = row.type === 'villa' ? Math.max(3, area * 0.10) : 3;   // 2026-12-06(사용자 지적: 같은 건물 거래가 있는데 시세 그래프는 0건): 빌라의 '비슷한 면적'을 최근거래가 칸의 첫 기준(±10%)과 같게(3㎡ 고정이던 것: 37㎡ 물건에 34㎡ 거래가 3.3㎡ 차이로 빠졌음)
     var pre0 = chartPre.items[row.id];
     if (pre0 && pre0.length && !dataCache[row.lawd || bidBoardLawdOf(a)]) {   // 지역 실거래를 아직 못 받았으면 서버가 미리 계산한 점으로
         out = pre0.map(function(x) { var ds = String(x[0]); return { d: new Date(+ds.slice(0, 4), +ds.slice(4, 6) - 1, +ds.slice(6, 8)), f: x[2] == null ? NaN : x[2], p: x[1], direct: !!x[3] }; });
@@ -24283,7 +24284,7 @@ function drawerTrades(row) {
     }
     ownComplexEntries(a, bunjiFull, row.type).forEach(function(ap) {
         (ap.trades || []).forEach(function(t) {
-            if (!(t.area > 0) || Math.abs(t.area - area) > 3) return;
+            if (!(t.area > 0) || Math.abs(t.area - area) > areaTol) return;
             out.push({ d: tradeDate(t), f: parseInt(t.floor), p: parseInt(t.amount), direct: t.dealing_type === '직거래' });
         });
     });
