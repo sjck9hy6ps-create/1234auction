@@ -3119,12 +3119,12 @@ export default async function handler(req, res) {
       // 올려도 추가 연산 부하는 없고 응답 페이로드만 조금 커짐 - topDongs(#418)와 동일한
       // 조치.
       const RANK_LIMIT = 200;
-      // 2026-12-06(사용자: 1초 이내): 새벽에 미리 계산해 둔 결과(scripts/precompute-newhigh.mjs)를 읽기만 함. 저장본이 없거나 3일 넘게 묵었으면(또는 live=1) 예전처럼 즉석 계산
+      // 2026-12-06(사용자: 1초 이내): 새벽에 미리 계산해 둔 결과(scripts/precompute-newhigh.mjs)를 읽기만 함. 즉석 계산은 60초 제한에 걸려 실패하므로 저장본(30일 안)을 날짜와 함께 보여줌. 저장본이 없거나 live=1이면 즉석 계산
       if (req.query.live !== '1') {
         const types = typeParam === 'both' ? ['apt', 'villa'] : [typeParam];
         const ids = types.map((t) => `signal|__newhigh__|${t}|${sido || 'all'}`);
         const { data: saved, error: savedErr } = await supabase.from('leader_follower_cache').select('id,payload').in('id', ids);
-        const fresh = !savedErr && ids.every((id) => (saved || []).some((x) => x.id === id && x.payload && Date.now() - Date.parse(x.payload.generatedAt) < 3 * 86400000));
+        const fresh = !savedErr && ids.every((id) => (saved || []).some((x) => x.id === id && x.payload && Date.now() - Date.parse(x.payload.generatedAt) < 30 * 86400000));
         if (fresh) {
           const out = {}; let generatedAt = null;
           types.forEach((t, i) => { const p = saved.find((x) => x.id === ids[i]).payload; out[t] = p.list; if (!generatedAt || p.generatedAt < generatedAt) generatedAt = p.generatedAt; });
