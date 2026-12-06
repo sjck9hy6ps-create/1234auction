@@ -3,18 +3,23 @@
    요청 헤더: x-write-key.  파일 이름이 _로 시작해서 서버 함수로 노출되지 않음. */
 import { timingSafeEqual } from 'node:crypto';
 
+/* 2026-12-06(사용자 승인: 쓰기 인증 강제 전환 + 개인 자료 읽기 보호): 기본이 '강제'. WRITE_AUTH_MODE=monitor 로 두면 예전처럼 기록만(되돌리기용).
+   자동 작업(GitHub Actions)은 이미 양쪽에 같은 값으로 들어 있는 COLLECT_PROXY_SECRET도 열쇠로 인정 - 자동 작업 쪽에 WRITE_KEY를 따로 넣지 않아도 새벽 계산·백업이 멈추지 않게. */
 export function writeAuthMode() {
   if (!process.env.WRITE_KEY) return 'off';
-  return String(process.env.WRITE_AUTH_MODE || 'monitor').toLowerCase() === 'enforce' ? 'enforce' : 'monitor';
+  return String(process.env.WRITE_AUTH_MODE || 'enforce').toLowerCase() === 'monitor' ? 'monitor' : 'enforce';
+}
+function sameKey(got, want) {
+  if (!got.length || !want || got.length !== want.length) return false;
+  try { return timingSafeEqual(Buffer.from(got), Buffer.from(want)); } catch (e) { return false; }
 }
 
 export function checkWrite(req) {
   const mode = writeAuthMode();
   if (mode === 'off') return { mode, ok: true, reason: 'off' };
   const got = String((req.headers && req.headers['x-write-key']) || '');
-  const want = String(process.env.WRITE_KEY);
-  let ok = false;
-  if (got.length && got.length === want.length) { try { ok = timingSafeEqual(Buffer.from(got), Buffer.from(want)); } catch (e) { ok = false; } }
+  let ok = sameKey(got, String(process.env.WRITE_KEY));
+  if (!ok && process.env.COLLECT_PROXY_SECRET) ok = sameKey(got, String(process.env.COLLECT_PROXY_SECRET));
   return { mode, ok, reason: ok ? 'ok' : (got ? 'wrong' : 'missing') };
 }
 

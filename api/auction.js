@@ -113,7 +113,7 @@ export default async function handler(req, res) {
         }
         /* 2026-11-22: 개인 재무 자료(내 자산·실거래 장부)는 읽기에도 같은 열쇠 요구 - 모니터링 단계에서는 허용하고 기록만('read|종류'), 강제 단계(WRITE_AUTH_MODE=enforce)에서는 열쇠 없으면 401.
            기기가 열쇠를 보내는지 확인하려고 통과(ok)도 날짜별로 센다 */
-        if (req.method === 'GET' && (kind === 'myAssets' || kind === 'ledger')) {
+        if (req.method === 'GET' && (kind === 'myAssets' || kind === 'ledger' || kind === 'feedback')) {
             const day = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10), g = checkWrite(req);
             res.setHeader('Cache-Control', 'no-store');   // 개인 자료는 캐시에 남기지 않음
             if (g.mode !== 'off') cmd(['HINCRBY', 'writeauth', day + '|' + g.reason + '|read:' + kind, 1]).catch(() => {});

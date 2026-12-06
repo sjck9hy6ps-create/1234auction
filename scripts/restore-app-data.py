@@ -8,6 +8,6 @@ for k in kinds:
     if not os.path.exists(p): print(k, "파일 없음"); continue
     items = [x for x in json.load(open(p, encoding="utf-8")) if isinstance(x, dict) and x.get("id") is not None]
     for i in range(0, len(items), 200):
-        req = urllib.request.Request(f"{SITE}/api/auction?kind={k}", data=json.dumps(items[i:i + 200]).encode(), headers={"Content-Type": "application/json"}, method="POST")
+        req = urllib.request.Request(f"{SITE}/api/auction?kind={k}", data=json.dumps(items[i:i + 200]).encode(), headers=dict({"Content-Type": "application/json"}, **({"x-write-key": __import__("os").environ["WRITE_KEY"]} if __import__("os").environ.get("WRITE_KEY") else {})), method="POST")
         urllib.request.urlopen(req, timeout=120).read()
     print(k, len(items), "건 올림")

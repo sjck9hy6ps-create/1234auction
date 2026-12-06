@@ -56,7 +56,7 @@ def area_of(r):
 
 
 def fetch_json(url, data=None):
-    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"}, method="POST" if data is not None else "GET")
+    req = urllib.request.Request(url, data=data, headers=dict({"Content-Type": "application/json"}, **({"x-write-key": os.environ["WRITE_KEY"]} if os.environ.get("WRITE_KEY") else {})), method="POST" if data is not None else "GET")   # 🔑 저장 열쇠(2026-12-06 강제 전환)
     with urllib.request.urlopen(req, timeout=180) as r:
         return json.load(r)
 
