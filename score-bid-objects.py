@@ -69,6 +69,70 @@ def clean(o):
     return o
 
 
+def region_fn():
+    """주소 → '시도 시군구'. analyze-bidcases.py의 region_norm을 그대로 씀(같은 일을 하는 함수를 두 벌 두지 않음)"""
+    import ast
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "analyze-bidcases.py"), encoding="utf-8").read()
+    body = [n for n in ast.parse(src).body if (isinstance(n, ast.FunctionDef) and n.name in ("region_norm", "sido_norm"))
+            or (isinstance(n, ast.Assign) and any(getattr(t, "id", "").startswith("SIDO") for t in n.targets))]
+    g = {"re": re}; exec(compile(ast.Module(body=body, type_ignores=[]), "region_norm", "exec"), g)
+    return g["region_norm"]
+
+
+region_norm = region_fn()
+_COORDS = None
+
+
+def load_coords():
+    """건물 좌표(complex_coords) - 한 번만 받아 낙찰사례 좌표 채우기와 빌라 매매기록에 같이 씀. 로컬 시험이면 COMPLEX_COORDS_FILE"""
+    global _COORDS
+    if _COORDS is None:
+        if os.environ.get("COMPLEX_COORDS_FILE"):
+            import gzip
+            _COORDS = pd.DataFrame([json.loads(l) for l in gzip.open(os.environ["COMPLEX_COORDS_FILE"], "rt", encoding="utf-8") if l.strip()])
+        else:
+            import importlib.util
+            sp = importlib.util.spec_from_file_location("avm", os.path.join(os.path.dirname(os.path.abspath(__file__)), "train-avm.py")); avm = importlib.util.module_from_spec(sp); sp.loader.exec_module(avm)
+            _COORDS = avm.fetch_all_rows("complex_coords", cols="cache_key,lat,lon,sigungu_cd")
+    return _COORDS
+
+
+def fill_case_coords(D):
+    """2026-12-08: 낙찰사례 좌표는 지도 낙찰 배지를 그릴 때만 채워졌는데 배지를 없앤 뒤(10/10) 새 사례에 좌표가 없어 최근 낙찰이 분석에서 빠졌음.
+    빈 좌표만 (시군구, 법정동, 지번)이 같은 건물 좌표로 채움. 같은 지번 좌표가 서로 300m 넘게 흩어지면 채우지 않음. 분석에서만 쓰고 저장하지 않음."""
+    miss = D.lat.isna() | D.lon.isna()
+    if not miss.any():
+        return D
+    try:
+        cc = load_coords()
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts", "lawd-codes.mjs"), encoding="utf-8").read()
+        names = dict(re.findall(r"code:\s*'(\d{5})',\s*name:\s*'([^']+)'", src))
+        norm_b = lambda v: "-".join(re.sub(r"^0+(?=\d)", "", x) for x in str(v or "").replace("산", "").strip().split("-"))
+        last = lambda v: (str(v or "").split() or [""])[-1]
+        reg_of = {c: (region_norm(n) or n) for c, n in names.items()}
+        idx = {}
+        for key, la, lo, sg in zip(cc.cache_key, cc.lat, cc.lon, cc.sigungu_cd):
+            p = str(key).split("|"); rg = reg_of.get(str(sg))
+            if rg and len(p) >= 3 and p[2] and la == la and la:
+                idx.setdefault((rg, last(p[0]), norm_b(p[2])), []).append((float(la), float(lo)))
+        n = 0
+        for i, r in D[miss].iterrows():
+            dong = str(r.get("dong") or "")
+            m = re.search(re.escape(dong) + r"\s+(산?\d+(?:-\d+)?)", str(r.get("addrJibun") or "")) if dong else None
+            b = norm_b(m.group(1) if m else r.get("bunji"))
+            v = idx.get((region_norm(r.get("addrJibun")), last(dong), b)) if dong and b else None
+            if not v:
+                continue
+            la, lo = float(np.median([x for x, _ in v])), float(np.median([y for _, y in v]))
+            if max(math.hypot((x - la) * 111000, (y - lo) * 111000 * math.cos(math.radians(la))) for x, y in v) > 300:
+                continue
+            D.at[i, "lat"] = la; D.at[i, "lon"] = lo; n += 1
+        print(f"  낙찰사례 좌표 채움: 빈 {int(miss.sum()):,}건 중 {n:,}건")
+    except Exception as e:
+        print("  ⚠️ 낙찰사례 좌표 채우기 실패 - 있는 좌표만 씀:", str(e)[:160])
+    return D
+
+
 def load_cases():
     raw = get_json(f"{SITE}/api/auction?kind=bidCases")
     D = pd.DataFrame(raw)
@@ -77,6 +141,7 @@ def load_cases():
     D["actual"] = pd.to_numeric(D.finalBidPrice, errors="coerce") / 1e4; D["minbid"] = pd.to_numeric(D.minBidPrice, errors="coerce") / 1e4; D["appr"] = pd.to_numeric(D.appraisalPrice, errors="coerce") / 1e4
     D["second"] = pd.to_numeric(D.secondBidPrice, errors="coerce") / 1e4; D["bidders"] = pd.to_numeric(D.bidders, errors="coerce"); D["area"] = pd.to_numeric(D.areaM2, errors="coerce"); D["fl"] = pd.to_numeric(D.floor, errors="coerce")
     D["dt"] = pd.to_datetime(D.saleDate, errors="coerce"); D["lat"] = pd.to_numeric(D.lat, errors="coerce"); D["lon"] = pd.to_numeric(D.lon, errors="coerce")
+    D = fill_case_coords(D)
     D = D[(D.actual > 0) & (D.minbid > 0) & D.dt.notna() & D.lat.notna() & D.area.between(10, 400) & (D.dt >= "2022-06-01")].copy()
     D["fails"] = np.round(np.log(D.minbid / D.appr) / np.log(0.8)).clip(0, 7) if False else (np.log((D.minbid / D.appr).clip(0.05, 1.5)) / math.log(0.8)).round().clip(0, 7)
     rm = D.resaleMatch.apply(lambda m: m if isinstance(m, dict) else {})
@@ -280,7 +345,7 @@ def main():
             if row.id in ACT: rec["act"] = ACT[row.id]
             recs[row.id] = rec
     # 지난주 예측 적중
-    out_val["calibration"] = calibration(D, A, recs)
+    out_val["calibration"] = calibration(D, A, recs, auc)
     out_val["scored"] = len(recs)
     print(f"점수 계산 {len(recs):,}건, {time.time() - t0:.0f}초")
     # 저장
@@ -306,12 +371,12 @@ def load_villa_trades():
         if os.environ.get("VILLA_TRADES_FILE"):
             rows = [json.loads(l) for l in gzip.open(os.environ["VILLA_TRADES_FILE"], "rt", encoding="utf-8") if l.strip()]
             T = pd.DataFrame(rows); T = T[T.deal_date >= 20211001]
-            cc = pd.DataFrame([json.loads(l) for l in gzip.open(os.environ["COMPLEX_COORDS_FILE"], "rt", encoding="utf-8") if l.strip()])
+            cc = load_coords()
         else:
             sp = importlib.util.spec_from_file_location("avm", os.path.join(os.path.dirname(os.path.abspath(__file__)), "train-avm.py")); avm = importlib.util.module_from_spec(sp); sp.loader.exec_module(avm)
             flt = "&or=(" + ",".join('region.like."' + n + '*"' for n in ("서울", "인천", "경기")) + ")"
             T = avm.fetch_all_rows("villa_trades", cols=cols, extra_filter=f"&deal_date=gte.20211001{flt}")
-            cc = avm.fetch_all_rows("complex_coords", cols="cache_key,lat,lon")
+            cc = load_coords()
     except Exception as e:
         print("  ⚠️ 빌라 매매기록 불러오기 실패 - 매매 활발도 판정 건너뜀:", str(e)[:120]); return None
     sg = lambda v: "" if v is None or v != v or v == "" else (str(int(float(v))) if str(v).replace(".", "", 1).isdigit() else str(v))
@@ -416,18 +481,22 @@ def norm_case(c):
     return re.sub(r"[^0-9\-]", "", str(c or "")).strip("-")
 
 
-def calibration(D, A, recs):
+def calibration(D, A, recs, auc=()):
     """지난 실행의 예측을 지금 낙찰 결과와 비교(2026-10-14): 예상 입찰자 수 구간 확률(로그손실·구간 적중)과 추천가 1등 확률(예측 구간별 실제 1등 비율).
     로그 'signal|__bidscore_log__' = {pending:{물건id: 예측}, resolved:{집계}}. 결과가 확인된 물건은 pending에서 빼 집계에 더하고, 이번 예측을 pending에 넣음."""
     prev = sb_get("signal|__bidscore_log__") if SB else None
     pending = dict((prev or {}).get("pending") or {}); res = (prev or {}).get("resolved") or {"n": 0, "ll": 0.0, "hit": 0, "k": [0, 0, 0, 0, 0], "wc": [[0, 0.0, 0] for _ in range(5)], "nWin": 0}
     cases = D[D.actual > 0].copy(); cases["cn"] = cases.caseNo.map(norm_case)
+    cases["rg"] = cases.addrJibun.map(region_norm)
+    reg_by_id = {str(a.get("id")): region_norm(a.get("addr")) for a in auc if a}   # 2026-12-08: 사건번호는 법원마다 겹쳐 시군구까지 같아야 같은 물건
     byc = {}
     for r in cases.itertuples():
         byc.setdefault(r.cn, []).append(r)
     new = {"n": 0, "ll": 0.0, "hit": 0, "winN": 0, "winPred": 0.0, "winReal": 0}; done = []
     for pid, it in pending.items():
-        cand = [r for r in byc.get(it.get("cn", ""), []) if r.type == ("apt" if it.get("t") == "a" else "villa") and abs(float(r.area) - float(it.get("area") or r.area)) <= 1.0 and str(r.dt.date()) >= str(it.get("bid") or "2000")[:10]]
+        rg = it.get("rg") or reg_by_id.get(str(pid))
+        if not rg: continue
+        cand = [r for r in byc.get(it.get("cn", ""), []) if r.rg == rg and r.type == ("apt" if it.get("t") == "a" else "villa") and abs(float(r.area) - float(it.get("area") or r.area)) <= 1.0 and str(r.dt.date()) >= str(it.get("bid") or "2000")[:10]]
         if not cand: continue
         r = cand[0]; done.append(pid)
         if r.bidders == r.bidders and it.get("p"):
@@ -440,7 +509,7 @@ def calibration(D, A, recs):
     for _, row in A.iterrows():
         rc = recs.get(row["id"])
         if not rc: continue
-        pending[row["id"]] = {"cn": norm_case(row.get("caseNo")), "t": rc["t"], "area": round(float(row["area"]), 1), "bid": str(row.get("bidDate") or "")[:10], "p": [t["p"] if t else 0 for t in rc["tab"]], "rec": rc.get("rec"), "win": rc.get("win"), "at": str(TODAY.date())}
+        pending[row["id"]] = {"rg": region_norm(row.get("addr")), "cn": norm_case(row.get("caseNo")), "t": rc["t"], "area": round(float(row["area"]), 1), "bid": str(row.get("bidDate") or "")[:10], "p": [t["p"] if t else 0 for t in rc["tab"]], "rec": rc.get("rec"), "win": rc.get("win"), "at": str(TODAY.date())}
     pending = {k: v for k, v in pending.items() if (TODAY - pd.Timestamp(v.get("at") or TODAY)).days <= 120}
     sb_put([{"id": "signal|__bidscore_log__", "payload": clean({"pending": pending, "resolved": res}), "fetched_at": NOW.isoformat()}])
     out = {"누적 검증 물건": res["n"], "이번에 새로 확인": new["n"], "pending": len(pending)}
