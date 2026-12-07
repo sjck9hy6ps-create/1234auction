@@ -4191,10 +4191,33 @@ def is_go(sn):
     return bool(sn.get("recBid") and (sn.get("prob") or 0) >= 0.20), "estimated"
 
 
-def cand_review(W, tr, amap, start, end, now_dt):
+def sold_index(cases):
+    """후보 검토용 매각 목록 - 아파트·빌라 등 모든 종류의 낙찰사례. (사건번호, 시군구) → 낙찰 기록 목록(금액은 만원).
+    2026-12-07 정정: 낙찰가 모델용 표(아파트만)로 대조해, 낙찰사례에 있는 빌라 낙찰이 '낙찰사례 미등록'으로 잘못 표시됐음"""
+    def man(v):
+        try:
+            f = float(v) / 10000.0
+            return f if f > 0 else None
+        except (TypeError, ValueError):
+            return None
+    idx = {}
+    for c in cases:
+        if not isinstance(c, dict) or str(c.get("status") or "매각") != "매각":
+            continue
+        actual = man(c.get("finalBidPrice")); rg = region_norm(c.get("addrJibun"))
+        if not actual or not rg or not c.get("caseNo"):
+            continue
+        try:
+            bidders = int(float(c.get("bidders")))
+        except (TypeError, ValueError):
+            bidders = None
+        idx.setdefault((norm_case(c.get("caseNo")), rg), []).append(
+            {"actual": actual, "appraisal": man(c.get("appraisalPrice")), "bidders": bidders, "date": str(c.get("saleDate") or "")[:10]})
+    return idx
+
+
+def cand_review(sold, amap, start, end):
     from collections import Counter
-    won_keys = {(norm_case(r.caseNo), r.region) for r in W.itertuples()}
-    wrow = {(norm_case(r.caseNo), r.region): r for r in W.itertuples()}
     d_iso = lambda i: f"{str(i)[:4]}-{str(i)[4:6]}-{str(i)[6:]}"
     lo, hi = d_iso(start), d_iso(end)
     goWon, nonWon, goNot, nonNot = [], [], [], []
@@ -4208,9 +4231,9 @@ def cand_review(W, tr, amap, start, end, now_dt):
             continue
         go, bs = is_go(sn); basis[bs] += 1
         item = {"caseNo": x.get("caseNo"), "name": x.get("name") or "", "region": rg, "bidDate": bd, "minbid": sn.get("minBid"), "rec": sn.get("recBid"), "prob": sn.get("prob"), "win": sn.get("win"), "sale": sn.get("sale"), "fails": sn.get("fails"), "why": sn.get("why")}
-        if (cn, rg) in won_keys and amt_ok(x, getattr(wrow[(cn, rg)], "appraisal", None)):
-            r = wrow[(cn, rg)]
-            item["actual"] = round(float(r.actual)); item["bidders"] = None if pd.isna(r.bidders) else int(r.bidders)
+        r = next((s_ for s_ in sold.get((cn, rg), []) if lo <= s_["date"] <= hi and amt_ok(x, s_["appraisal"])), None)
+        if r:
+            item["actual"] = round(r["actual"]); item["bidders"] = r["bidders"]
             item["why2"] = won_reason(item, go)
             (goWon if go else nonWon).append(item)
         else:
@@ -4387,7 +4410,8 @@ def weekly_report(R, now_dt, now_iso):
                           "recWon": sum(1 for t in tr if t.get("recWon")), "recKnown": sum(1 for t in tr if "recWon" in t)}
         # 2026-10-19(사용자: 후보인데 안 낙찰·후보 아닌데 낙찰된 이유를 알아 후보군 정확도를 높이고 싶다) - 후보/비후보 × 낙찰/미낙찰 4칸 + 이유
         try:
-            out["candReview"] = cand_review(W, tr, amap, int(start), int(W["sale"].max()), now_dt)
+            sold_ = sold_index(requests.get(f"{SITE_URL}/api/auction?kind=bidCases", timeout=180).json())
+            out["candReview"] = cand_review(sold_, amap, int(start), int(W["sale"].max()))
             cr_ = out["candReview"]; print("  후보 검토:", {k: cr_[k] for k in ("goWon", "goNot", "nonWon", "nonNot")})
         except Exception as e:
             _failed(4226)

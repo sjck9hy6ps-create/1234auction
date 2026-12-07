@@ -1,4 +1,4 @@
-"""앱 안 '🛠 수정 요청'으로 접수된 요청을 읽고 처리 상태를 남김(키 필요 없음).
+"""앱 안 '🛠 수정 요청'으로 접수된 요청을 읽고 처리 상태를 남김(환경변수 WRITE_KEY = 저장 열쇠 필요).
   python3 scripts/feedback.py list            접수·처리 중인 요청 보기(상황 정보 포함)
   python3 scripts/feedback.py list all        완료된 것까지 전부
   python3 scripts/feedback.py set <id> doing|done|hold ["답변 글"]   상태·답변 남김(앱의 '내 요청'에 보임)
@@ -7,7 +7,9 @@ import sys, os, json, urllib.request
 SITE = os.environ.get("SITE_URL", "https://1234auction.vercel.app")
 U = f"{SITE}/api/auction?kind=feedback"
 def load():
-    return json.load(urllib.request.urlopen(urllib.request.Request(U, headers={"Cache-Control": "no-store"}), timeout=60))
+    h = {"Cache-Control": "no-store"}
+    if os.environ.get("WRITE_KEY"): h["x-write-key"] = os.environ["WRITE_KEY"]   # 2026-12-06부터 읽기에도 저장 열쇠 필요
+    return json.load(urllib.request.urlopen(urllib.request.Request(U, headers=h), timeout=60))
 KN = {"bug": "오류·멈춤", "slow": "느림", "wrong": "숫자·표시 이상", "feature": "기능 요청", "etc": "기타"}
 cmd = sys.argv[1] if len(sys.argv) > 1 else "list"
 if cmd == "list":
