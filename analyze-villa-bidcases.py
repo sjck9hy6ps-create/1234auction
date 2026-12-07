@@ -286,7 +286,13 @@ def main():
             for r in D.itertuples():
                 x = amap.get((ab1.norm_case(r.caseNo), ab1.region_norm(getattr(r, "addrJibun", None))))
                 sn = ab1.pick_snap(x, r.sale) if x else None
-                if sn and sn.get("recBid"): rows.append((float(sn["recBid"]), float(r.actual), sn.get("win")))
+                # 2026-12-08: 리포트 빌라 성적표와 같은 조건 - 저장 오류를 고친 뒤(vv=2) 값, 같은 물건(감정가), 같은 회차(최저가 2% 안)
+                if not sn or sn.get("vv") != 2 or not sn.get("recBid") or not ab1.amt_ok(x, getattr(r, "appr", None)):
+                    continue
+                mb = getattr(r, "minbid", None)
+                if sn.get("minBid") and mb and mb == mb and abs(float(sn["minBid"]) / float(mb) - 1) > 0.02:
+                    continue
+                rows.append((float(sn["recBid"]), float(r.actual), sn.get("win")))
         except Exception as ex:
             print("  빌라 저장본 비교 건너뜀:", ex)
         if rows:

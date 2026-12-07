@@ -378,12 +378,27 @@ try {
   } else console.log('10년 그래프 미리 계산이 너무 적어 올리지 않음');
 } catch (e) { FAILS.push('10년 그래프 올리기 실패(무시):'); console.log('10년 그래프 올리기 실패(무시):', String(e).slice(0, 200)); }
 
-// ── 이번 주 변동(2026-10-12): 지난 기준 저장본(board|snap|base)과 비교해 board|diff|latest에 저장. 기준은 5일 넘게 지났을 때만 새로 교체(한 주에 여러 번 돌려도 주 단위로 비교) ──
+// 지난주 첫 계산(base)과 이번 주 첫 계산(week)을 관리. 주 = 한국 시간 월요일 날짜
+function rollSnapshots(base, week, cur) {
+  const mondayKst = (iso) => { const d = new Date(new Date(iso).getTime() + 9 * 3600000); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
+  const now = mondayKst(cur.at);
+  const prev = week || (base ? { week: mondayKst(base.at), at: base.at, items: base.items } : null); // 첫 전환: 예전 기준을 지난 저장본으로 봄
+  if (prev && prev.week === now) return { base, week: prev, weekChanged: false };
+  return { base: prev ? { at: prev.at, items: prev.items } : base, week: { week: now, at: cur.at, items: cur.items }, weekChanged: true };
+}
+
+// ── 이번 주 변동(2026-10-12): 지난 기준 저장본(board|snap|base)과 비교해 board|diff|latest에 저장.
+//    2026-12-08: 기준 = 지난주 첫 계산(월요일 새벽). 이번 주 첫 계산은 board|snap|week에 두었다가 다음 주 첫 계산 때 기준으로 올림(주중에 다시 돌려도 지난 월요일과 비교) ──
 try {
   if (summary && Object.keys(summary).length >= 100) {
     const nowIso = new Date().toISOString();
-    const { data: bs } = await supabase.from('leader_follower_cache').select('payload').eq('id', 'board|snap|base').maybeSingle();
-    const base = bs && bs.payload && bs.payload.items ? bs.payload : null;
+    const load = async (id) => { const { data, error } = await supabase.from('leader_follower_cache').select('payload').eq('id', id).maybeSingle(); if (error) throw error; return data && data.payload && data.payload.items ? data.payload : null; };
+    const save = async (id, payload) => { const { error } = await supabase.from('leader_follower_cache').upsert({ id, payload, fetched_at: nowIso }, { onConflict: 'id' }); if (error) throw error; };
+    const oldBase = await load('board|snap|base');
+    const r = rollSnapshots(oldBase, await load('board|snap|week'), { at: nowIso, items: summary });
+    if (r.base && r.base !== oldBase) await save('board|snap|base', r.base);
+    if (r.weekChanged) { await save('board|snap|week', r.week); console.log(`이번 주(${r.week.week}) 첫 계산 저장: ${Object.keys(summary).length}건`); }
+    const base = r.base;
     if (base) {
       const A = base.items, B = summary, today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
       const rec = (x) => ({ id: null, t: x[0], caseNo: x[1], name: x[2], region: x[3], minBid: x[4], bidDate: x[5] });
@@ -405,10 +420,6 @@ try {
         goIn: goIn.slice(0, 100), goOut: goOut.slice(0, 100), recChg: recChg.slice(0, 120), estChg: estChg.slice(0, 80), added: added.slice(0, 80) };
       await supabase.from('leader_follower_cache').upsert({ id: 'board|diff|latest', payload: diff, fetched_at: nowIso }, { onConflict: 'id' });
       console.log(`✅ 변동 저장: 임장 후보 신규 ${goIn.length}·제외 ${goOut.length}, 추천가 변동 ${recChg.length}, 예상매도가 변동 ${estChg.length}, 새 물건 ${added.length}, 사라진 ${removed}`);
-    } else console.log('변동 비교 기준이 아직 없어 이번 값을 기준으로 저장해 둠');
-    if (!base || Date.now() - new Date(base.at).getTime() >= 5 * 86400000) {
-      await supabase.from('leader_follower_cache').upsert({ id: 'board|snap|base', payload: { at: nowIso, items: summary }, fetched_at: nowIso }, { onConflict: 'id' });
-      console.log(`변동 비교 기준 저장: ${Object.keys(summary).length}건`);
-    }
+    } else console.log('변동 비교 기준이 아직 없어요 - 다음 주 첫 계산부터 비교');
   } else console.log('변동 요약이 너무 적어 비교 건너뜀');
 } catch (e) { FAILS.push('변동 비교 실패:'); console.log('변동 비교 실패:', String(e).slice(0, 200)); }

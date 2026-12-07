@@ -4222,12 +4222,17 @@ def cand_review(sold, amap, start, end):
     lo, hi = d_iso(start), d_iso(end)
     goWon, nonWon, goNot, nonNot = [], [], [], []
     basis = Counter()
+    old_villa = 0
     for (cn, rg), x in amap.items():
         bd = str(x.get("bidDate") or "")[:10]
         if not (lo <= bd <= hi):
             continue
         sn = pick_snap(x, int(bd.replace("-", "")))
         if not sn:
+            continue
+        # 2026-12-08: 12/03 이전 빌라 저장본은 후보·추천가가 잘못 기록됨(vv 표시 없음) - 성적표와 같이 제외
+        if (sn.get("type") == "villa" or x.get("propType") == "villa") and sn.get("vv") != 2:
+            old_villa += 1
             continue
         go, bs = is_go(sn); basis[bs] += 1
         item = {"caseNo": x.get("caseNo"), "name": x.get("name") or "", "region": rg, "bidDate": bd, "minbid": sn.get("minBid"), "rec": sn.get("recBid"), "prob": sn.get("prob"), "win": sn.get("win"), "sale": sn.get("sale"), "fails": sn.get("fails"), "why": sn.get("why")}
@@ -4241,7 +4246,7 @@ def cand_review(sold, amap, start, end):
             (goNot if go else nonNot).append(item)
     def rc(L):
         return [{"label": k, "n": v} for k, v in Counter(i["why2"] for i in L).most_common(8)]
-    return {"from": lo, "to": hi, "basis": dict(basis), "goWon": len(goWon), "nonWon": len(nonWon), "goNot": len(goNot), "nonNot": len(nonNot),
+    return {"from": lo, "to": hi, "basis": dict(basis), "villaOldSkipped": old_villa, "goWon": len(goWon), "nonWon": len(nonWon), "goNot": len(goNot), "nonNot": len(nonNot),
             "goWonReasons": rc(goWon), "nonWonReasons": rc(nonWon), "goNotReasons": rc(goNot), "nonNotReasons": rc(nonNot),
             "items": {"goNot": sorted(goNot, key=lambda i: -(i.get("prob") or 0))[:25], "nonWon": sorted(nonWon, key=lambda i: -((i.get("rec") or 0) and i["actual"] / i["rec"] or 0))[:25], "goWon": goWon[:25]}}
 
