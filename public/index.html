@@ -24763,19 +24763,9 @@ function bidScoreHtml(row) {
         h += '<div style="margin-top:2px;">가장 활발한 금액대: ' + (ac.price || []).map(function(x, i) { return (i ? ' · ' : '') + '<b>' + bbEsc(x[0]) + '</b> ' + Math.round(x[2] * 100) + '%'; }).join('') + (o.priceBand ? '<br>예상매도가 금액대 <b>' + bbEsc(o.priceBand) + '</b> 거래 비중 ' + Math.round((o.priceShare || 0) * 100) + '%' : '') + '</div>'
             + '<div class="dr-sub">반경 1km·최근 12개월 빌라 매매(직거래·신축 4년 이하 제외)로 본 값이에요. 시험(2023~2025, 4천 시점)에서 "활발"로 본 평형대는 이후 12개월 같은 평형 매매가 중앙 58건으로 "보통"(25건)·"비활발"(28건)의 2배였어요. 낙찰 후 되팔림과는 상관이 없어서(자료가 적고 같은 번지·층 흔적이라 잡음) 그 기준으론 평가하지 않아요. 입찰할 평형대·평균 매매가를 고를 때 참고하세요.</div></div>';
     }
-    var lc = sc.loc || {}, tab = sc.tab || [], names = ['1명', '2~3명', '4~6명', '7~10명', '11명+'], ev = null, nf = null;
-    try { ev = villaEval(row); nf = villaNetFn(row, ev); } catch (e) {}
-    h += '<div class="dr-sec"><h4>🎲 입찰 경쟁 · 입찰자 수별 입찰가와 마진</h4>';
-    h += '<div>인기 지표: 반경 1.5km 최근 1년 빌라 낙찰 <b>' + (lc.n || 0) + '건</b>' + (lc.med != null ? ' · 입찰자 중앙값 <b>' + lc.med + '명</b> · 단독 낙찰 <b>' + (lc.one != null ? Math.round(lc.one * 100) + '%' : '-') + '</b>' : '') + ' <span class="dr-sub" style="display:inline;">(4km ' + (lc.n4 || 0) + '건' + (lc.med4 != null ? ', 중앙 ' + lc.med4 + '명' : '') + ')</span></div>';
-    if (sc.win != null) h += '<div style="margin-top:2px;">추천가 ' + fmt(sc.rec) + '로 입찰하면 1등 확률 약 <b>' + pc(sc.win) + '</b> <span class="dr-sub" style="display:inline;">(입찰자 수 구간 확률로 가중)</span></div>';
-    h += '<table class="dr-tbl" style="margin-top:6px;"><tr><td class="dr-sub">입찰자 수</td><td class="dr-sub r">가능성</td><td class="dr-sub r">낙찰가 중앙</td><td class="dr-sub r">70% 1등 입찰가</td><td class="dr-sub r">예상 순이익</td>' + (sc.rec ? '<td class="dr-sub r">추천가 1등</td><td class="dr-sub r">졌을 때 격차</td>' : '') + '</tr>';
-    tab.forEach(function(t, i) {
-        if (!t) return;
-        var net = nf ? nf(t.q70) : null, est = ev && ev.ve ? ev.ve.est : null;
-        h += '<tr><td>' + names[i] + '</td><td class="r">' + pc(t.p) + '</td><td class="r">' + fmt(t.q50) + '<div class="dr-sub" style="margin:0;">최저가의 ' + Math.round(t.q50 / sc.ref * 100) + '%</div></td><td class="r"><b>' + fmt(t.q70) + '</b></td><td class="r">' + (net == null ? '-' : '<b style="color:' + (net >= 2000 ? '#15803d' : (net >= 0 ? '#b45309' : '#b91c1c')) + ';">' + fmt(net) + '</b>' + (est ? '<div class="dr-sub" style="margin:0;">시세의 ' + (net / est * 100).toFixed(1) + '%</div>' : '')) + '</td>'
-            + (sc.rec ? '<td class="r">' + pc(t.win) + '</td><td class="r">' + (t.gap ? '+' + fmt(t.gap) : '-') + '</td>' : '') + '</tr>';
-    });
-    h += '</table><div class="dr-sub">70% 1등 입찰가 = 그 입찰자 수 구간에서 최근 18개월 낙찰가(최저가 ' + fmt(sc.ref) + ' 대비)의 상위 70% 지점 - 그 가격이면 같은 구간 낙찰의 70%를 이겨요. 입찰자가 적을 것 같으면 위쪽 행의 낮은 입찰가로 마진을 키울 수 있고, 몰릴 것 같으면 아래 행으로 봐요. 순이익은 앱의 비용·세금·대출 계산 그대로예요.<br>⚠️ 빌라는 시험에서 입찰자 수를 사전 정보로 거의 예측하지 못해(단순 평균보다 나은 모델이 없었어요) 구간 확률은 유찰 횟수별 평균이에요 - "몇 명이 올지"가 아니라 "적을 때·많을 때 가격이 얼마나 다른지"로 쓰세요.</div></div>';
+    // 2026-12-08(전수검사 D3, 사용자 승인): 입찰자 수 예측·구간별 입찰가·1등 확률은 숨김(자료는 서버에 계속 저장) - 지난 낙찰의 사실만 표시
+    var lc = sc.loc || {};
+    if (lc.n || lc.n4) h += '<div class="dr-sec"><h4>📌 주변 입찰 경쟁 기록 <span class="dr-sub" style="display:inline;">(지난 낙찰)</span></h4><div>반경 1.5km 최근 1년 빌라 낙찰 <b>' + (lc.n || 0) + '건</b>' + (lc.med != null ? ' · 입찰자 중앙값 <b>' + lc.med + '명</b> · 단독 낙찰 <b>' + (lc.one != null ? Math.round(lc.one * 100) + '%' : '-') + '</b>' : '') + ' <span class="dr-sub" style="display:inline;">(4km ' + (lc.n4 || 0) + '건' + (lc.med4 != null ? ', 중앙 ' + lc.med4 + '명' : '') + ')</span></div></div>';
     return h;
 }
 /* 🚧 토지거래허가구역(2026-10-13, 사용자: 허가구역을 앱에 적용, 정부 정책이 수시로 바뀌니 3개월마다 갱신) - 서버(collect-permit-zones.mjs)가 경매물건 좌표를 VWorld 허가구역 레이어와 대조해 저장, 전체 갱신은 90일마다 자동.
@@ -32695,6 +32685,23 @@ function wrNetAt(a2, sale, repair, bid) {
     }
     return Math.round((lo + hi) / 2);
 }
+/* 입찰 전 저장본 - 리포트에서 받은 값에, 등록 물건에 저장된 같은 시점 기록을 채움(계산 없이 찾아 오기만). 최저가가 2% 넘게 다른 회차와 옛 빌라 저장본의 추천가는 서버처럼 제외 */
+function wrSavedSnap(it, a) {
+    var sn = Object.assign({}, it.snap || {});
+    if (!a) return sn;
+    var hist = (a.predHist || []).filter(function(x) { return x && x.at; });
+    if (!hist.length && a.predSnap) hist = [a.predSnap];
+    var day = String(it.saleYmd || '').replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3') || a.bidDate || '';
+    var ok = hist.filter(function(x) { return sn.at ? x.at === sn.at : (day && x.at <= day); }).sort(function(x, y) { return x.at < y.at ? -1 : 1; }).pop();
+    if (!ok) return sn;
+    var mb = it.minbid;
+    if (!sn.at && mb && ok.minBid && Math.abs(ok.minBid / mb - 1) > 0.02) return sn;
+    var m = Object.assign({}, ok);
+    if ((a.propType === 'villa' || ok.type === 'villa') && ok.vv !== 2) delete m.recBid;
+    Object.keys(sn).forEach(function(k) { if (sn[k] != null) m[k] = sn[k]; });
+    if (m.rec == null) m.rec = m.recBid || null;
+    return m;
+}
 async function wrDetail(caseNo, region) {
     var it = wrItemMap[wrNormCase(caseNo) + '|' + (region || '')] || { caseNo: caseNo, region: region };
     var b = document.querySelector('#weekly-panel .wr-b'); if (!b) return;
@@ -32703,20 +32710,45 @@ async function wrDetail(caseNo, region) {
     var f = function(v) { return v == null || isNaN(v) ? '-' : toEok(String(Math.round(v))); };
     var esc = bbEsc;
     var top = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;"><button class="wr-btn" onclick="wrBack()">◀ 리포트로</button><button class="wr-btn" onclick="wrGo(\'' + String(caseNo).replace(/'/g, '') + '\',\'' + String(region || '').replace(/'/g, '') + '\')">🗺️ 지도에서 위치 보기</button></div>';
-    b.innerHTML = top + '<div class="pn-muted">불러오는 중… (지역 실거래를 받아 다시 계산해요)</div>';
     var a = (auctionList || []).filter(function(x) { return !x.isBacktest && x.caseNo && wrNormCase(x.caseNo) === wrNormCase(caseNo) && wrRegionOf(x.addr) === region; }).pop();
-    var sn = it.snap || {};
+    var sn = wrSavedSnap(it, a);
     var h = top + '<h3 style="margin:4px 0 2px;">' + esc(it.name && it.name !== 'nan' ? it.name : (a && (a.name || a.addr)) || caseNo) + '</h3><div class="pn-muted">' + esc(region || '') + ' · ' + esc(caseNo) + (a ? ' · ' + esc(a.addr || '') : '') + (a && a.pyung ? ' · ' + a.pyung + '평' : '') + (a && a.floor ? ' · ' + a.floor + '층' : '') + '</div>';
     // 결과
     var rec0 = sn.rec || sn.recBid || null;
     h += '<div class="wr-sec"><b>실제 결과</b><div class="wr-kpis"><div><span>실제 낙찰가</span><b>' + f(it.actual) + '</b><em>응찰 ' + (it.bidders != null ? it.bidders + '명' : '-') + (it.second ? ' · 2등 ' + f(it.second) : '') + '</em></div>'
         + '<div><span>최저가</span><b>' + f(it.minbid || (a && a.minBid)) + '</b><em>낙찰가는 최저가의 ' + (it.actual && (it.minbid || (a && a.minBid)) ? Math.round(it.actual / (it.minbid || a.minBid) * 100) + '%' : '-') + '</em></div>'
         + '<div><span>입찰 전 저장한 추천가</span><b>' + f(rec0) + '</b><em>' + (rec0 && it.actual ? wrResultPill(it.actual, rec0) : (sn.at ? '' : '저장본 없음')) + '</em></div></div></div>';
-    if (!a || a.propType !== 'apt') {
-        h += '<div class="wr-sec"><b>다시 계산</b><div class="pn-muted">' + (!a ? '이 물건이 경매물건으로 등록돼 있지 않아 다시 계산은 못 해요.' : '아파트가 아니라 지금은 계산을 지원하지 않아요.') + '</div></div>';
-        if (sn.at) h += '<div class="wr-sec"><b>입찰 전 저장한 값 (' + esc(sn.at) + ')</b><table class="pn-table"><tbody><tr><td>예상매도가</td><td class="r">' + f(sn.sale) + '</td></tr><tr><td>추천 입찰가</td><td class="r">' + f(sn.rec || sn.recBid) + '</td></tr><tr><td>예상 낙찰가</td><td class="r">' + f(sn.win) + '</td></tr><tr><td>낙찰 가능성</td><td class="r">' + (sn.prob != null ? Math.round(sn.prob * 100) + '%' : '-') + '</td></tr></tbody></table></div>';
-        b.innerHTML = h; return;
-    }
+        // 입찰 전 저장값 vs 실제 결과(2026-11-18, 사용자: 입찰 전날 계산한 값을 낙찰 결과와 비교해야 성적표 - '지금 계산'은 성적이 아니라 참고라 아래 접어 둠)
+        var lagDays = (sn.at && a.bidDate) ? Math.round((new Date(a.bidDate + 'T00:00:00').getTime() - new Date(sn.at + 'T00:00:00').getTime()) / 86400000) : null;
+        var lagTxt = lagDays == null ? '' : (lagDays <= 1 ? '<b style="color:#15803d;">입찰 ' + (lagDays === 1 ? '전날' : '당일') + ' 저장 · 성적표 기준값</b>' : '<span style="color:#b45309;">입찰 ' + lagDays + '일 전 저장 · 성적표 기준(전날)보다 오래된 값</span>');
+        var recS = sn.rec || sn.recBid, actual = it.actual;
+        var pc = function(v) { return v == null ? '-' : (v > 0 ? '+' : '') + (Math.round(v * 10) / 10) + '%'; };
+        var winErr = sn.win && actual ? (sn.win - actual) / actual * 100 : null;
+        h += '<div class="wr-sec"><b>입찰 전 저장한 값 vs 실제 결과</b>' + (sn.at ? '<div class="pn-muted">저장일 ' + esc(sn.at) + (a.bidDate ? ' · 입찰일 ' + esc(a.bidDate) : '') + ' · ' + lagTxt + '</div>' : '<div class="pn-muted">입찰 전 저장본이 없어 비교할 수 없어요</div>')
+            + (sn.at ? '<table class="pn-table"><thead><tr><th></th><th class="r">입찰 전 저장값</th><th class="r">실제 결과</th><th class="r">차이</th></tr></thead><tbody>'
+            + '<tr><td>예상 낙찰가</td><td class="r">' + f(sn.win) + '</td><td class="r">' + f(actual) + '</td><td class="r"><b>' + pc(winErr) + '</b></td></tr>'
+            + (function() { var gr = (a && a.propType !== 'apt') ? null : winbidRangeFromSaved(sn, it.minbid || (a && a.minBid), (sn.fails != null ? sn.fails : null)); if (!gr || !actual) return '';
+                var st = actual < gr.lo ? '<b style="color:#2563eb;">하한보다 낮게 낙찰</b>' : (actual > gr.hi ? '<b style="color:#dc2626;">상한보다 높게 낙찰</b>' : '<b style="color:#15803d;">하한~상한 안</b>');
+                return '<tr><td>예상 낙찰가 하한 ~ 상한' + (gr.derived ? ' <span class="pn-muted">(저장한 예상 낙찰가에 같은 방식 적용)</span>' : '') + '</td><td class="r">' + f(gr.lo) + ' ~ ' + f(gr.hi) + '</td><td class="r">' + f(actual) + '</td><td class="r">' + st + '</td></tr>'; })()
+            + '<tr><td>추천 입찰가</td><td class="r">' + f(recS) + '</td><td class="r">' + f(actual) + '</td><td class="r">' + (recS && actual ? (actual <= recS ? '<b style="color:#15803d;">추천가로 낙찰 가능했음</b>' : '낙찰가가 추천가보다 ' + pc((actual - recS) / recS * 100) + ' 높음') : '-') + '</td></tr>'
+            + '<tr><td>낙찰 가능성(보정 전)</td><td class="r">' + (sn.prob != null ? Math.round(sn.prob * 100) + '%' : '-') + '</td><td class="r">' + (recS && actual ? (actual <= recS ? '낙찰' : '못 이김') : '-') + '</td><td class="r"></td></tr>'
+            + '<tr><td>예상매도가</td><td class="r">' + f(sn.sale) + '</td><td class="r">-</td><td class="r"></td></tr>'
+            + '<tr><td>최저가</td><td class="r">' + f(sn.minBid) + '</td><td class="r">' + f(it.minbid || (a && a.minBid)) + '</td><td class="r"></td></tr></tbody></table>' : '')
+            + '</div>';
+    // 2026-12-08(전수검사 D1, 사용자 승인): 열 때는 저장값만 - 오늘 자료로 다시 계산은 버튼을 눌렀을 때만
+    if (a && a.propType === 'apt') h += '<div id="wr-recalc"><button class="wr-btn" onclick="wrDetailRecalc(\'' + String(caseNo).replace(/'/g, '') + '\',\'' + String(region || '').replace(/'/g, '') + '\')">🔄 오늘 자료로 다시 계산해 보기</button><div class="pn-muted">수리비 3가지 · 입찰가 고르기 · 비용 구성 · 거래 근거. 성적이 아니라 참고용이에요.</div></div>';
+    else h += '<div class="pn-muted">' + (!a ? '이 물건이 경매물건으로 등록돼 있지 않아 다시 계산은 못 해요.' : '아파트가 아니라 다시 계산은 지원하지 않아요.') + '</div>';
+    b.innerHTML = h;
+    b.scrollTop = 0; var pnl = document.getElementById('weekly-panel'); if (pnl) pnl.scrollTop = 0;
+}
+async function wrDetailRecalc(caseNo, region) {
+    var box = document.getElementById('wr-recalc'); if (!box) return;
+    var it = wrItemMap[wrNormCase(caseNo) + '|' + (region || '')] || { caseNo: caseNo, region: region };
+    var a = (auctionList || []).filter(function(x) { return !x.isBacktest && x.caseNo && wrNormCase(x.caseNo) === wrNormCase(caseNo) && wrRegionOf(x.addr) === region; }).pop();
+    if (!a) return;
+    var f = function(v) { return v == null || isNaN(v) ? '-' : toEok(String(Math.round(v))); };
+    var esc = bbEsc, h = '';
+    box.innerHTML = '<div class="pn-muted">불러오는 중… (지역 실거래를 받아 다시 계산해요)</div>';
     var tm = new Date(Date.now() + 86400000), a2 = Object.assign({}, a, { bidDate: tm.getFullYear() + '-' + String(tm.getMonth() + 1).padStart(2, '0') + '-' + String(tm.getDate()).padStart(2, '0'), predSnap: undefined, predHist: undefined });
     var lawd = bidBoardLawdOf(a2); if (!lawd) { await resolveBidBoardLawd(a2); lawd = bidBoardLawdOf(a2); }
     var cleanup = lawd ? await wrEnsureRegion(lawd) : function() {};
@@ -32732,25 +32764,9 @@ async function wrDetail(caseNo, region) {
             var net = it.actual && r3.sale ? wrNetAt(a3, r3.sale, lv[1], it.actual) : null;
             return { label: lv[0], rep: lv[1], row: r3, pl: pl, net: net };
         });
-        // 입찰 전 저장값 vs 실제 결과(2026-11-18, 사용자: 입찰 전날 계산한 값을 낙찰 결과와 비교해야 성적표 - '지금 계산'은 성적이 아니라 참고라 아래 접어 둠)
-        var lagDays = (sn.at && a.bidDate) ? Math.round((new Date(a.bidDate + 'T00:00:00').getTime() - new Date(sn.at + 'T00:00:00').getTime()) / 86400000) : null;
-        var lagTxt = lagDays == null ? '' : (lagDays <= 1 ? '<b style="color:#15803d;">입찰 ' + (lagDays === 1 ? '전날' : '당일') + ' 저장 · 성적표 기준값</b>' : '<span style="color:#b45309;">입찰 ' + lagDays + '일 전 저장 · 성적표 기준(전날)보다 오래된 값</span>');
-        var recS = sn.rec || sn.recBid, actual = it.actual;
-        var pc = function(v) { return v == null ? '-' : (v > 0 ? '+' : '') + (Math.round(v * 10) / 10) + '%'; };
-        var winErr = sn.win && actual ? (sn.win - actual) / actual * 100 : null;
-        h += '<div class="wr-sec"><b>입찰 전 저장한 값 vs 실제 결과</b>' + (sn.at ? '<div class="pn-muted">저장일 ' + esc(sn.at) + (a.bidDate ? ' · 입찰일 ' + esc(a.bidDate) : '') + ' · ' + lagTxt + '</div>' : '<div class="pn-muted">입찰 전 저장본이 없어 비교할 수 없어요</div>')
-            + (sn.at ? '<table class="pn-table"><thead><tr><th></th><th class="r">입찰 전 저장값</th><th class="r">실제 결과</th><th class="r">차이</th></tr></thead><tbody>'
-            + '<tr><td>예상 낙찰가</td><td class="r">' + f(sn.win) + '</td><td class="r">' + f(actual) + '</td><td class="r"><b>' + pc(winErr) + '</b></td></tr>'
-            + (function() { var gr = winbidRangeFromSaved(sn, it.minbid || (a && a.minBid), (sn.fails != null ? sn.fails : null)); if (!gr || !actual) return '';
-                var st = actual < gr.lo ? '<b style="color:#2563eb;">하한보다 낮게 낙찰</b>' : (actual > gr.hi ? '<b style="color:#dc2626;">상한보다 높게 낙찰</b>' : '<b style="color:#15803d;">하한~상한 안</b>');
-                return '<tr><td>예상 낙찰가 하한 ~ 상한' + (gr.derived ? ' <span class="pn-muted">(저장한 예상 낙찰가에 같은 방식 적용)</span>' : '') + '</td><td class="r">' + f(gr.lo) + ' ~ ' + f(gr.hi) + '</td><td class="r">' + f(actual) + '</td><td class="r">' + st + '</td></tr>'; })()
-            + '<tr><td>추천 입찰가</td><td class="r">' + f(recS) + '</td><td class="r">' + f(actual) + '</td><td class="r">' + (recS && actual ? (actual <= recS ? '<b style="color:#15803d;">추천가로 낙찰 가능했음</b>' : '낙찰가가 추천가보다 ' + pc((actual - recS) / recS * 100) + ' 높음') : '-') + '</td></tr>'
-            + '<tr><td>낙찰 가능성(보정 전)</td><td class="r">' + (sn.prob != null ? Math.round(sn.prob * 100) + '%' : '-') + '</td><td class="r">' + (recS && actual ? (actual <= recS ? '낙찰' : '못 이김') : '-') + '</td><td class="r"></td></tr>'
-            + '<tr><td>예상매도가</td><td class="r">' + f(sn.sale) + '</td><td class="r">-</td><td class="r"></td></tr>'
-            + '<tr><td>최저가</td><td class="r">' + f(sn.minBid) + '</td><td class="r">' + f(it.minbid || (a && a.minBid)) + '</td><td class="r"></td></tr></tbody></table>' : '')
-            + '<details style="margin-top:8px;"><summary class="pn-muted" style="cursor:pointer;">참고: 오늘 앱이 다시 계산한 값(성적 아님 · 입찰일을 내일로 가정, 전체 수리, 오늘 자료·모델)</summary>'
+        h += '<div class="wr-sec"><b>오늘 앱이 다시 계산한 값</b> <span class="pn-muted">(성적 아님 · 입찰일을 내일로 가정, 전체 수리, 오늘 자료·모델)</span>'
             + '<table class="pn-table"><tbody><tr><td>예상매도가</td><td class="r">' + f(rowD.sale) + '</td></tr><tr><td>추천 입찰가</td><td class="r">' + f(rowD.recBid) + '</td></tr><tr><td>예상 낙찰가</td><td class="r">' + f(rowD.winbid && rowD.winbid.price) + '</td></tr>'
-            + '<tr><td>낙찰 가능성(보정 후)</td><td class="r">' + (rowD.winbid && rowD.winbid.probRec != null ? (Math.round(rowD.winbid.probRec * 1000) / 10).toFixed(1) + '%' : '-') + '</td></tr><tr><td>최저가</td><td class="r">' + f(rowD.minBid) + '</td></tr></tbody></table></details></div>';
+            + '<tr><td>낙찰 가능성(보정 후)</td><td class="r">' + (rowD.winbid && rowD.winbid.probRec != null ? (Math.round(rowD.winbid.probRec * 1000) / 10).toFixed(1) + '%' : '-') + '</td></tr><tr><td>최저가</td><td class="r">' + f(rowD.minBid) + '</td></tr></tbody></table></div>';
         // 수리비 3가지
         h += '<div class="wr-sec"><b>수리비 가정 3가지에 따른 입찰 가이드</b><div class="pn-muted">같은 물건·같은 예상매도가인데 수리를 얼마나 하느냐에 따라 입찰 상한이 달라져요. <b>마진 확보 상한</b>은 그 수리 가정에서 최소 순이익(기본 500만 · 1층 600만 · 지방은 거래가 적으면 더 높음)이 남는 가장 높은 입찰가(수리비가 적을수록 올라가요)이고, <b>마지막 칸</b>은 상한이 아니라 <b>실제 낙찰가(' + f(it.actual) + ')로 샀다면</b> 남았을 순이익이에요. 상한보다 낙찰가가 낮으면 최소 순이익보다 많이 남고, 높으면 적게 남아요.</div>'
             + '<table class="pn-table"><thead><tr><th>수리 가정</th><th class="r">수리비</th><th class="r">예상매도가</th><th class="r">마진 확보 상한<br><span class="pn-muted">괄호 = 남는 순이익</span></th><th class="r">낙찰가와 상한의 차이</th><th class="r">추천 입찰가</th><th class="r">낙찰 가능성</th><th class="r">실제 낙찰가로 샀다면 순이익</th></tr></thead><tbody>'
@@ -32769,8 +32785,7 @@ async function wrDetail(caseNo, region) {
     } catch (e) {
         h += '<div class="wr-sec"><div class="pn-muted">다시 계산 중 오류가 났어요: ' + esc(e && e.message || e) + '</div></div>';
     } finally { cleanup(); }
-    b.innerHTML = h;
-    b.scrollTop = 0; var pnl = document.getElementById('weekly-panel'); if (pnl) pnl.scrollTop = 0;
+    box.innerHTML = h;
 }
 function wrBack() {
     var b = document.querySelector('#weekly-panel .wr-b'); if (!b) { openWeeklyReport(); return; }
@@ -32837,7 +32852,7 @@ function wrLoadChg() {
         el.innerHTML = h;
     }).catch(function() { el.innerHTML = '<div class="pn-muted">불러오지 못했어요.</div>'; });
 }
-/* 🔬 입찰 경쟁 검증(2026-10-14, 사용자: 예상 입찰자 수·구간별 낙찰가·등수·팔리는 평형 추천을 매주 검증) - 서버(score-bid-objects.py)가 계산해 저장한 표를 보여줌 */
+/* 🔬 평형·가격 검증(2026-10-14 '입찰 경쟁 검증'에서 2026-12-08 입찰자 수 예측 표를 숨기고 이름 변경: 가격 수준별 등수·팔리는 평형 추천) - 서버(score-bid-objects.py)가 계산해 저장한 표를 보여줌 */
 function wrLoadBv() {
     var el = document.getElementById('wr-t-bv'); if (!el || el.dataset.done) return;
     fetch('/api/data-coverage?mode=bidval').then(function(r) { return r.json(); }).then(function(d) {
@@ -32847,10 +32862,6 @@ function wrLoadBv() {
         ['villa'].forEach(function(ty) {
             var t = d.types[ty]; if (!t) return;
             h += '<div class="wr-sec"><b>' + nm[ty] + '</b> · 낙찰사례 ' + t.n + '건 (시험 ' + t.test + '건)';
-            var pr = t['입찰자수 구간 예측(시험)'];
-            if (pr) { h += '<div class="pn-muted">입찰자 수 구간(1명·2~3·4~6·7~10·11명+) 예측 - 선택한 방법 <b>' + bbEsc(t['선택한 방법'] || '') + '</b> (로그손실이 낮을수록 좋음)</div><table class="pn-table"><thead><tr><th>방법</th><th class="r">로그손실</th><th class="r">구간 적중</th><th class="r">±1구간</th></tr></thead><tbody>' + Object.keys(pr).map(function(k) { var x = pr[k]; return '<tr><td>' + bbEsc(k) + '</td><td class="r">' + x.logLoss + '</td><td class="r">' + (x['구간 적중%'] != null ? x['구간 적중%'] + '%' : '-') + '</td><td class="r">' + (x['±1구간 이내%'] != null ? x['±1구간 이내%'] + '%' : '-') + '</td></tr>'; }).join('') + '</tbody></table>'; }
-            var tb = t['구간별 낙찰가÷기준가'];
-            if (tb) h += '<div class="pn-muted" style="margin-top:6px;">입찰자 수 구간별 낙찰가 (기준가=' + bbEsc(t['기준가']) + ', 최근 18개월)</div><table class="pn-table"><thead><tr><th>입찰자 수</th><th class="r">사례</th><th class="r">중앙</th><th class="r">70%</th><th class="r">90%</th><th class="r">2등÷1등</th></tr></thead><tbody>' + tb.map(function(x) { return '<tr><td>' + bbEsc(x.bin) + '</td><td class="r">' + x.n + '</td><td class="r"><b>' + Math.round(x.p50 * 100) + '%</b></td><td class="r">' + Math.round(x.p70 * 100) + '%</td><td class="r">' + Math.round(x.p90 * 100) + '%</td><td class="r">' + (x['second/1st'] != null ? Math.round(x['second/1st'] * 1000) / 10 + '%' : '-') + '</td></tr>'; }).join('') + '</tbody></table>';
             var lv = t['가격수준별 등수'];
             if (lv) h += '<div class="pn-muted" style="margin-top:6px;">가격 수준별 등수 (' + bbEsc(t['배수 기준']) + ' · 시험 기간)</div><table class="pn-table"><thead><tr><th>가격</th><th class="r">입찰 가능</th><th class="r">1등</th><th class="r">2등</th><th class="r">3등 이하</th><th class="r">졌을 때 격차</th></tr></thead><tbody>' + lv.map(function(x) { return '<tr><td>×' + x['배수'] + '</td><td class="r">' + x['입찰가능%'] + '%</td><td class="r"><b>' + x['1등%'] + '%</b></td><td class="r">' + (x['2등%'] != null ? x['2등%'] + '%' : '-') + '</td><td class="r">' + (x['3등이하%'] != null ? x['3등이하%'] + '%' : '-') + '</td><td class="r">' + (x['졌을때 격차%'] != null ? x['졌을때 격차%'] + '%' : '-') + '</td></tr>'; }).join('') + '</tbody></table><div class="pn-muted">1등%는 최저가 이상으로 입찰 가능한 건 중 비율, 2·3등은 2등 가격이 확인된 건 기준이에요.</div>';
             h += '</div>';
@@ -32860,16 +32871,6 @@ function wrLoadBv() {
             h += '<div class="wr-sec"><b>🏘️ "생활반경 매매 활발도" 판정 확인(빌라)</b> <span class="pn-muted">직전 12개월 매매로 평형대를 활발/보통/비활발로 본 뒤 그 이후 12개월 실제 매매와 비교 · ' + ap.n + '시점</span><table class="pn-table"><thead><tr><th>판정</th><th class="r">시점</th><th class="r">이후 12개월 같은 평형 매매(중앙)</th><th class="r">이후 비중</th></tr></thead><tbody>'
                 + ['good', 'mid', 'bad'].map(function(v) { var x = ap.결과[v]; return x ? '<tr><td>' + ({ good: '✅ 활발(추천)', mid: '➖ 보통', bad: '⚠️ 비활발(비추천)' })[v] + '</td><td class="r">' + x.n + '</td><td class="r"><b>' + x['이후 12개월 같은 평형 매매(중앙)'] + '건</b></td><td class="r">' + x['이후 비중%'] + '%</td></tr>' : ''; }).join('') + '</tbody></table>';
             if (ab && ab.결과) h += '<div class="pn-muted">참고 - 낙찰 후 되팔림(같은 번지·층 흔적)과 비교: ' + ['good', 'mid', 'bad'].map(function(v) { var x = ab.결과[v]; return x ? ({ good: '추천', mid: '보통', bad: '비추천' })[v] + ' ' + x['되팔림12개월%'] + '%' : ''; }).filter(Boolean).join(' · ') + ' (뚜렷한 차이 없음 - 표본이 작고 잡음이 커서 평가 기준으로 쓰지 않아요)</div>';
-            h += '</div>';
-        }
-        var cal = d.calibration;
-        if (cal) {
-            h += '<div class="wr-sec"><b>🎯 지난 예측은 맞았나</b>';
-            if (cal.note) h += '<div class="pn-muted">' + bbEsc(cal.note) + '</div>';
-            else {
-                h += '<div class="pn-muted">결과가 확인된 물건 누적 ' + cal['누적 검증 물건'] + '건(이번에 새로 ' + cal['이번에 새로 확인'] + '건)' + (cal['입찰자수 구간 적중%'] != null ? ' · 입찰자 수 구간 적중 ' + cal['입찰자수 구간 적중%'] + '%, 평균 로그손실 ' + cal['입찰자수 구간 평균 로그손실'] : '') + '</div>';
-                var w = cal['추천가 1등 확률 - 예측 vs 실제']; if (w) h += '<table class="pn-table"><thead><tr><th>예측한 1등 확률</th><th class="r">물건</th><th class="r">예측 평균</th><th class="r">실제 1등</th></tr></thead><tbody>' + w.map(function(x) { return '<tr><td>' + bbEsc(x['예측구간']) + '</td><td class="r">' + x['건수'] + '</td><td class="r">' + x['예측 평균%'] + '%</td><td class="r"><b>' + x['실제 1등%'] + '%</b></td></tr>'; }).join('') + '</tbody></table><div class="pn-muted">예측 평균과 실제 1등이 비슷하면 확률이 믿을 만하다는 뜻이에요.</div>';
-            }
             h += '</div>';
         }
         el.innerHTML = h;
@@ -33047,7 +33048,7 @@ function wrRenderScore(sc) {
     }
     if (sc.items && sc.items.length) {
         h += '<div class="wr-sec"><b>건별 비교</b> (최근순)<table class="pn-table"><thead><tr><th>물건</th><th class="r">저장한 추천가</th><th class="r">낙찰가</th><th class="r">예측 가능성</th><th></th></tr></thead><tbody>'
-            + sc.items.map(function(x) { wrRegisterItem({ caseNo: x.case, region: x.region, name: x.name, actual: x.actual, snap: { rec: x.rec, win: x.win, prob: x.prob } }); return '<tr style="cursor:pointer;" title="누르면 입찰 전 값·수리비 3가지 등 상세를 보여줘요" onclick="wrDetail(\'' + String(x.case).replace(/'/g, '') + '\',\'' + String(x.region || '').replace(/'/g, '') + '\')"><td>📋 ' + bbEsc(x.name || x.case) + '<div class="pn-muted">' + bbEsc(x.region) + ' · ' + bbEsc(x.case) + '</div></td><td class="r">' + f(x.rec) + '</td><td class="r"><b>' + f(x.actual) + '</b></td><td class="r">' + (x.prob != null ? Math.round(x.prob * 100) + '%' : '-') + '</td><td>' + (x.won ? '<span style="color:#15803d;">낙찰</span>' : '<span style="color:#b91c1c;">못 이김</span>') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+            + sc.items.map(function(x) { wrRegisterItem({ caseNo: x.case, region: x.region, name: x.name, actual: x.actual, saleYmd: x.sale, snap: { rec: x.rec, win: x.win, prob: x.prob } }); return '<tr style="cursor:pointer;" title="누르면 입찰 전 값·수리비 3가지 등 상세를 보여줘요" onclick="wrDetail(\'' + String(x.case).replace(/'/g, '') + '\',\'' + String(x.region || '').replace(/'/g, '') + '\')"><td>📋 ' + bbEsc(x.name || x.case) + '<div class="pn-muted">' + bbEsc(x.region) + ' · ' + bbEsc(x.case) + '</div></td><td class="r">' + f(x.rec) + '</td><td class="r"><b>' + f(x.actual) + '</b></td><td class="r">' + (x.prob != null ? Math.round(x.prob * 100) + '%' : '-') + '</td><td>' + (x.won ? '<span style="color:#15803d;">낙찰</span>' : '<span style="color:#b91c1c;">못 이김</span>') + '</td></tr>'; }).join('') + '</tbody></table></div>';
     }
     return h;
 }
@@ -33214,6 +33215,13 @@ function wbdRender(keepFocus) {
     b.innerHTML = h;
     if (keepFocus) { var i = document.getElementById('wbd-q'); if (i) { i.focus(); var L = i.value.length; try { i.setSelectionRange(L, L); } catch (e) {} } }
 }
+function wrShowMarginBands() {
+    var box = document.getElementById('wr-mbs'); if (!box) return;
+    var mbs = marginBandStats().filter(function(x) { return x.med != null; });
+    if (!mbs.length) { box.innerHTML = '<b>매도가 구간별 마진율</b><div class="pn-muted">계산할 낙찰사례가 아직 없어요.</div>'; return; }
+            box.innerHTML = '<b>매도가 구간별 마진율</b> (낙찰 후 6개월 안 같은 동·층 거래가 있던 사례, 세전·최소 수리비와 대출이자 포함) <table class="pn-table"><thead><tr><th>매도가</th><th class="r">건수</th><th class="r">마진율 중앙</th><th class="r">아래25%~위25%</th><th class="r">손해</th><th class="r">마진 중앙</th></tr></thead><tbody>'
+                + mbs.map(function(x) { return '<tr><td>' + x.label + '</td><td class="r">' + x.n + '</td><td class="r"><b>' + x.med.toFixed(1) + '%</b></td><td class="r">' + x.p25.toFixed(1) + '~' + x.p75.toFixed(1) + '%</td><td class="r">' + Math.round(x.loss) + '%</td><td class="r">' + toEok(String(Math.round(x.mgMed))) + '</td></tr>'; }).join('') + '</tbody></table><div class="pn-muted">팔린 것으로 확인된 건만 본 값이라 실제 평균은 더 낮을 수 있어요(옆집 거래 섞임·미매도 제외). 낙찰사례가 쌓이면 매주 갱신돼요.</div>';
+}
 function openWeeklyReport(week) {
     var p = document.getElementById('weekly-panel');
     if (p && !week) { p.remove(); return; }
@@ -33281,17 +33289,13 @@ function openWeeklyReport(week) {
                 + '<tr><td colspan="6" class="pn-muted">응찰자 수</td></tr>' + (wmg.byBidders || []).map(wrow).join('') + '</tbody></table>'
                 + '<div class="pn-muted">' + (function(ro) { return ro ? '입찰 전에 저장한 아파트 추천가의 가운데 절반은 예상매도가의 ' + ro.p25 + '~' + ro.p75 + '%였어요(' + ro.n + '건). ' : ''; })(wrPickScore(d) && wrPickScore(d).recOverSale) + '낙찰가가 시세의 90%를 넘는 구간에서 손해 비율이 급격히 늘어요 - 마진을 줄여 낙찰받은 사례의 결과예요.</div></div>';
         }
-        var mbs = marginBandStats().filter(function(x) { return x.med != null; });
-        if (mbs.length) {
-            h += '<div class="wr-sec"><b>매도가 구간별 마진율</b> (낙찰 후 6개월 안 같은 동·층 거래가 있던 사례, 세전·최소 수리비와 대출이자 포함) <table class="pn-table"><thead><tr><th>매도가</th><th class="r">건수</th><th class="r">마진율 중앙</th><th class="r">아래25%~위25%</th><th class="r">손해</th><th class="r">마진 중앙</th></tr></thead><tbody>'
-                + mbs.map(function(x) { return '<tr><td>' + x.label + '</td><td class="r">' + x.n + '</td><td class="r"><b>' + x.med.toFixed(1) + '%</b></td><td class="r">' + x.p25.toFixed(1) + '~' + x.p75.toFixed(1) + '%</td><td class="r">' + Math.round(x.loss) + '%</td><td class="r">' + toEok(String(Math.round(x.mgMed))) + '</td></tr>'; }).join('') + '</tbody></table><div class="pn-muted">팔린 것으로 확인된 건만 본 값이라 실제 평균은 더 낮을 수 있어요(옆집 거래 섞임·미매도 제외). 낙찰사례가 쌓이면 매주 갱신돼요.</div></div>';
-        }
+        h += '<div class="wr-sec" id="wr-mbs"><b>매도가 구간별 마진율</b> <button class="wr-btn" onclick="wrShowMarginBands()">표 계산해 보기</button><div class="pn-muted">낙찰사례로 이 기기에서 계산하는 참고표라 누를 때만 계산해요.</div></div>';
         var tr = d.trace6m;
         if (tr) {
             h += '<div class="wr-sec"><b>6개월 전 낙찰 사례의 되팔기 흔적</b> (' + wrYmd(tr.from) + '~' + wrYmd(tr.to) + ' 낙찰 ' + tr.n + '건) - 같은 동·층 거래 확인(동 번호 있는 ' + tr.dongKnown + '건 중) <b>' + tr.dongConfirmed + '건</b> · 층만 맞음 ' + tr.floorOnly + '건'
                 + '<div class="pn-muted">호수를 몰라 옆집 거래일 수 있어요(우연 수준 약 7%). 참고용 지표예요.</div></div>';
         }
-        b.innerHTML = '<div class="wr-tabs"><button id="wr-tb-now" class="on" onclick="wrTab(\'now\')">이번 리포트</button><button id="wr-tb-score" onclick="wrTab(\'score\')">📈 추천가 성적표(누적)</button><button id="wr-tb-wsc" onclick="wrTab(\'wsc\')">🎲 예상 낙찰가 성적표</button><button id="wr-tb-hist" onclick="wrTab(\'hist\')">🗂️ 지난 리포트</button><button id="wr-tb-chg" onclick="wrTab(\'chg\');wrLoadChg()">🔄 이번 주 변동</button><button id="wr-tb-bv" onclick="wrTab(\'bv\');wrLoadBv()">🔬 입찰 경쟁 검증</button><button id="wr-tb-pl" onclick="wrTab(\'pl\');wrLoadPl()">🛠 파이프라인</button></div>'
+        b.innerHTML = '<div class="wr-tabs"><button id="wr-tb-now" class="on" onclick="wrTab(\'now\')">이번 리포트</button><button id="wr-tb-score" onclick="wrTab(\'score\')">📈 추천가 성적표(누적)</button><button id="wr-tb-wsc" onclick="wrTab(\'wsc\')">🎲 예상 낙찰가 성적표</button><button id="wr-tb-hist" onclick="wrTab(\'hist\')">🗂️ 지난 리포트</button><button id="wr-tb-chg" onclick="wrTab(\'chg\');wrLoadChg()">🔄 이번 주 변동</button><button id="wr-tb-bv" onclick="wrTab(\'bv\');wrLoadBv()">🔬 평형·가격 검증</button><button id="wr-tb-pl" onclick="wrTab(\'pl\');wrLoadPl()">🛠 파이프라인</button></div>'
             + '<div id="wr-t-now">' + h + '</div><div id="wr-t-score" style="display:none;">' + wrScoreSwitchHtml(wrPickScore(d), d.scorecardVilla, d.rangeScore) + '</div><div id="wr-t-wsc" style="display:none;">' + wrRenderWinScore(d.winScore, wrPickScore(d) && wrPickScore(d).winSaved) + '</div><div id="wr-t-hist" style="display:none;"><div class="pn-muted">불러오는 중…</div></div><div id="wr-t-chg" style="display:none;"><div class="pn-muted">불러오는 중…</div></div><div id="wr-t-bv" style="display:none;"><div class="pn-muted">불러오는 중…</div></div><div id="wr-t-pl" style="display:none;"><div class="pn-muted">불러오는 중…</div></div>';
         fetch('/api/data-coverage?mode=weeklyHistory').then(function(r) { return r.json(); }).then(function(hd) {
             var el = document.getElementById('wr-t-hist'); if (el) el.innerHTML = wrRenderHistory((hd && hd.items) || [], week || d.windowTo);
