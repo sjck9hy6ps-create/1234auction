@@ -4611,7 +4611,6 @@ function loadCrowdModel() {
         if (d && d.eff && d.calib && d.calib.length) { crowdModel = d; crowdGen++; try { var bb = document.getElementById('bid-board'); if (bb && bb.style.display === 'flex') renderBidBoard(); } catch (e) {} }
     }).catch(function() { crowdLoading = false; });
 }
-setTimeout(function() { var go = function() { loadCrowdModel(); }; if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 20000 }); else go(); }, 15000);
 function crowdFor(r) {
     if (!crowdModel || !r || r.type !== 'apt' || r.pending) return null;
     if (r._crowdGen === crowdGen) return r._crowd;
@@ -4658,23 +4657,7 @@ function crowdMatch(r) {
     var c = crowdFor(r); if (!c) return false;
     return f === 'hi' ? c.lvl === 'hi' : c.lvl === 'lo';
 }
-// 입찰자 수는 그날 분위기에 따라 달라 정답이 없는 값(2026-10-25 검증: 같은 날 사례끼리 +0.15 상관, 몰림 예상의 37%는 실제 8명 미만, 적게 예상의 17%는 6명 이상) → 한 숫자가 아니라 '비슷한 물건에 실제로 왔던 범위(중간 절반)'로 표시
-function crowdRangeText(c) { // 2026-10-25(사용자: 4~12는 너무 넓음 - 오차는 감안할 테니 좁혀 달라): 중앙값 ±2명과 25~75% 구간 중 좁은 쪽
-    var lo = Math.max(c.q25 != null ? c.q25 : c.n - 2, c.n - 2), hi = Math.min(c.q75 != null ? c.q75 : c.n + 2, c.n + 2); lo = Math.max(1, lo);
-    return hi > lo ? '대략 ' + lo + '~' + hi + '명' : '약 ' + c.n + '명';
-}
-function crowdChip(r) {
-    var c = crowdFor(r); if (!c) return null;
-    return { t: '👥 예상 입찰자 ' + crowdRangeText(c) + (c.lvl === 'hi' ? ' · 몰릴 가능성 높음' : (c.lvl === 'lo' ? ' · 적을 가능성 높음' : '')), cls: c.lvl === 'hi' ? 'r' : (c.lvl === 'lo' ? 'g' : '') };
-}
-function crowdCellHtml(r) {
-    var c = crowdFor(r); if (!c) return '';
-    return '<div class="bb-sub" style="color:' + (c.lvl === 'hi' ? '#b91c1c' : (c.lvl === 'lo' ? '#15803d' : '#6b7280')) + ';" title="지역 평균이 아니라 이 물건 자신의 조건(최저가÷시세·단지 거래량·금액·연차 등)으로 본 예상 응찰자 수와, 8명 이상 몰릴 과거 비율">👥 물건별 약 ' + c.n + '명 · 8명↑ ' + c.pct + '%</div>';
-}
-function crowdNoteHtml(r) {
-    var c = crowdFor(r); if (!c) return '';
-    return '<div>👥 예상 입찰자 <b style="color:' + (c.lvl === 'hi' ? '#b91c1c' : (c.lvl === 'lo' ? '#15803d' : '#374151')) + ';">' + crowdRangeText(c) + '</b>' + (c.lvl === 'hi' ? ' <b style="color:#b91c1c;">🔥 몰릴 가능성 높음</b>' : (c.lvl === 'lo' ? ' · 적을 가능성 높음' : '')) + ' <span class="dr-sub" style="display:inline;">(비슷한 물건에 실제로 왔던 범위 · 8명 이상 몰린 비율 ' + c.pct + '% · 과거 검증에서 이 범위 안에 실제 입찰자 수가 들어온 비율은 약 절반(52%)이에요. 그날 분위기에 따라 어긋날 수 있는 참고값입니다)</span></div>';
-}
+// 2026-12-08(사용자: 모두 숨겨줘) 예상 입찰자 수 표시는 모두 없앰 - 입찰 전에 알 수 없는 정보. 지난 낙찰의 실제 입찰자 수는 그대로 보여줌
 // 규제지역 필터(2026-10-21, 사용자 요청: 지역 필터 옆에) - 토지거래허가구역 자료(permitFor) 기준. 지역 필터를 쓰는 모든 목록·개수에 함께 적용
 function permitMatch(r) { var pf = bidBoardState.permit; if (!pf) return true; var z = adjOf(r && r.a); return pf === 'only' ? z : !z; }   // 2026-11-14 규제지역 = 투기과열지구·조정대상지역(주소 기준). 예전엔 토지거래허가구역 자료 기준이었음(경매는 허가 면제라 대출·취득세에 영향을 주는 조정대상지역이 맞음)
 /* 2026-11-19(수정 요청: 지역필터를 8도·광역시로 나누고 수도권 항목 추가 / 공시가격 필터 1억·2억 이하) 시도 구분은 주소 첫 단어로(전남광주 합쳐진 시군구 키가 아니라 광주·전남을 따로 보려고) */
@@ -4780,7 +4763,7 @@ function nvVillaCard(r, ev) {
         rec: pe ? vm(pe.bid) : '', recPct: pe && ve ? Math.round(pe.bid / ve.est * 100) : null,
         spec: bbEsc(r.region) + (r.pyung ? ' · 빌라 ' + r.pyung + '평(' + Math.round(r.pyung * 3.305785) + '㎡)' : '') + (r.floor ? ' · ' + r.floor + '층' : '') + (mp && mp.age != null ? ' · ' + mp.age + '년차' : ''),
         sum: '<span class="nv-i">예상매도가 <b>' + vm(ve && ve.est) + '</b>' + (ve ? ' <small>±' + ve.errPct + '%</small>' : '') + '</span><span class="nv-i">최저가 ' + vm(r.minBid) + '</span>' + (ev.wb && ev.wb.price ? '<span class="nv-i">예상 낙찰가 <b>' + vm(ev.wb.price) + '</b></span><span class="nv-i nv-wrg">' + winRangeForVilla(r, ev, true) + '</span>' : '') + (mp ? '<span class="nv-i">필요 마진 ' + vm(mp.margin) + '</span>' : ''),
-        chips: [r.visit.go ? noVisitPill(r) : null, crowdChip(r), vqChip(r.a), adjOf(r.a) ? { t: '🔶 규제지역', cls: 'r' } : null, permitFor(r) ? { t: '🚧 허가구역', cls: 'r' } : null, pe ? { t: '낙찰 ' + (Math.round(pe.p * 1000) / 10).toFixed(1) + '%', cls: pe.p >= 0.6 ? 'g' : (pe.p >= 0.35 ? 'o' : 'r') } : null, pe ? { t: '순이익 ' + vm(pe.net) } : null,
+        chips: [r.visit.go ? noVisitPill(r) : null, vqChip(r.a), adjOf(r.a) ? { t: '🔶 규제지역', cls: 'r' } : null, permitFor(r) ? { t: '🚧 허가구역', cls: 'r' } : null, pe ? { t: '낙찰 ' + (Math.round(pe.p * 1000) / 10).toFixed(1) + '%', cls: pe.p >= 0.6 ? 'g' : (pe.p >= 0.35 ? 'o' : 'r') } : null, pe ? { t: '순이익 ' + vm(pe.net) } : null,
             ev.liq ? { t: '생활권 6개월 ' + ev.liq.r500.a6 + '건', cls: (ev.liq.r500.a6 + ev.liq.r500.a12) <= 1 ? 'r' : '' } : null, (function(lb, g) { return lb ? { t: lb.t + ' ' + Math.round(g.s) + '점', cls: lb.cls } : null; })(villaGoodLabel(ev.liq && ev.liq.gd), ev.liq && ev.liq.gd), (function(c) { return c ? { t: '💰 월세 ' + (c.cf >= 0 ? '+' : '') + Math.round(c.cf) + '만/월', cls: c.ok ? 'g' : (c.cf >= 0 ? 'o' : 'r') } : null; })(villaRentCash(r, ev)), l.st === 'yes' ? { t: '📋 매물 ' + l.n + '건', cls: 'g' } : (l.st === 'none' ? { t: '📋 매물 없음' } : null),
             hv === 'ok' ? { t: '🏠 도시민박 검토 가능', cls: 'g' } : null, ev.issue ? { t: '🚩 이슈 의심', cls: 'r' } : null, ((ev.visit.warns || []).length ? { t: '<span title="' + bbEsc(ev.visit.warns.join(' / ')) + '">⚠️ ' + '유찰 3회' + (ev.visit.warns.length > 1 ? ' 외 ' + (ev.visit.warns.length - 1) : '') + '</span>', cls: 'r' } : null), rightsNeeded(r, ev.visit.go) ? { t: '⚖️ 권리분석 필요', cls: 'o' } : null, (hsBld[r.id] && hsBld[r.id].info && bldUseWarn(hsBld[r.id].info.title)) ? { t: '⚠️ 비주택 용도', cls: 'r' } : null], note: r.a.fav ? r.a.favNote : '' });
 }
@@ -23445,8 +23428,6 @@ var LITE_COLS = {
     sale: { label: '예상매도가', first: 1, val: function(r) { return r.sale || null; } },
     rec: { label: '추천가', first: 1, val: function(r) { return r.pick && r.pick.ev ? r.pick.ev.bid : null; } },
     recPct: { label: '시세 대비', first: 1, val: function(r) { return r.pick && r.pick.ev && r.sale ? r.pick.ev.bid / r.sale : null; } },
-    crowd: { label: '물건별 예상 응찰', first: -1, val: function(r) { var c = crowdFor(r); return c ? c.bidN : null; } },
-    comp: { label: '예상 입찰자', first: -1, val: function(r) { return r.winbid && r.winbid.bidN != null ? r.winbid.bidN : null; } },
     p: { label: '낙찰 가능성', first: -1, val: function(r) { return r.pick && r.pick.ev ? r.pick.ev.p : null; } },
     net: { label: '예상 순이익', first: -1, val: function(r) { return sortNetOf(r); } },   // 화면에 보이는 값(canonCost)과 같은 값으로 정렬
     rate: { label: '마진율', first: -1, val: function(r) { return r.pick && r.pick.ev && r.sale ? r.pick.ev.pre / r.sale : null; } },
@@ -23454,9 +23435,6 @@ var LITE_COLS = {
 };
 /* ⓘ 계산 방식 설명 (2026-10, 사용자: "추천가와 예상매도가는 계산방식 설명을 볼 수 있게 ⓘ를 넣어줘") - 누르면 그 자리에 설명이 뜨고, 다른 곳을 누르면 닫힘(손가락·마우스 모두) */
 var INFO_POP = {
-    comp: { t: '예상 입찰자는 어떻게 보나요?', h:
-        '입찰 <b>전에 알 수 있는 이 물건의 조건</b>(최저가가 시세의 몇 %인지, 단지 거래가 얼마나 활발한지, 금액, 연식, 유찰 횟수, 층·평형 등)으로 <b>입찰자가 몇 명쯤 올지</b> 가늠한 값이에요. 지역 평균이 아니라 이 물건 자체를 봐요.<ul><li><b>🔥 많이 몰려요</b>: 비슷한 조건 물건에 실제로 8명 넘게 몰린 경우가 절반이 넘어요 → 낙찰가가 예상보다 위로 흩어질 수 있어요(추천가로는 이기기 어려워요)</li><li><b>적게 와요</b>: 비슷한 물건에 실제로 입찰자가 적었어요(중앙 2명) → 낙찰가가 낮게 나올 수 있어요</li></ul>'
-        + '정확히 몇 명인지 맞히는 값은 아니고(보통 2~3명 어긋나요), 몰릴지 적게 올지를 가르는 참고 신호예요.' },
     sale: { t: '예상매도가는 어떻게 계산하나요?', h:
         '<b>① 같은 단지·같은 평형(±3㎡) 실거래</b>(직거래·해제 제외)로 계산해요.<ul><li>서울: 가장 최근 3건의 <b>중위값</b> / 경기·인천: 최근 거래일수록 비중을 크게 둔 중위값(1개월마다 절반) / 지방: 같은 방식(2개월마다 절반) - 최근 6개월 3건 이상일 때</li><li>전국 아파트 실거래 9.4만 건으로 비교한 오차: 서울 4.1→3.3%, 경기·인천 3.4→3.3%, 지방 4.2%로 같음. 위험은 예상매도가를 낮추지 않고 <b>목표마진</b>에서 반영해요.</li></ul>'
         + '<b>② 층 보정</b>: 1층·저층·고층은 이 단지의 층별 가격 차이와 승강기 유무(건축물대장)로 올리거나 내려요.<br>'
@@ -23505,13 +23483,6 @@ function liteTh(k, label, right) {
 }
 function toggleLitePast() { bidBoardState.pastLite = !bidBoardState.pastLite; bidBoardState.liteLimit = pageN(); renderBidBoard(); }
 // 단지 내 동일 평형(±3㎡) 최근 거래 건수(2026-10, 사용자: "시세 근거가 되는 거래가 몇 건인지 보여줘")
-function compCellHtml(r) { // 2026-10-24(사용자: 경쟁 예상 표현이 어려움 - 예상 입찰자 수만 쉽게) 입찰자 수 한 가지만: 물건별 예상(없으면 기존 예상)
-    var c = crowdFor(r), n = c ? c.n : (r.winbid && r.winbid.bidN != null ? Math.max(1, Math.round(r.winbid.bidN)) : null);
-    if (n == null) return '<span class="bb-sub">-</span>';
-    var lvl = c ? c.lvl : (r.winbid && r.winbid.comp === '높음' ? 'hi' : (r.winbid && r.winbid.comp === '낮음' ? 'lo' : 'mid'));
-    var col = lvl === 'hi' ? '#b91c1c' : (lvl === 'lo' ? '#15803d' : '#374151');
-    return '<b style="color:' + col + ';" title="비슷한 조건 물건에 실제로 왔던 입찰자 수의 중간 절반 범위예요. 그날 분위기에 따라 달라서 반대로 갈 수도 있어요(몰릴 가능성 높음 중 37%는 실제 8명 미만, 적을 가능성 높음 중 17%는 6명 이상)">' + (lvl === 'hi' ? '🔥 ' : '') + (c ? crowdRangeText(c) : '약 ' + n + '명') + '</b><div class="bb-sub">' + (lvl === 'hi' ? '몰릴 가능성 높음' : (lvl === 'lo' ? '적을 가능성 높음' : '보통')) + '</div>';
-}
 function liteTradesHtml(r) {
     var o = r.ownStats; if (!o) return '<span class="bb-sub">-</span>';
     var n12 = o.n12 || 0, col = n12 >= 6 ? '#15803d' : (n12 >= 3 ? '#b45309' : '#b91c1c');
@@ -23665,6 +23636,7 @@ function renderTop10() {
     h += '<div class="dr-sub" style="margin-top:8px;">' + (isV ? '빌라 되팔기 기간은 생활권(반경 500m) 최근 12개월 빌라 거래 수별 과거 낙찰사례 5,244건의 되팔림 기간으로 정했어요(0~10건 12개월 · 11~20건 11개월 · 21건 이상 7개월, 입력한 보유개월이 있으면 그 값). 빌라는 되팔림 흔적을 잡는 비율이 낮아(6개월 안 2~17%) 대부분 12개월로 나와요. 순이익은 그 기간의 이자를 넣어 다시 계산했어요. ' : '') + '계산: 내 돈 = 추천가 + 취득세·등기·명도·수리 등 − 대출(앱 대출 가정). 이자·세금·중개비는 보유·매도 때 드는 비용이라 내 돈에는 넣지 않고 순이익에서 뺐어요. 걸리는 기간 = 입찰까지 + 환금성 곡선으로 본 되팔기까지. 점수 = (순이익 ÷ 내 돈) × (12 ÷ 걸리는 달) × 낙찰 가능성. 참고용이며, 임장·권리분석·시세 확인은 따로 해야 해요.</div>';
     body.innerHTML = h; lgAnnotate(body);
 }
+/* 12번째 열(예전 '예상 입찰자')은 2026-12-08부터 비우고 숨김 */
 /* 아파트 입찰후보 표(PC 화면) - 임장 후보·패스·전체와 즐겨찾기 탭이 같이 씀(2026-11-21: 즐겨찾기가 PC에서도 모바일식 카드로 나오던 것을 같은 표로) */
 function bbAptTableHtml(rows, subRow) {
     var money = function(v) { return v ? toEok(String(Math.round(v))) : '-'; };
@@ -23672,7 +23644,7 @@ function bbAptTableHtml(rows, subRow) {
         + '<th>' + liteTh('verdict') + '</th><th>' + liteTh('date') + '</th><th>' + liteTh('name') + '</th><th class="r">' + liteTh('fails') + '</th>'
         + '<th class="r">동일평형 거래<div class="bb2-subsort" style="justify-content:flex-end;">' + liteTh('n12', '1년') + liteTh('nYear', '올해') + liteTh('last', '마지막') + '</div></th>'
         + '<th>거래량 순위·회전율<div class="bb2-subsort">' + liteTh('turn', '회전율') + liteTh('liv', '생활권') + liteTh('band', '평형') + liteTh('dong', '동') + '</div></th>'
-        + '<th class="r">' + liteTh('minBid') + '</th><th class="r">' + liteTh('wbp') + '</th><th class="r">' + liteTh('sale') + infoI('sale') + '</th><th class="r">' + liteTh('rec') + infoI('rec') + '<div class="bb2-subsort" style="justify-content:flex-end;">' + liteTh('recPct', '시세 대비 %') + '</div></th><th class="r">' + liteTh('p') + '</th><th class="r">' + liteTh('comp') + infoI('comp') + '</th><th class="r">' + liteTh('net') + '</th><th class="r">' + liteTh('rate') + '</th>'
+        + '<th class="r">' + liteTh('minBid') + '</th><th class="r">' + liteTh('wbp') + '</th><th class="r">' + liteTh('sale') + infoI('sale') + '</th><th class="r">' + liteTh('rec') + infoI('rec') + '<div class="bb2-subsort" style="justify-content:flex-end;">' + liteTh('recPct', '시세 대비 %') + '</div></th><th class="r">' + liteTh('p') + '</th><th></th><th class="r">' + liteTh('net') + '</th><th class="r">' + liteTh('rate') + '</th>'
         + '</tr></thead><tbody>'
         + rows.slice(0, bidBoardState.liteLimit || pageN()).map(function(r) {
             var go = r.visit.go, e = shownPe(r, r.pick && r.pick.ev), idJs = String(r.id).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
@@ -23690,7 +23662,7 @@ function bbAptTableHtml(rows, subRow) {
                 + '<td data-l="예상매도가" class="r">' + money(r.sale) + '</td>'
                 + '<td data-l="추천가" class="r">' + (e ? '<b class="bb2-rec">' + money(e.bid) + '</b>' + (r.sale ? '<div class="bb-sub" title="추천가 ÷ 예상매도가(시세)">시세의 <b>' + Math.round(e.bid / r.sale * 100) + '%</b></div>' : '') : '<span class="bb-sub">-</span>') + '</td>'
                 + '<td data-l="낙찰 가능성" class="r">' + (pc != null ? '<b style="color:' + col + ';">' + (Math.round(e.p * 1000) / 10).toFixed(1) + '%</b>' : '-') + '</td>'
-                + '<td data-l="예상 입찰자" class="r">' + compCellHtml(r) + '</td>'
+                + '<td></td>'
                 + '<td data-l="순이익" class="r">' + (e ? money(e.net) : (function(nm) { return nm ? '<span style="color:' + (nm.net < 0 ? '#b91c1c' : '#6b7280') + ';font-weight:700;" title="추천가가 없어 최저가로 입찰해 예상매도가에 팔 때의 세후 순이익이에요' + (nm.assumed > 0 ? ' (권리분석 인수 보증금 ' + toEok(String(nm.assumed)) + ' 반영)' : '') + '">' + toEok(String(nm.net)) + '</span>' : '-'; })(netMinFor(r))) + '</td>'
                 + '<td data-l="마진율" class="r">' + (mr != null ? mr.toFixed(1) + '%' : '-') + '</td></tr>';
         }).join('') + '</tbody></table>'
@@ -24505,8 +24477,6 @@ async function renderBidDrawer() {
     if (row.winbid) {
         var wbp = winbidLineHtml(row.winbid, false), wbg = row.winbid.gapPct;
         var wcol = wbp == null ? '#6b7280' : (wbp >= 60 ? '#15803d' : (wbp >= 35 ? '#b45309' : '#b91c1c'));
-        var compNote = row.winbid.comp ? '<div>경쟁 예상 <b style="color:' + (row.winbid.comp === '높음' ? '#b91c1c' : (row.winbid.comp === '낮음' ? '#15803d' : '#6b7280')) + ';">' + row.winbid.comp + '</b> (응찰 약 ' + Math.max(1, Math.round(row.winbid.bidN)) + '명) ' + infoI('comp') + (row.winbid.comp === '높음' ? ' · 낙찰가가 예상보다 위로 흩어질 수 있어요' : (row.winbid.comp === '낮음' ? ' · 낙찰가가 예상보다 낮게 나올 수 있어요' : '')) + '</div>' : '';
-        var cnH = crowdNoteHtml(row); compNote = cnH ? cnH : (compNote || ''); // 입찰자 수는 한 가지만 보여줌
         h += '<div class="dr-wb"><div class="dr-wb-h">🎲 예상 낙찰가 <b>' + fmt(row.winbid.price) + '</b><span class="dr-sub" style="margin:0 0 0 6px;">이 물건 조건으로 계산한, 이 가격 이하로 낙찰될 확률이 약 50%인 값 ' + infoI('winp') + '</span></div>'
             + (function() { var bh = winRangeForRow(row, false); return bh ? '<div style="margin:4px 0 6px;max-width:340px;">' + bh + '</div>' : ''; })()
             + (function() { var rg = winbidRangeFor(row.winbid, row); return rg ? '<div>예상 낙찰가 하한 <b>' + fmt(rg.wide ? rg.lo90 : rg.p25) + '</b> · 상한 <b>' + fmt(rg.wide ? rg.hi90 : rg.p75) + '</b> <span class="dr-sub" style="margin:0;">(' + (rg.wide ? '과거 낙찰 10건 중 약 9건이 이 사이' : '과거 낙찰의 절반이 이 사이 · ' + rg.src) + ')</span></div>' : ''; })()
@@ -24514,7 +24484,7 @@ async function renderBidDrawer() {
                 + (row.winbid.probAggr != null ? ' · 적극 입찰가면 약 ' + Math.round(row.winbid.probAggr * 100) + '%' : '') + '</div>' : '')
             + (row.winbid.amountSuspect ? '<div style="color:#b91c1c;">⚠️ 최저가가 시세와 너무 달라요 - 입력 금액이 잘못됐을 수 있어 낙찰 가능성은 계산하지 않았어요(CSV를 다시 올리면 바로잡아요)</div>' : '')
             + (wbp != null && wbp < 35 ? '<div style="color:#b91c1c;">마진을 지키는 상한이 보통 낙찰 가격보다 낮아요 - 써도 질 가능성이 커요(무리해서 올리면 마진이 줄어요)</div>' : '')
-            + compNote + (row.winbid.corrPct ? '<div class="dr-sub" style="color:#7c3aed;">최근 12주 낙찰 결과로 이 지역 예상 낙찰가를 ' + (row.winbid.corrPct > 0 ? '+' : '') + row.winbid.corrPct + '% 보정했어요(매주 자동 검증을 통과한 보정)</div>' : '') + (row.winbid.compShift ? '<div class="dr-sub" style="color:#7c3aed;">경쟁 예상이 ' + row.winbid.comp + '이라 예상 낙찰가를 ' + (row.winbid.compShift > 0 ? '+' : '') + (Math.round(row.winbid.compShift * 1000) / 10) + '% 조정했어요(과거 같은 경쟁 예상 물건의 실제 낙찰가 기준)</div>' : '')
+            + (row.winbid.corrPct ? '<div class="dr-sub" style="color:#7c3aed;">최근 12주 낙찰 결과로 이 지역 예상 낙찰가를 ' + (row.winbid.corrPct > 0 ? '+' : '') + row.winbid.corrPct + '% 보정했어요(매주 자동 검증을 통과한 보정)</div>' : '')
             + '<div class="dr-sub">낙찰사례 2만여 건 전국 모델에 이 시군구·법정동 사례를 덧반영(사례가 적은 곳은 전국 평균 쪽으로 당김) · 시세는 이 단지 거래 기준(학습에 안 쓴 최근 1년 검증 보통 오차 ' + ((winbidModel.oos && winbidModel.oos.medAbsErrPct) || '5~6') + '%) · 최저가는 이 예측에만 쓰고 예상매도가엔 안 써요'
             + ' · 시세(같은 단지·평형 ' + row.winbid.own + '건 40% 지점) ' + fmt(row.winbid.est) + '</div></div>';
     }
@@ -35170,6 +35140,7 @@ window.addEventListener('load', function() {
   #bid-board #bb-body .bb2-table td[data-l="입찰일"] .bb-sub { display:inline; margin-left:4px; }
   #bid-board #bb-body .bb2-table td.bb2-name { grid-column:1 / -1; order:-1; font-size:15px; }
   #bid-board #bb-body .bb2-table td[data-l="유찰"], #bid-board #bb-body .bb2-table td[data-l="동일평형 거래"], #bid-board #bb-body .bb2-table td.bb2-rank,
+  #bid-board .bb2-atable th:nth-child(12), #bid-board .bb2-atable td:nth-child(12) { display:none !important; }
   #bid-board #bb-body .bb2-table td[data-l="예상 입찰자"], #bid-board #bb-body .bb2-table td[data-l="마진율"] { display:none !important; }
   #bid-board #bb-body .bb2-table td[data-l="판정"] > .bb-sub, #bid-board #bb-body .bb2-table .wrg, #bid-board #bb-body .bb2-table td.r .bb-sub, #bid-board #bb-body .bb2-table .lp-unk { display:none !important; }
   #bid-board #bb-body .bb2-table tbody tr { grid-template-columns:1fr 1fr !important; grid-template-areas:none !important; }
