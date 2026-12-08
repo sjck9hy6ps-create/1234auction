@@ -1944,10 +1944,10 @@ def jibang_scorecard(te, p, R0, now):
     # (a) 앱이 입찰 전 저장한 추천가
     try:
         au = requests.get(f"{SITE_URL}/api/auction", timeout=180).json()
-        amap = {(norm_case(x.get("caseNo")), region_norm(x.get("addr"))): x for x in au if isinstance(x, dict) and x.get("caseNo") and not x.get("isBacktest")}
+        amap = unit_index(au)
         rows = []
         for r in T.itertuples():
-            x = amap.get((norm_case(r.caseNo), r.region))
+            x = match_unit(amap, r.caseNo, r.region, getattr(r, "appraisal", None), getattr(r, "floor", None))
             if not x or not amt_ok(x, getattr(r, "appraisal", None)): continue
             sn = pick_snap(x, r.sale)
             if sn and sn.get("recBid"): rows.append({"actual": float(r.actual), "rec": float(sn["recBid"]), "minb": float(r.minbid), "snapMin": sn.get("minBid"), "win": sn.get("win"), "go": sn.get("go"), "at": sn.get("at"), "sell": getattr(r, "sell", np.nan)})
@@ -2503,7 +2503,7 @@ def feas_patch_main(R, now):
     D = R[R["est"].notna() & (R["est"] > 0) & R["actual"].notna() & R["minbid"].notna() & (R["minbid"] > 0) & (R["sale"] >= 20200101)].copy()
     D = D[np.log(D["actual"] / D["est"]).between(np.log(0.4), np.log(1.6))]
     au = requests.get(f"{SITE_URL}/api/auction", timeout=180).json()
-    amap = {(norm_case(x.get("caseNo")), region_norm(x.get("addr"))): x for x in au if isinstance(x, dict) and x.get("caseNo") and not x.get("isBacktest")}
+    amap = unit_index(au)
     sc = scorecard(D, amap); sc1 = scorecard(D, amap, max_lag=1)
     rep = requests.get(f"{SITE_URL}/api/data-coverage?mode=weeklyReport&nocache={int(time.time())}", timeout=60).json() or {}
     if not rep.get("scorecard"):
@@ -2523,7 +2523,7 @@ def alarm_test_main(R, now):
     D = D[np.log(D["actual"] / D["est"]).between(np.log(0.4), np.log(1.6))]
     import requests as _rq
     au = _rq.get(f"{SITE_URL}/api/auction", timeout=180).json()
-    amap = {(norm_case(x.get("caseNo")), region_norm(x.get("addr"))): x for x in au if isinstance(x, dict) and x.get("caseNo") and not x.get("isBacktest")}
+    amap = unit_index(au)
     _sc = scorecard(D, amap)
     try:
         _s1 = scorecard(D, amap, max_lag=1); print("📋 STRICT_NEW " + json.dumps({k: _s1.get(k) for k in ("n", "recWon", "recWonPct", "actualOverRecMed", "winPredN", "winPredMedAbsErrPct", "winPredBiasPct")} | {"allN": _sc.get("n")}, ensure_ascii=False))
@@ -3729,6 +3729,50 @@ def amt_ok(x, appraisal_manwon):
     return a <= 0 or b <= 0 or abs(a / b - 1) <= 0.05
 
 
+def item_no(s):
+    """사건번호 뒤 물건번호 - '2024타경50496(10)' → '10', 없으면 None"""
+    m = re.search(r"\((\d+)\)\s*$", str(s or ""))
+    return m.group(1) if m else None
+
+
+def _fnum(v):
+    try:
+        return float(str(v).replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def unit_index(au):
+    """2026-12-08 같은 (사건번호, 시군구)에 물건이 여럿이면 마지막 하나만 남기던 것을 고침 - 물건을 모두 보관(감정가·층·평형·호가 같은 중복 등록은 마지막 것)"""
+    idx = {}
+    for x in au:
+        if not (isinstance(x, dict) and x.get("caseNo")) or x.get("isBacktest"):
+            continue
+        sig = (item_no(x.get("caseNo")), _fnum(x.get("appraisal")), _fnum(x.get("floor")), _fnum(x.get("pyung")), str(x.get("unitNo") or ""))
+        idx.setdefault((norm_case(x.get("caseNo")), region_norm(x.get("addr"))), {})[sig] = x
+    return {k: list(v.values()) for k, v in idx.items()}
+
+
+def pick_unit(L, appraisal=None, floor=None):
+    """후보가 여럿일 때 층 → 감정가가 가장 가까운 순으로 좁힘. L의 원소는 'appraisal'(만원)·'floor'를 가진 dict"""
+    f = _fnum(floor)
+    if len(L) > 1 and f is not None and f == f:
+        L = [x for x in L if _fnum(x.get("floor")) in (None, f)]
+    a = _fnum(appraisal)
+    if len(L) > 1 and a and a > 0:
+        d = lambda x: abs((_fnum(x.get("appraisal")) or 0) / a - 1)
+        best = min(d(x) for x in L)
+        L = [x for x in L if d(x) <= best + 1e-4]
+    return L[-1] if L else None
+
+
+def match_unit(units, case_no, region, appraisal=None, floor=None):
+    """낙찰사례 ↔ 등록 물건: 사건번호·시군구·물건번호가 같고 감정가가 5% 안"""
+    it = item_no(case_no)
+    L = [x for x in units.get((norm_case(case_no), region), []) if item_no(x.get("caseNo")) == it and amt_ok(x, appraisal)]
+    return pick_unit(L, appraisal, floor)
+
+
 def pick_snap(x, sale_int, max_lag=None):
     """낙찰일 이전에 저장된 예측 중 가장 늦은(=입찰에 가장 가까운) 것. 누적 이력(predHist)이 없으면 마지막 저장본(predSnap).
     max_lag(2026-11-18, 사용자: 입찰 전날 값으로 성적표): 저장일이 입찰일보다 max_lag일보다 더 앞서면 없는 것으로 봄(1이면 입찰 전날·당일 저장분만)"""
@@ -3826,7 +3870,7 @@ def range_scorecard():
     q, qb = M["resQ"], M.get("resQB")
     bc = requests.get(f"{SITE_URL}/api/auction?kind=bidCases", timeout=300).json()
     au = requests.get(f"{SITE_URL}/api/auction", timeout=300).json()
-    amap = {(norm_case(x.get("caseNo")), region_norm(x.get("addr"))): x for x in au if isinstance(x, dict) and x.get("caseNo") and not x.get("isBacktest")}
+    amap = unit_index(au)
     VQ = {"high": (-0.051, 0.067), "mid": (-0.080, 0.081), "low": (-0.087, 0.111)}   # index.html VILLA_WIN_Q와 같게
     rows = []
     for c in bc:
@@ -3834,7 +3878,7 @@ def range_scorecard():
         typ = "apt" if "아파트" in pt else ("villa" if ("다세대" in pt or "연립" in pt or "빌라" in pt) else None)
         if not typ or not c.get("finalBidPrice") or not c.get("saleDate"):
             continue
-        reg = region_norm(c.get("addrJibun")); x = amap.get((norm_case(c.get("caseNo")), reg))
+        reg = region_norm(c.get("addrJibun")); x = match_unit(amap, c.get("caseNo"), reg, (c.get("appraisalPrice") or 0) / 1e4, c.get("floor"))
         if not x or not amt_ok(x, (c.get("appraisalPrice") or 0) / 1e4):
             continue
         sale = int(str(c["saleDate"]).replace("-", "")[:8])
@@ -3871,7 +3915,7 @@ def range_scorecard():
         a, lo, hi, w = (np.array([r[k] for r in G], float) for k in ("act", "lo", "hi", "win"))
         pc = lambda m: round(float(np.mean(m)) * 100, 1)
         return {"label": lab, "n": len(G), "belowPct": pc(a < lo), "inPct": pc((a >= lo) & (a <= hi)), "abovePct": pc(a > hi), "widthPct": round(float(np.median((hi - lo) / w)) * 100, 1),
-                "winLoPct": pc(a <= lo), "winPredPct": pc(a <= w), "winHiPct": pc(a <= hi), "biasPct": round(float(np.median(a / w - 1)) * 100, 1)}
+                "winLoPct": pc(a <= lo), "winPredPct": pc(a <= w), "winHiPct": pc(a <= hi), "biasPct": round(float(np.median(a / w - 1)) * 100, 1), "predBiasPct": round(float(np.median(w / a - 1)) * 100, 1)}
     out = {}
     for typ in ("apt", "villa"):
         R = [r for r in rows if r["typ"] == typ]
@@ -3895,14 +3939,14 @@ def villa_scorecard():
     예상 낙찰가(win)는 처음부터 빌라 탭 값이라 전부 채점, 추천가·후보는 저장 오류를 고친 뒤(vv=2) 값만."""
     bc = requests.get(f"{SITE_URL}/api/auction?kind=bidCases", timeout=300).json()
     au = requests.get(f"{SITE_URL}/api/auction", timeout=300).json()
-    amap = {(norm_case(x.get("caseNo")), region_norm(x.get("addr"))): x for x in au if isinstance(x, dict) and x.get("caseNo") and not x.get("isBacktest")}
+    amap = unit_index(au)
     rows = []
     for c in bc:
         pt = str(c.get("propertyType") or "")
         if not (("다세대" in pt) or ("연립" in pt) or ("빌라" in pt)) or not c.get("finalBidPrice") or not c.get("saleDate"):
             continue
         reg = region_norm(c.get("addrJibun"))
-        x = amap.get((norm_case(c.get("caseNo")), reg))
+        x = match_unit(amap, c.get("caseNo"), reg, (c.get("appraisalPrice") or 0) / 1e4, c.get("floor"))
         if not x or not amt_ok(x, (c.get("appraisalPrice") or 0) / 1e4):
             continue
         sale = int(str(c["saleDate"]).replace("-", "")[:8])
@@ -3946,7 +3990,7 @@ def scorecard(D, amap, max_lag=None):
     낙찰 가능성 구간별 '예측 vs 실제 낙찰 비율', 추천가 대비 실제 낙찰가, 낙찰가 예측 오차"""
     rows = []
     for r in D.itertuples():
-        x = amap.get((norm_case(r.caseNo), r.region))
+        x = match_unit(amap, r.caseNo, r.region, getattr(r, "appraisal", None), getattr(r, "floor", None))
         if not x or not amt_ok(x, getattr(r, "appraisal", None)):
             continue
         sn = pick_snap(x, r.sale, max_lag)
@@ -3964,8 +4008,20 @@ def scorecard(D, amap, max_lag=None):
     X["won"] = X["actual"] <= X["rec"]
     X["ratio"] = X["actual"] / X["rec"]
     if os.environ.get("WB_ALARMTEST") == "1" or os.environ.get("WB_CALTEST") == "1": globals()["_SC_X"] = X.copy()
+    # 2026-12-08(전수검사 B5): 저장 최저가가 실제와 2% 넘게 다른 예측(다른 회차·물건)은 다른 성적표처럼 본표에서도 뺌.
+    # 앱이 쓰는 보정(gapCal·probCal)과 '금액 일치/어긋남' 비교표는 이전과 같이 전체(XA)를 씀
+    XA = X
+    stale_ = XA["snapMin"].notna() & (XA["minbid"] > 0) & (np.abs(pd.to_numeric(XA["snapMin"], errors="coerce") / XA["minbid"] - 1) > 0.02)
+    X = XA[~stale_].copy()
+    out["staleExcluded"] = int(stale_.sum()); out["n"] = int(len(X))
+    if not len(X):
+        return out
     out["recWon"] = int(X["won"].sum()); out["recWonPct"] = round(float(X["won"].mean()) * 100, 1)
     out["actualOverRecMed"] = round(float(X["ratio"].median()), 3)
+    _ros = (X["rec"] / pd.to_numeric(X["snapSale"], errors="coerce")).replace([np.inf, -np.inf], np.nan).dropna()
+    _ros = _ros[X.loc[_ros.index, "typ"].astype(str).str.contains("apt|아파트")]
+    if len(_ros) >= 30:   # 2026-12-08(C3): 화면의 '추천가는 시세의 N%' 고정 문구 대신 실제 저장값
+        out["recOverSale"] = {"n": int(len(_ros)), "p25": round(float(_ros.quantile(.25)) * 100), "p75": round(float(_ros.quantile(.75)) * 100)}
     try: out["recFeasible"] = rec_feasible_view(X)
     except Exception as e: _failed(3816); print("  입찰 가능 물건 성적 건너뜀:", e)
     W = X[X["win"].notna() & (X["win"] > 0)]
@@ -4126,8 +4182,9 @@ def scorecard(D, amap, max_lag=None):
     except Exception as e:
         _failed(3966)
         print("  구간별 경보 계산 실패(건너뜀):", e); out["needAdjust"] = bool(out["needAdjustAvg"])
+    PA = XA[XA["prob"].notna()]
     try:
-        Xs = P.sort_values("sale")
+        Xs = PA.sort_values("sale")
         gc = gap_calibration(Xs["rec"].values, Xs["win"].values, Xs["won"].values)
         if gc:
             kk = int(len(Xs) * 0.6); b0 = float(np.mean((np.clip(Xs["prob"].values[kk:], 0.01, 0.99) - Xs["won"].values[kk:].astype(float)) ** 2))
@@ -4137,7 +4194,7 @@ def scorecard(D, amap, max_lag=None):
         _failed(3975)
         print("  간격 보정 건너뜀:", e)
     try:
-        Xs = P.sort_values("sale")
+        Xs = PA.sort_values("sale")
         out["probCal"] = prob_calibration(Xs["prob"].values, Xs["won"].values)
     except Exception as e:
         _failed(3980)
@@ -4153,9 +4210,9 @@ def scorecard(D, amap, max_lag=None):
                                 for lo, hi, lab in bins for G in [PV[(PV["prob"] >= lo) & (PV["prob"] < hi)]] if len(G)]
         return v
     try:
-        okm = X["snapMin"].notna() & (np.abs(X["snapMin"].astype(float) - X["minbid"]) / X["minbid"] <= 0.02)
+        okm = XA["snapMin"].notna() & (np.abs(XA["snapMin"].astype(float) - XA["minbid"]) / XA["minbid"] <= 0.02)
         FRESH_FROM = "2026-11-01"
-        out["clean"] = {"금액일치": _view(X[okm]), "금액불일치": _view(X[X["snapMin"].notna() & ~okm]), "새예측": {"from": FRESH_FROM, **_view(X[okm & (X["at"].astype(str) >= FRESH_FROM)])}, "기준": "저장한 최저가가 실제와 2% 안인 예측만 / 새예측은 FRESH_FROM 이후 저장분"}
+        out["clean"] = {"금액일치": _view(XA[okm]), "금액불일치": _view(XA[XA["snapMin"].notna() & ~okm]), "새예측": {"from": FRESH_FROM, **_view(XA[okm & (XA["at"].astype(str) >= FRESH_FROM)])}, "기준": "저장한 최저가가 실제와 2% 안인 예측만 / 새예측은 FRESH_FROM 이후 저장분"}
     except Exception as e:
         _failed(3996)
         print("  깨끗한 예측 성적표 건너뜀:", e)
@@ -4182,6 +4239,12 @@ def scorecard(D, amap, max_lag=None):
     out["items"] = [{"case": r["case"], "name": r["name"], "region": r["region"], "sale": int(r["sale"]), "rec": round(r["rec"]), "actual": round(r["actual"]), "won": bool(r["won"]),
                      "prob": None if pd.isna(r["prob"]) else r["prob"], "win": None if pd.isna(r["win"]) else r["win"]} for _, r in X.sort_values("sale", ascending=False).head(60).iterrows()]
     return out
+
+
+def pick_score(out):
+    """성적표 탭(index.html wrPickScore)과 같은 기준: 입찰 전날·당일 저장분이 30건 이상이면 그것, 아니면 전체"""
+    st = out.get("scorecardStrict") or {}
+    return st if (st.get("n") or 0) >= 30 else (out.get("scorecard") or {})
 
 
 def is_go(sn):
@@ -4212,7 +4275,7 @@ def sold_index(cases):
         except (TypeError, ValueError):
             bidders = None
         idx.setdefault((norm_case(c.get("caseNo")), rg), []).append(
-            {"actual": actual, "appraisal": man(c.get("appraisalPrice")), "bidders": bidders, "date": str(c.get("saleDate") or "")[:10]})
+            {"item": item_no(c.get("caseNo")), "floor": c.get("floor"), "actual": actual, "appraisal": man(c.get("appraisalPrice")), "bidders": bidders, "date": str(c.get("saleDate") or "")[:10]})
     return idx
 
 
@@ -4223,7 +4286,7 @@ def cand_review(sold, amap, start, end):
     goWon, nonWon, goNot, nonNot = [], [], [], []
     basis = Counter()
     old_villa = 0
-    for (cn, rg), x in amap.items():
+    for (cn, rg), x in ((k, u) for k, L in amap.items() for u in L):
         bd = str(x.get("bidDate") or "")[:10]
         if not (lo <= bd <= hi):
             continue
@@ -4236,7 +4299,8 @@ def cand_review(sold, amap, start, end):
             continue
         go, bs = is_go(sn); basis[bs] += 1
         item = {"caseNo": x.get("caseNo"), "name": x.get("name") or "", "region": rg, "bidDate": bd, "minbid": sn.get("minBid"), "rec": sn.get("recBid"), "prob": sn.get("prob"), "win": sn.get("win"), "sale": sn.get("sale"), "fails": sn.get("fails"), "why": sn.get("why")}
-        r = next((s_ for s_ in sold.get((cn, rg), []) if lo <= s_["date"] <= hi and amt_ok(x, s_["appraisal"])), None)
+        r = pick_unit([s_ for s_ in sold.get((cn, rg), []) if lo <= s_["date"] <= hi and s_.get("item") == item_no(x.get("caseNo")) and amt_ok(x, s_["appraisal"])],
+                      x.get("appraisal"), x.get("floor"))
         if r:
             item["actual"] = round(r["actual"]); item["bidders"] = r["bidders"]
             item["why2"] = won_reason(item, go)
@@ -4384,13 +4448,19 @@ def weekly_report(R, now_dt, now_iso):
             au = requests.get(f"{SITE_URL}/api/auction", timeout=180).json()
             # 2026-10-09 정정: 사건번호는 법원마다 따로 매겨져(예: 2025-577이 군산·김해에 모두 있음) 사건번호만으로 맞추면 엉뚱한 물건끼리 비교됐음
             # (장유경동리인하이스트 ↔ 군산 소룡동제이파크) → (사건번호, 시군구)가 모두 같을 때만 같은 물건으로 봄
-            amap = {(norm_case(x.get("caseNo")), region_norm(x.get("addr"))): x for x in au if isinstance(x, dict) and x.get("caseNo") and not x.get("isBacktest")}
+            amap = unit_index(au)
         except Exception as e:
             _failed(4195)
             print("  경매 목록 불러오기 실패(건너뜀):", e); amap = {}
+        for m_, r in zip(out.get("misses") or [], top.itertuples()):   # 2026-12-08(B3): 눌러 연 상세와 같은 '입찰 전 저장' 예측도 함께
+            x = match_unit(amap, r.caseNo, r.region, getattr(r, "appraisal", None), getattr(r, "floor", None))
+            sn = (pick_snap(x, r.sale) or {}) if x else {}
+            sm_ = float(sn.get("minBid") or 0)
+            if sn.get("win") and not (sm_ > 0 and abs(sm_ / float(r.minbid) - 1) > 0.02):
+                m_["savedWin"] = round(float(sn["win"]))
         tr = []
         for r in W.itertuples():
-            x = amap.get((norm_case(r.caseNo), r.region))
+            x = match_unit(amap, r.caseNo, r.region, getattr(r, "appraisal", None), getattr(r, "floor", None))
             if not x or not amt_ok(x, getattr(r, "appraisal", None)):
                 continue
             sn = pick_snap(x, r.sale) or {}
@@ -4487,9 +4557,9 @@ def weekly_report(R, now_dt, now_iso):
             print("  보정표 저장 건너뜀:", e)
         try:
             import accuracy_ledger as _led
-            _sc = out["scorecard"]
+            _sc = pick_score(out)
             if _sc.get("n"):
-                _led.record(cyc, "recbid", {"n": _sc["n"], "recWonPct": _sc.get("recWonPct"), "actualOverRec": _sc.get("actualOverRecMed"), "winPredErr": _sc.get("winPredMedAbsErrPct"), "probGapPct": _sc.get("probGapPct")}, "추천가 성적표(입찰 전 저장분)")
+                _led.record(cyc, "recbid", {"n": _sc["n"], "recWonPct": _sc.get("recWonPct"), "actualOverRec": _sc.get("actualOverRecMed"), "winPredErr": _sc.get("winPredMedAbsErrPct"), "probGapPct": _sc.get("probGapPct")}, "추천가 성적표(입찰 전날·당일 저장분)" if _sc.get("maxLag") else "추천가 성적표(입찰 전 저장분)")
         except Exception as e:
             _failed(4294)
             print("  원장 기록 건너뜀(추천가):", e)
@@ -4576,7 +4646,7 @@ def weekly_report(R, now_dt, now_iso):
             hist = (requests.get(f"{SITE_URL}/api/data-coverage?mode=weeklyHistory&nocache={int(now_dt.timestamp())}", timeout=60).json() or {}).get("items") or []
         except Exception:
             hist = []
-        acc, tk, sc = out.get("accuracy") or {}, out.get("tracked") or {}, out.get("scorecard") or {}
+        acc, tk, sc = out.get("accuracy") or {}, out.get("tracked") or {}, pick_score(out)
         item = {"week": wk, "windowFrom": out.get("windowFrom"), "windowTo": out.get("windowTo"), "n": out.get("n"), "generatedAt": now_iso,
                 "medAbsErrPct": acc.get("medAbsErrPct"), "within10Pct": acc.get("within10Pct"), "biasPct": acc.get("biasPct"), "winAtPredPct": acc.get("winAtPredPct"),
                 "trackedN": tk.get("n"), "recWon": tk.get("recWon"), "recKnown": tk.get("recKnown"), "scoreN": sc.get("n"), "scoreRecWonPct": sc.get("recWonPct")}

@@ -282,9 +282,9 @@ def main():
         rows = []
         try:
             au = requests.get(f"{SITE}/api/auction", timeout=180).json()
-            amap = {(ab1.norm_case(x.get("caseNo")), ab1.region_norm(x.get("addr"))): x for x in au if isinstance(x, dict) and x.get("caseNo") and not x.get("isBacktest")}
+            amap = ab1.unit_index(au)
             for r in D.itertuples():
-                x = amap.get((ab1.norm_case(r.caseNo), ab1.region_norm(getattr(r, "addrJibun", None))))
+                x = ab1.match_unit(amap, r.caseNo, ab1.region_norm(getattr(r, "addrJibun", None)), getattr(r, "appr", None), getattr(r, "floor", None))
                 sn = ab1.pick_snap(x, r.sale) if x else None
                 # 2026-12-08: 리포트 빌라 성적표와 같은 조건 - 저장 오류를 고친 뒤(vv=2) 값, 같은 물건(감정가), 같은 회차(최저가 2% 안)
                 if not sn or sn.get("vv") != 2 or not sn.get("recBid") or not ab1.amt_ok(x, getattr(r, "appr", None)):
