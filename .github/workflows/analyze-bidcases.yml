@@ -86,6 +86,11 @@ on:
         required: false
         default: 'false'
 
+      compshift:
+        description: '예상 낙찰가 경쟁 조정 유무 비교 시험만 실행(저장 없음)'
+        required: false
+        default: 'false'
+
 jobs:
   analyze:
     runs-on: ubuntu-latest
@@ -103,6 +108,7 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SITE_URL: ${{ secrets.SITE_URL }}
           PYTHONUNBUFFERED: '1'
+          WB_COMPSHIFT: ${{ github.event.inputs.compshift == 'true' && '1' || '' }}
           WB_EXP: ${{ github.event.inputs.experiment == 'true' && '1' || '' }}
           WB_NOLB_ONLY: ${{ github.event.inputs.nolb == 'true' && '1' || '' }}
           WB_NOEST_DIAG: ${{ github.event.inputs.noest == 'true' && '1' || '' }}
@@ -121,7 +127,7 @@ jobs:
           WB_QRRANGE: ${{ github.event.inputs.rangetest == 'true' && '1' || '' }}
           WB_RECWIN: ${{ github.event.inputs.recwin == 'true' && '1' || '' }}
           WB_BASEDIST_ONLY: ${{ github.event.inputs.basedist == 'true' && '1' || '' }}
-          WRITE_BACK: ${{ (github.event.inputs.rangetest == 'true' || github.event.inputs.nolb == 'true' || github.event.inputs.basedist == 'true' || github.event.inputs.noest == 'true' || github.event.inputs.recwin == 'true' || github.event.inputs.rwcheck == 'true' || github.event.inputs.alarmtest == 'true' || github.event.inputs.caltest == 'true' || github.event.inputs.calfull == 'true' || github.event.inputs.season == 'true' || github.event.inputs.season2 == 'true' || github.event.inputs.factorsearch == 'true' || github.event.inputs.gbmapp == 'true' || github.event.inputs.xfcheck == 'true' || github.event.inputs.feaspatch == 'true') && '0' || '1' }}
+          WRITE_BACK: ${{ (github.event.inputs.rangetest == 'true' || github.event.inputs.nolb == 'true' || github.event.inputs.basedist == 'true' || github.event.inputs.noest == 'true' || github.event.inputs.recwin == 'true' || github.event.inputs.rwcheck == 'true' || github.event.inputs.alarmtest == 'true' || github.event.inputs.caltest == 'true' || github.event.inputs.calfull == 'true' || github.event.inputs.season == 'true' || github.event.inputs.season2 == 'true' || github.event.inputs.factorsearch == 'true' || github.event.inputs.gbmapp == 'true' || github.event.inputs.xfcheck == 'true' || github.event.inputs.feaspatch == 'true' || github.event.inputs.compshift == 'true') && '0' || '1' }}
         run: python analyze-bidcases.py
       - uses: actions/upload-artifact@v4
         if: always()

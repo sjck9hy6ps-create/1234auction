@@ -3358,6 +3358,64 @@ def add_xf_features(D):
     return D
 
 
+def compshift_test(D, use_rw, now):
+    """2026-12-08(사용자: 정확도 비교해줘) 예상 낙찰가의 '경쟁 예상 조정'(compAdj)을 ① 지금처럼 ② 빼고 ③ 경쟁 구분 없이 같은 값 하나만 - 비교.
+    오늘 기준 최근 3·6·9·12개월, 구간마다 그 시작 전 자료로만 가격 모델·응찰 모델·조정값을 만듦(서버 winbid_model과 같은 절차). 저장 없음."""
+    zones = set()
+    try:
+        pz = requests.get(f"{SITE_URL}/api/data-coverage?mode=permit", timeout=120).json()
+        zones = {region_norm(v[3]) for v in (pz.get("flagged") or {}).values() if len(v) > 3 and v[3]}; zones.discard(None)
+    except Exception as e:
+        print("  허가구역 목록 실패(비규제 구분 없음):", e)
+    ymd = lambda d: int(d.strftime("%Y%m%d"))
+    def rw(df, ref):
+        if not use_rw: return df
+        r = df[df["sale"] >= ymd(ref - pd.DateOffset(months=12))]
+        return pd.concat([df, r, r])
+    known = lambda df: df[df["bidders"].notna() & (df["bidders"] > 0) & (df["sale"] >= 20230101)]
+    def bid_model(df):
+        K = known(df); m = wb_fit_y(K, np.log(K["bidders"].astype(float)).values); pv = wb_predict(m, K)
+        return m, float(np.quantile(pv, 0.25)), float(np.quantile(pv, 0.75))
+    def groups(bm, df):
+        m, q25, q75 = bm; pv = wb_predict(m, df)
+        return np.where(pv <= q25, "낮음", np.where(pv >= q75, "높음", "보통"))
+    today = pd.Timestamp(now[:10])
+    for months in (3, 6, 9, 12):
+        start = today - pd.DateOffset(months=months); si = ymd(start)
+        pre, T = D[D["sale"] < si], D[D["sale"] >= si]
+        inner = start - pd.DateOffset(months=12); ii = ymd(inner)
+        tr0, te0 = pre[pre["sale"] < ii], pre[pre["sale"] >= ii]
+        m0 = wb_fit(rw(tr0, inner)); res0 = np.log(te0["actual"] / te0["est"]).values - wb_predict(m0, te0)
+        k0 = te0["bidders"].notna().values & (te0["bidders"].fillna(0) > 0).values
+        g0 = groups(bid_model(tr0), te0[k0]); r0 = res0[k0]
+        adj = {g: float(np.clip(np.median(r0[g0 == g]), -0.08, 0.08)) for g in ("낮음", "보통", "높음") if (g0 == g).sum() >= 300}
+        one = float(np.clip(np.median(r0), -0.08, 0.08))
+        base = wb_predict(wb_fit(rw(pre, start)), T)
+        gT = groups(bid_model(pre), T)
+        est, act = T["est"].values.astype(float), T["actual"].values.astype(float)
+        lmin = np.log(T["minbid"].values.astype(float) / est)
+        V = {"지금(경쟁 조정)": base + np.array([adj.get(g, 0.0) for g in gT]), "조정 제거": base, "같은 값 하나": base + one}
+        V = {k: np.exp(np.maximum(v, lmin)) * est for k, v in V.items()}
+        reg = T["region"].astype(str)
+        metro = reg.str.startswith(("서울", "경기", "인천")).values
+        segs = {"전체": np.ones(len(T), bool), "비규제": ~T["region"].isin(zones).values, "수도권": metro, "지방": ~metro}
+        print(f"📊 COMP {months}개월({si}~) 조정값 " + json.dumps({"그룹별%": {k: round(v * 100, 2) for k, v in adj.items()}, "하나%": round(one * 100, 2), "그룹건수": {g: int((gT == g).sum()) for g in ("낮음", "보통", "높음")}}, ensure_ascii=False))
+        rng = np.random.default_rng(7)
+        for sn, mk in segs.items():
+            n = int(mk.sum())
+            if n < 100: continue
+            out = {"n": n}
+            for nm, pr in V.items():
+                e = pr[mk] / act[mk] - 1
+                out[nm] = {"오차": round(float(np.median(np.abs(e))) * 100, 2), "10%안": round(float((np.abs(e) <= 0.10).mean()) * 100, 1), "방향": round(float(np.median(e)) * 100, 2), "예상가이하낙찰": round(float((act[mk] <= pr[mk]).mean()) * 100, 1)}
+            a = np.abs(V["지금(경쟁 조정)"][mk] / act[mk] - 1)
+            for other in ("조정 제거", "같은 값 하나"):
+                b = np.abs(V[other][mk] / act[mk] - 1)
+                d = [np.median(b[ix]) - np.median(a[ix]) for ix in (rng.integers(0, n, n) for _ in range(1000))]
+                out[other]["오차차이95%범위"] = [round(float(np.quantile(d, .025)) * 100, 2), round(float(np.quantile(d, .975)) * 100, 2)]
+            print(f"📊 COMP {months}개월 {sn} " + json.dumps(out, ensure_ascii=False))
+
+
 def winbid_model(R, now):
     # 🆕 시세 새 규칙(est_rule) 적용(2026-11-04, 사용자 결정): 모델이 보는 시세(est)를 새 규칙으로 - 앱도 같은 규칙으로 시세를 계산해야 함(모델 payload의 estRule 표시)
     R0 = R
@@ -3440,6 +3498,8 @@ def winbid_model(R, now):
     use_jb = bool(np.median(e1) < np.median(e0) - 0.0002 or (jm.sum() >= 100 and np.median(e1[jm]) < np.median(e0[jm]) - 0.005 and np.median(e1) <= np.median(e0) + 0.0003))
     WB_FACTORS = f_jb if use_jb else f_base; p = p1 if use_jb else p0
     print("  → 최근 거래 점프 요인", "사용" if use_jb else "사용 안 함(효과 없음)")
+    if os.environ.get("WB_COMPSHIFT") == "1":   # 저장 없이 시험만 하고 바로 끝냄(SystemExit은 바깥 except에 안 잡힘)
+        compshift_test(D, use_rw, now); raise SystemExit(0)
     res = np.log(te["actual"] / te["est"]).values - p
     # 📍 법정동별 정확도(2026-11-03, 사용자 수정요청: "예상낙찰가·추천입찰가가 실제낙찰가와 잘 맞는 지역을 법정동 단위로") -
     # 학습에 안 쓴 최근 12개월(te) 사례를 시군구+법정동으로 묶어 ① 예상 낙찰가 ② 추천입찰가가 실제 낙찰가와 얼마나 맞았는지 계산.
