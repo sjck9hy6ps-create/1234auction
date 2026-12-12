@@ -22647,11 +22647,20 @@ function boardFinalSig() {
     var sig = BOARD_CALC_VER + '|' + (myAssets.loaded ? h : 'na') + '|' + (winbidModel ? (winbidModel.generatedAt || '1') + (winbidModel.bid ? 'b' : '') : '0') + '|' + (liqCurve ? (liqCurve.generatedAt || '1') : '0') + '|' + (SALE_RULE_PARAMS.gen || '0') + '|' + (TAX_CONFIG.lastUpdated || '') + (TAX_EXTRA.length ? 'x' + TAX_EXTRA.length : '');
     _fsigMemo = { v: myAssetsVer, m: winbidModel, l: myAssets.loaded, c: liqCurve, t: (TAX_CONFIG.lastUpdated || '') + TAX_EXTRA.length, sig: sig }; return sig;
 }
+/* 서버 계산본이 쓴 '내 자산' 지문과 이 기기의 내 자산 지문이 같은지 - 다른 기기에서 자산을 고쳤다면(저장분이 달라짐) 달라서 다시 판정함. 낙찰가 모델·세율 등은 서버 계산본과 같은 파일이라 비교 제외 */
+function srvAssetsSame() {
+    try {
+        if (!myAssets.loaded) return true;   // 아직 안 읽었으면 기다림(읽고 나면 다시 호출됨)
+        var by = window.__srvBoardById, id = by && Object.keys(by)[0], fs = id && by[id] && by[id].row && by[id].row.finalSig;
+        if (!fs) return true;
+        return String(fs).split('|')[1] === String(boardFinalSig().split('|')[1]);
+    } catch (e) { return true; }
+}
 var _fsrBusy = false, _fsrAgain = false;
 function finalizeStaleRows(cb) {
     /* 2026-12-12(사용자: 입찰후보 탭에서 '새 기준으로 다시 판정하는 중' 계산이 자꾸 반복됨 - 계산은 월요일 새벽 한 번만): 서버가 미리 계산해 둔 행(내 자산·세금까지 새벽에 반영)을 받았으면 앱은 다시 판정하지 않음.
        예외: 이 기기에서 내 자산을 방금 고쳤을 때, 🔄 다시 계산을 눌렀을 때만 */
-    if (window.__srvMergedOk && !window.__assetsEditedHere && !window.__fsrForce) { if (cb) cb(); if (_mkRedrawAfterFsr) { _mkRedrawAfterFsr = false; try { renderAuctionMarkers(); } catch (e) {} } return; }
+    if (window.__srvMergedOk && !window.__assetsEditedHere && !window.__fsrForce && srvAssetsSame()) { if (cb) cb(); if (_mkRedrawAfterFsr) { _mkRedrawAfterFsr = false; try { renderAuctionMarkers(); } catch (e) {} } return; }
     if (_fsrBusy) { _fsrAgain = true; return; }
     // 2026-10-21(사용자: 입찰후보를 열면 멈추고 알림창이 뜨면 또 멈춤) - 내 자산·낙찰가 모델·환금성·보정 표가 다 오기 전에 지문(sig)이 달라 보여 후보 수백 건을 헛계산했고,
     // 입력이 도착해 지문이 또 바뀌면(= 알림창이 뜨는 시점) 같은 계산을 처음부터 한 번 더 했음. 입력이 다 온 뒤에만 계산(15초가 지나도 안 오면 있는 대로 계산)
