@@ -53,6 +53,13 @@ const supabase = createClient(
   }
 );
 const KAKAO_REST_KEY = process.env.KAKAO_REST_API_KEY?.trim();
+// 2026-12-12 시작 점검: 카카오 키가 실제로 주소를 찾아 주는지 먼저 한 번 확인(전부 실패하는데 1시간 반 돌고서야 알던 문제). 응답을 그대로 보여 주고, 못 찾으면 바로 끝냄
+{
+  const tr = await fetch('https://dapi.kakao.com/v2/local/search/address.json?query=' + encodeURIComponent('서울 중구 세종대로 110'), { headers: { Authorization: `KakaoAK ${KAKAO_REST_KEY}` } }).catch((e) => ({ status: 'ERR ' + e.message, text: async () => '' }));
+  const tt = await tr.text();
+  console.log(`🔎 카카오 자체 점검: status ${tr.status} · 키 길이 ${(KAKAO_REST_KEY || '').length} · 응답 ${String(tt).slice(0, 300)}`);
+  if (tr.status !== 200 || !/"documents":\[\{/.test(tt)) { console.error('🛑 카카오 주소 검색이 정상 응답하지 않아 중단합니다(위 응답 확인).'); process.exit(1); }
+}
 const SITE_URL = (process.env.SITE_URL?.trim()) || 'https://1234auction.vercel.app';
 const DELAY_MS = 250;          // 카카오 REST API 호출 사이 간격 (레이트리밋 안전 마진)
 const BUILDING_DELAY_MS = 300; // 건축물대장만 재시도할 때 동시처리 워커 사이 시작 간격(레이트리밋 안전마진)
