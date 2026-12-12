@@ -13,12 +13,15 @@ function sameSidoAsRegion(regionName, sigunguCd) {
 }
 let geoTrace = 0;
 
-const CASES = ["대구 달서구 본리동 300-5", "대구 달서구 본리동 300-4", "대구 달서구 본리동 300-2", "대구 달서구 본리동 300-1", "대구 달서구 본리동 300-3", "대구 달서구 본리동 300-6", "성당보성아파트", "대구 달서구 성당보성아파트", "대구 달서구 본리동 성당보성아파트"];
-for (const q of CASES) {
-  for (const kind of ["address", "keyword"]) {
-    const r = await kf(`https://dapi.kakao.com/v2/local/search/${kind}.json?query=${encodeURIComponent(q)}`);
-    const doc = r.json?.documents?.[0];
-    console.log(`[${kind}] "${q}" → ${r.json?.documents?.length ?? 'n/a'}건 ${doc ? '· ' + (doc.place_name ? doc.place_name + ' | ' : '') + (doc.address_name || '') : ''}`);
-    await new Promise((r) => setTimeout(r, 250));
-  }
+const VK = process.env.VWORLD_API_KEY?.trim();
+console.log("브이월드 키 길이:", (VK || "").length);
+const CASES = [["parcel", "대구광역시 달서구 본리동 300-1"], ["parcel", "대구광역시 달서구 본리동 300-5"], ["parcel", "대구 달서구 본리동 300-5"], ["parcel", "울산광역시 북구 명촌동 85"], ["parcel", "부산광역시 부산진구 전포동 323-6"], ["parcel", "대구광역시 북구 복현동 210-1"], ["road", "대구광역시 달서구 당산로 7"], ["parcel", "서울특별시 강남구 역삼동 737"]];
+for (const [type, q] of CASES) {
+  const url = `https://api.vworld.kr/req/address?service=address&request=getcoord&version=2.0&crs=epsg:4326&refine=true&simple=false&format=json&type=${type}&address=${encodeURIComponent(q)}&key=${VK}`;
+  try {
+    const r = await fetch(url); const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (e) {}
+    const st = j?.response?.status, pt = j?.response?.result?.point, rf = j?.response?.refined?.text;
+    console.log(`[vworld ${type}] "${q}" → HTTP ${r.status} · ${st}${pt ? ' · ' + pt.y + ',' + pt.x : ''}${rf ? ' · ' + rf : ''}${st !== 'OK' ? ' · ' + t.slice(0, 160) : ''}`);
+  } catch (e) { console.log(`[vworld ${type}] "${q}" → 오류 ${String(e).slice(0, 100)}`); }
+  await new Promise((r) => setTimeout(r, 300));
 }
