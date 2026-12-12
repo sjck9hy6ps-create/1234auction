@@ -33,17 +33,21 @@ print(f"거래 {len(df):,}건, 좌표 {df['lat'].notna().mean()*100:.1f}%, 연�
 # ─── 지리 특성: 가까운 전철역 거리, 고도·주변 대비 고도(언덕) ───
 KMc = 111.0 * np.cos(np.radians(37.5))
 def overpass(q):
-    for url in ("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter", "https://overpass.private.coffee/api/interpreter"):
-        for _ in range(2):
+    for att in range(8):
+        for url in ("https://overpass-api.de/api/interpreter", "https://lz4.overpass-api.de/api/interpreter", "https://z.overpass-api.de/api/interpreter"):
             try:
-                r = requests.post(url, data={"data": q}, timeout=180)
-                if r.status_code == 200: return r.json()
-            except Exception as e: print("overpass 실패", url, str(e)[:80], flush=True)
-            time.sleep(5)
+                r = requests.post(url, data={"data": q}, headers={"User-Agent": "villa-research/1.0"}, timeout=120)
+                if r.status_code == 200 and r.text.lstrip().startswith("{"): return r.json()
+                print("   overpass", url.split("/")[2], r.status_code, flush=True)
+            except Exception as e: print("   overpass 오류", url.split("/")[2], str(e)[:60], flush=True)
+        time.sleep(15 * (att + 1))
     return None
-bb = "(36.8,126.3,38.3,127.9)"
-js = overpass(f'[out:json][timeout:150];(node["railway"="station"]{bb};node["railway"="halt"]{bb};node["station"="subway"]{bb};);out;')
-stn = pd.DataFrame([(e["lat"], e["lon"]) for e in (js or {}).get("elements", [])], columns=["lat", "lon"]).drop_duplicates()
+els = []
+for (a, b, c, d) in [(36.8, 126.3, 37.3, 127.1), (36.8, 127.1, 37.3, 127.9), (37.3, 126.3, 37.8, 127.1), (37.3, 127.1, 37.8, 127.9), (37.8, 126.3, 38.3, 127.1), (37.8, 127.1, 38.3, 127.9)]:
+    js = overpass(f'[out:json][timeout:90];(node["railway"="station"]({a},{b},{c},{d});node["railway"="halt"]({a},{b},{c},{d}););out;')
+    if js: els += js.get("elements", [])
+    time.sleep(3)
+stn = pd.DataFrame([(e["lat"], e["lon"]) for e in els], columns=["lat", "lon"]).drop_duplicates()
 print(f"전철·철도역 {len(stn):,}곳", flush=True)
 coords = df.loc[df["lat"].notna(), ["lat", "lon"]].round(3).drop_duplicates().reset_index(drop=True)
 if len(stn) > 50:
@@ -56,10 +60,11 @@ for s0 in range(0, len(coords), 100):
         try:
             r = requests.get("https://api.open-meteo.com/v1/elevation", params={"latitude": ",".join(f"{v:.3f}" for v in ch["lat"]), "longitude": ",".join(f"{v:.3f}" for v in ch["lon"])}, timeout=60)
             if r.status_code == 200: elev[s0:s0 + len(ch)] = r.json()["elevation"]; okc += len(ch); break
-            if r.status_code == 429: time.sleep(20)
+            if r.status_code == 429: print('   고도 429 - 대기', flush=True); time.sleep(30)
+            else: print('   고도 응답', r.status_code, r.text[:80], flush=True)
         except Exception as e: time.sleep(3)
     time.sleep(0.6)
-    if s0 % 20000 == 0: print(f"   고도 {s0:,}/{len(coords):,} (성공 {okc:,})", flush=True)
+    if (s0 // 100) % 25 == 0: print(f"   고도 {s0:,}/{len(coords):,} (성공 {okc:,})", flush=True)
 coords["elev"] = elev
 kt_ = cKDTree(np.c_[coords["lat"].values * 111.0, coords["lon"].values * KMc]); _, nb = kt_.query(np.c_[coords["lat"].values * 111.0, coords["lon"].values * KMc], k=25)
 coords["elev_rel"] = coords["elev"] - np.nanmedian(coords["elev"].values[nb], axis=1)   # 주변 25곳(약 300m) 중앙 고도 대비: +면 언덕 위, -면 아래
