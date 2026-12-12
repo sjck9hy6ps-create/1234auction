@@ -44,13 +44,15 @@ df["adj"] = feats(df).values @ CV                      # 그 거래 조건의 �
 pool = df.dropna(subset=["lat", "lon", "by"]).copy()
 KM = 111.0 * np.cos(np.radians(37.5))
 tree = cKDTree(np.c_[pool["lat"].values * 111.0, pool["lon"].values * KM])
-P = {c: pool[c].values for c in ("day", "size", "by", "lp", "adj", "age")}; pbk = pool["bk"].values; pdk = pool["dk"].values
+P = {c: pool[c].values.astype(float) for c in ("day", "size", "by", "lp", "adj", "age")}
 
 test = df[(df["deal_date"] >= TEST_FROM) & df["by"].notna() & df["lat"].notna()].copy()
 if len(test) > MAX_TEST: test = test.sample(MAX_TEST, random_state=7)
 test = test.reset_index(drop=True); N = len(test)
 print(f"시험 거래 {N:,}건", flush=True)
-T = {c: test[c].values for c in ("day", "size", "by", "adj", "age", "price")}; tbk = test["bk"].values; tdk = test["dk"].values
+T = {c: test[c].values.astype(float) for c in ("day", "size", "by", "adj", "age", "price")}
+_cd = pd.factorize(pd.concat([pool["dk"].astype(str), test["dk"].astype(str)], ignore_index=True))[0]; pdk, tdk = _cd[:len(pool)], _cd[len(pool):]
+_cb = pd.factorize(pd.concat([pool["bk"].astype(str), test["bk"].astype(str)], ignore_index=True))[0]; pbk, tbk = _cb[:len(pool)], _cb[len(pool):]
 dist, idx = tree.query(np.c_[test["lat"].values * 111.0, test["lon"].values * KM], k=KNN, workers=-1)
 
 def wq(vals, w, q):
