@@ -1,0 +1,87 @@
+name: 밤 자동 작업 (한 줄 순서)
+
+# 2026-12-12: 전엔 매일 밤 작업 10여 개가 각자 예약 시각을 가졌는데, GitHub가 예약을 몇 시간씩 미루다 보니 12/11 낮에 한꺼번에 시작돼
+# Supabase(Micro)의 CPU·메모리·디스크 한도가 바닥나 데이터베이스가 멈췄음. 이제 한 번 시작해 앞 작업이 끝나야 다음이 시작됨(앞이 실패해도 계속).
+# 무거운 두 작업(공시가격 올리기·전체 지역 웜업)은 매일 필요하지 않아(공시가격은 연 1회 갱신, 웜업은 새 단지 좌표 채우기) 토요일 밤에만 함.
+# 주간 파이프라인(월요일 0시)과는 같은 묶음(db-heavy)이라 동시에 돌지 않고 한쪽이 끝나길 기다림.
+on:
+  schedule:
+    - cron: '0 17 * * *'   # 매일 KST 02:00
+  workflow_dispatch:
+
+concurrency:
+  group: db-heavy
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      weekly: ${{ steps.d.outputs.weekly }}
+    steps:
+      - id: d
+        run: |
+          # 한국 시각 기준 요일(토=6)
+          if [ "$(TZ=Asia/Seoul date +%u)" = "6" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then echo "weekly=true" >> $GITHUB_OUTPUT; else echo "weekly=false" >> $GITHUB_OUTPUT; fi
+  building-bid:
+    name: 1 입찰물건 건축물대장 수집
+    needs: plan
+    uses: ./.github/workflows/collect-building-info.yml
+    secrets: inherit
+  building-hh:
+    name: 2 건물 세대수 갱신
+    needs: building-bid
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/refresh-building-hh.yml
+    secrets: inherit
+  official-price:
+    name: 3 공시가격 올리기(주 1회)
+    needs: [plan, building-hh]
+    if: ${{ !cancelled() && needs.plan.outputs.weekly == 'true' }}
+    uses: ./.github/workflows/publish-apt-official.yml
+    secrets: inherit
+  warmup-locations:
+    name: 4 전체 지역 웜업(주 1회)
+    needs: [plan, official-price]
+    if: ${{ !cancelled() && needs.plan.outputs.weekly == 'true' }}
+    uses: ./.github/workflows/warmup-locations.yml
+    secrets: inherit
+  warmup-leader:
+    name: 5 대장·후발주자 캐시 웜업
+    needs: warmup-locations
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/warmup-leader-follower.yml
+    secrets: inherit
+  newhigh:
+    name: 6 신고가 사전 계산
+    needs: warmup-leader
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/precompute-newhigh.yml
+    secrets: inherit
+  villa-stack:
+    name: 7 빌라 종합 시세
+    needs: newhigh
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/compute-villa-stack.yml
+    secrets: inherit
+  villa-quality:
+    name: 8 빌라 동네 점수
+    needs: villa-stack
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/compute-villa-quality.yml
+    secrets: inherit
+  macro:
+    name: 9 금리·거시 수집
+    needs: villa-quality
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/collect-macro.yml
+    secrets: inherit
+  precompute-board:
+    name: 10 입찰후보 계산 미리 해 두기
+    needs: macro
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/precompute-board.yml
+    secrets: inherit
