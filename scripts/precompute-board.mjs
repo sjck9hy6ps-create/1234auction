@@ -160,9 +160,12 @@ let mine = null;
 try {
   let prevMine = {};   // ⚡ 지금 계산: 물건 값이 그대로인 것은 직전 값을 그대로 씀(지역 자료를 다시 받지 않음)
   if (QUICK) { const { data: pt } = await supabase.from('leader_follower_cache').select('payload').eq('id', 'board|top10|0').maybeSingle(); prevMine = (pt && pt.payload && pt.payload.mine) || {}; }
-  mine = await page.evaluate(async (prev) => {
+  mine = await page.evaluate(async ({ prev, quick }) => {
     const out = {}, byL = {}, start = performance.now();
-    auctionList.filter((a) => !a.isBacktest && (a.propType === 'apt' || a.propType === 'villa') && a.lat && a.lon && (parseFloat(a.actualBid) > 0 || a.isBidTarget))
+    // 입찰후보에 예상매도가가 있는 물건은 화면이 그 값을 그대로 쓰므로 다시 계산하지 않음(2026-12-13: 전 물건 1.7만 건을 다시 계산해 빠른 계산이 20분 넘게 걸림)
+    const inBoard = new Set(bidBoardRows.filter((r) => r.a && r.sale && !r.awaitingDawn).map((r) => String(r.a.id)));
+    const needs = (a) => parseFloat(a.actualBid) > 0 || (a.isBidTarget && !inBoard.has(String(a.id)) && !(villaVeCache[a.id] && villaVeCache[a.id].ve) && (!quick || prev[a.id]));
+    auctionList.filter((a) => !a.isBacktest && (a.propType === 'apt' || a.propType === 'villa') && a.lat && a.lon && needs(a))
       .forEach((a) => { if (prev[a.id] && prev[a.id].sig === auctionWonEstSignature(a)) { out[a.id] = prev[a.id]; return; } const k = bidBoardLawdOf(a); if (k) (byL[k] = byL[k] || []).push(a); });
     for (const k of Object.keys(byL)) {
       if (performance.now() - start > 10 * 60 * 1000) break;
@@ -173,7 +176,7 @@ try {
       if (!had) { delete dataCache[k]; delete rentCacheByLawd[k]; mergedLawdCds.delete(k); const i = lawdCdVisitOrder.indexOf(k); if (i !== -1) lawdCdVisitOrder.splice(i, 1); }
     }
     return out;
-  }, prevMine);
+  }, { prev: prevMine, quick: QUICK });
   console.log(`내 물건 추정치 ${Object.keys(mine).length}건`);
 } catch (e) { console.log('내 물건 추정치 계산 실패(직전 값 유지):', String(e).slice(0, 200)); }
 // ── 추천 TOP 10 순위(2026-11-21, 사용자: 아파트·빌라 순위를 미리 계산해 목록에 바로 표시) - 필터 없는 기본 상태(낙찰 가능성 10% 이상)의 종합 점수 상위 10건을 아파트·빌라 따로 저장
