@@ -1,0 +1,42 @@
+# 빌라 비교 거래 규칙(면적·연식 범위, 환산)의 객관 근거 시험(2026-12-12, 측정 전용). DB를 읽지 않고 보관된 빌라 거래 파일(villa-df)만 씀
+name: Exp villa comp rules
+on:
+  workflow_dispatch:
+    inputs:
+      df_run_id:
+        description: 'Villa df prepare 실행 번호(villa-df 보관 30일)'
+        default: '43536754447'
+concurrency:
+  group: exp-villa-comp-rules
+  cancel-in-progress: false
+jobs:
+  exp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy
+      - uses: actions/download-artifact@v4
+        with:
+          name: villa-df
+          path: input
+          run-id: ${{ inputs.df_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - env:
+          PYTHONUNBUFFERED: '1'
+        run: set -o pipefail; python exp-villa-comp-rules.py | tee comp-rules-log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: villa-comp-rules
+          path: |
+            villa-comp-rules.json
+            comp-rules-log.txt
+          if-no-files-found: ignore
+          retention-days: 30

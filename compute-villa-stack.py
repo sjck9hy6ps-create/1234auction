@@ -374,16 +374,18 @@ def main():
     # ── 입찰 물건 ──
     au = requests.get(f"{SITE}/api/auction?kind=auctions", timeout=300).json()
     today = pd.Timestamp.now(tz="Asia/Seoul").tz_localize(None).normalize()
-    L = []
+    L = []; DROP = {"빌라 아님": 0, "수도권 주소 아님": 0, "동 없음": 0, "면적 15㎡ 미만": 0, "면적 150㎡ 초과": 0, "입찰일 지남": 0}   # 2026-12-12: 값이 안 나가는 물건의 이유를 세어 로그에 남김
     for a in au:
-        if a.get("propType") != "villa": continue
+        if a.get("propType") != "villa": DROP["빌라 아님"] += 1; continue
         reg = trade_region(a.get("addr"))
-        if not reg or not a.get("dong"): continue
+        if not reg: DROP["수도권 주소 아님"] += 1; continue
+        if not a.get("dong"): DROP["동 없음"] += 1; continue
         try: area = float(a.get("pyung") or 0) * 3.305785
         except Exception: area = 0
-        if area < 15 or area > 150: continue
+        if area < 15: DROP["면적 15㎡ 미만"] += 1; continue
+        if area > 150: DROP["면적 150㎡ 초과"] += 1; continue
         bd = pd.to_datetime(a.get("bidDate"), errors="coerce")
-        if pd.notna(bd) and bd < today - pd.Timedelta(days=7): continue
+        if pd.notna(bd) and bd < today - pd.Timedelta(days=7): DROP["입찰일 지남"] += 1; continue
         # 2026-12-12(빌라 신빙성 점검): 입찰이 가까우면(30일 이내) 자료가 '입찰일−30일'까지로 잘려 최근 30일 거래를 못 썼음(시험 구조를 실사용에 그대로 적용한 것).
         # 앱(villaSaleEst)도 같이 바꿈 - 입찰 전 물건은 지금까지의 거래를 다 씀: 시험 구조(거래일−30일)에 맞춰 day = 오늘+30일
         ref = today + pd.Timedelta(days=30)
@@ -408,7 +410,11 @@ def main():
         cb = df.dropna(subset=["sg", "bj", "bun"]).drop_duplicates("bld", keep="last").set_index("bld")[["sg", "bj", "bun", "ji"]]
         for c in ("sg", "bj", "bun", "ji"): Lr[c] = Lr["bld"].map(cb[c])
     Lr.index = np.arange(10_000_000, 10_000_000 + len(Lr)); Lr["floor"] = Lr["floor"]
+    print("종합 평가 대상에서 빠진 물건(이유별):", json.dumps(DROP, ensure_ascii=False), flush=True)
     F = featurize(Lr)
+    _lost = Lr[~Lr.index.isin(F.index)]
+    print(f"비교 기준값(건물→동→시군구)을 못 만들어 빠진 물건 {len(_lost)}건 / {len(Lr)}건", flush=True)
+    if len(_lost): print("  예:", _lost[["region", "dong", "bunji", "size"]].head(8).values.tolist(), "· 동 단위 비교 거래 수 중앙값:", int(_lost.groupby("dk").ngroups), "개 동", flush=True)
     if not SPECIAL: F = augment(F, Lr, POOL)
     F["pt"] = pt.predict(F[COLS_USE]); F["q10"] = mq[0.1].predict(F[COLS_USE]); F["q25"] = mq[0.25].predict(F[COLS_USE])
     if CALIB:
