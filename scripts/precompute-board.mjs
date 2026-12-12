@@ -87,18 +87,20 @@ if (QUICK) {   // 내 자산·세율·모델이 바뀐 행은 판정 단계만 �
   });
   console.log(`판정 단계 다시 계산 ${nf}건`);
 }
+let repMap = {};
 { // 상세 창의 수리비 3단계 비교도 서버에서(2026-12-13) - 입찰일이 남은 아파트
   const rs = await page.evaluate(async () => {
-    const start = performance.now(); let n = 0, t = performance.now();
+    const start = performance.now(), map = {}; let n = 0, t = performance.now();
     for (const r of bidBoardRows) {
       if (r.type !== 'apt' || r.pending || r.skippedPast || !r.dday || r.dday.diffDays < 0) continue;
-      try { if (repairScenarios(r)) n++; } catch (e) {}
+      try { if (repairScenarios(r)) { n++; map[r.a.id] = r._repSc; } } catch (e) {}
       if (performance.now() - start > 15 * 60 * 1000) break;
       if (performance.now() - t > 200) { await new Promise((z) => setTimeout(z, 0)); t = performance.now(); }
     }
-    return n;
+    return { n, map };
   });
-  console.log(`수리비 3단계 비교 ${rs}건`);
+  repMap = rs.map;
+  console.log(`수리비 3단계 비교 ${rs.n}건`);
 }
 const fixed = await page.evaluate(async () => {
   const cache = (await listIdbOp('readonly', function (st) { return st.get(BOARD_CACHE_KEY); })) || {};
@@ -112,6 +114,10 @@ const fixed = await page.evaluate(async () => {
 });
 console.log(`채운 연식 등을 반영해 다시 저장한 물건 ${fixed}건`);
 const cache = await page.evaluate(async () => await listIdbOp('readonly', function (st) { return st.get(BOARD_CACHE_KEY); }));
+{ // 수리비 비교는 브라우저 저장소를 거치지 않고 직접 담음(거치면 앱의 자체 저장에 덮여 0건이 올라갔음)
+  let k = 0; for (const id of Object.keys(repMap)) if (cache && cache[id] && cache[id].row) { cache[id].row._repSc = repMap[id]; k++; }
+  console.log(`수리비 비교 저장본에 담음 ${k}건`);
+}
 // ── 빌라 탭 미리 계산(2026-10-10, 사용자: 빌라 입찰후보 창이 매번 느림 → 실사용 전에 웜업) ──
 let villa = null;
 try {
