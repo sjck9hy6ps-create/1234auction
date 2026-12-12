@@ -54,7 +54,8 @@ if len(stn) > 50:
     ts = cKDTree(np.c_[stn["lat"].values * 111.0, stn["lon"].values * KMc]); dd, _ = ts.query(np.c_[coords["lat"].values * 111.0, coords["lon"].values * KMc]); coords["stn_km"] = dd
 else: coords["stn_km"] = np.nan
 elev = np.full(len(coords), np.nan); okc = 0
-for s0 in range(0, len(coords), 100):
+# 고도는 무료 서버의 하루 한도(좌표 1만 점)에 걸려 3.6만 점을 못 받음(2026-12-13) → 이번 시험은 역 거리만
+for s0 in (range(0, len(coords), 100) if os.environ.get('USE_ELEV') == '1' else []):
     ch = coords.iloc[s0:s0 + 100]
     for _ in range(3):
         try:
