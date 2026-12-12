@@ -13,10 +13,12 @@ function sameSidoAsRegion(regionName, sigunguCd) {
 }
 let geoTrace = 0;
 
-const CASES = [["대구 달서구", "대구광역시 달서구 본리동 300-1"], ["대구 달서구", "달서구 본리동 300-1"], ["대구 달서구", "대구 달서구 본리동 300"], ["부산 부산진구", "부산광역시 부산진구 전포동 323-6"], ["부산 부산진구", "부산진구 전포동 323-6"], ["울산 북구", "울산광역시 북구 명촌동 85"], ["울산 동구", "울산광역시 동구 옥류로 5-1"], ["경기 수원시 팔달구", "경기도 수원시 팔달구 인계동 1"], ["경기 수원시 팔달구", "경기 수원시 팔달구 인계동 1"], ["경기 성남시 분당구", "경기 성남시 분당구 정자동 100"], ["충북 청주시", "충북 청주시 흥덕구 복대동 100"], ["충청북도", "충청북도 청주시 흥덕구 복대동 100"], ["광주 북구", "광주 북구 용봉동 300"], ["광주 북구", "광주광역시 북구 용봉동 300"], ["대전 서구", "대전 서구 둔산동 1000"], ["대전 서구", "대전광역시 서구 둔산동 1000"]];
-for (const [region, q] of CASES) {
-  const r = await kf(`https://dapi.kakao.com/v2/local/search/address.json?query=${encodeURIComponent(q)}`);
-  const doc = r.json?.documents?.[0];
-  console.log(`"${q}" → ${r.status} · ${r.json?.documents?.length ?? 'n/a'}건 ${doc ? '· ' + doc.address_name : ''}`);
-  await new Promise((r) => setTimeout(r, 300));
+const CASES = ["달서구청", "부산진구청", "울산 북구청", "수원시청", "분당구청", "청주시청", "세종시청", "춘천시청", "전주시청", "창원시청", "제주시청", "구미시청", "포항시청", "천안시청", "서울 강남구 역삼동 737", "수원시 팔달구 인계동 1", "달서구 본리동 300-1"];
+for (const q of CASES) {
+  for (const kind of ["keyword", "address"]) {
+    const r = await kf(`https://dapi.kakao.com/v2/local/search/${kind}.json?query=${encodeURIComponent(q)}`);
+    const doc = r.json?.documents?.[0];
+    console.log(`[${kind}] "${q}" → ${r.status} · ${r.json?.documents?.length ?? 'n/a'}건 ${doc ? '· ' + (doc.address_name || '') + ' | ' + (doc.road_address_name || doc.road_address?.address_name || '') : ''}`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
 }
