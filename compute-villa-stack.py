@@ -2,7 +2,7 @@
 🏘️ 수도권 빌라 종합 평가 값 계산 (2026-11-07, 사용자: 기준·상수 대신 여러 조건을 종합해 가장 좋은 값을 - 교차 시간 검증 3구간 모두 기존보다 정확)
 검증(backtest-villa-stack-cv.py): 점 오차 12.9→11.1%, ±10% 이내 41→46%, 같은 포함률에서 하위 25% 여유폭 10.4→9.4%(3구간 모두).
 여기서는 거래 2023~ 전체로 모델(점 보정·하위 10/25% 분위)을 학습하고, 입찰 예정 수도권 빌라 물건마다 같은 특성(건물·동·시군구 추정, 근거 건수, 마지막 거래 경과일, 가격 흩어짐, 층, 연식, 승강기, 세대수)을 만들어
-예상매도가(est)와 하위 25%·10% 값을 구해 signal|__villa_stack__에 저장(서버 mode=villaStack). 앱이 건물 거래 3건 미만 단계에서 이 값을 씀(건물 3건 이상은 기존 그대로 - 검증에서 이득 없음).
+예상매도가(est)와 하위 25%·10% 값을 구해 signal|__villa_stack__에 저장(서버 mode=villaStack). 앱이 이 값을 예상매도가로 씀(지하·반지하 제외). 2026-12-12 확인: 처음엔 건물 3건 미만만 보냈으나 지금은 건물 거래가 많은 물건에도 값이 들어감. 기준일은 오늘+30일(최근 거래를 모두 사용).
 """
 import os, json, importlib.util
 from datetime import datetime, timezone, timedelta
@@ -384,8 +384,9 @@ def main():
         if area < 15 or area > 150: continue
         bd = pd.to_datetime(a.get("bidDate"), errors="coerce")
         if pd.notna(bd) and bd < today - pd.Timedelta(days=7): continue
-        # 앱과 같은 기준일: 자료는 min(오늘, 입찰일−30일)까지 → 시험 구조(거래일−30일)에 맞춰 day = min(입찰일, 오늘+30일)
-        ref = min(bd, today + pd.Timedelta(days=30)) if pd.notna(bd) else today + pd.Timedelta(days=30)
+        # 2026-12-12(빌라 신빙성 점검): 입찰이 가까우면(30일 이내) 자료가 '입찰일−30일'까지로 잘려 최근 30일 거래를 못 썼음(시험 구조를 실사용에 그대로 적용한 것).
+        # 앱(villaSaleEst)도 같이 바꿈 - 입찰 전 물건은 지금까지의 거래를 다 씀: 시험 구조(거래일−30일)에 맞춰 day = 오늘+30일
+        ref = today + pd.Timedelta(days=30)
         bunji = str(a.get("bunji") or "")
         try: fl = float(a.get("floor"))
         except Exception: fl = np.nan
