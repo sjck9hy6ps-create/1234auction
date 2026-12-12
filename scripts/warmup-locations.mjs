@@ -110,6 +110,7 @@ async function kakaoFetch(url) {
       stopForQuota('일일 호출 할당량 초과 (code -10)');
       return null;
     }
+    if (debugLogCount < 5) { debugLogCount++; console.error(`❌ 카카오 400 응답(할당량 아님) - ${url.slice(0, 160)} / 본문: ${JSON.stringify(body).slice(0, 200)}`); }
     return null;
   }
   consecutive429 = 0;
@@ -496,7 +497,7 @@ async function main() {
   let success = 0, fail = 0;
   await processQueue(coordTargets, async ([cacheKey, row, type]) => {
     const coord = await geocodeComplex(row, type);
-    if (!coord) { fail++; return; }
+    if (!coord) { fail++; if (fail <= 8) console.log(`   ↳ 좌표 못 찾음 예시: ${JSON.stringify(buildCandidates(row, type))}`); return; }
     const region = coord.region || await kakaoCoordToRegionCode(coord.lat, coord.lon);
     await saveCoord(cacheKey, coord.lat, coord.lon, region?.sigunguCd, region?.bjdongCd);
     success++;
