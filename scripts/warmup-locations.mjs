@@ -469,6 +469,7 @@ async function recheckCoords() {
     const reg = nc.region || await kakaoCoordToRegionCode(nc.lat, nc.lon);
     cnt.교체++; list.push({ key: c.cache_key, lat: c.lat, lon: c.lon, act: '교체', label, m: Math.round(meters(c, nc)), via: nc.via, place: nc.place, to: { lat: nc.lat, lon: nc.lon, sgg: reg && reg.sigunguCd, bjd: reg && reg.bjdongCd } });
   }, CONCURRENCY);
+  if (quotaExhausted) { console.error('🛑 카카오 호출 한도 소진 - 못 찾은 것이 삭제 후보로 잘못 잡힐 수 있어 목록을 저장하지 않아요'); process.exit(1); }
   console.log('📋 점검 결과', JSON.stringify(cnt));
   list.forEach((it) => console.log(`📋 ${it.act} | ${it.label}${it.act === '교체' ? ` | ${it.m}m 이동 → ${it.via}${it.place ? ' ' + it.place : ''}` : ''}`));
   await supabase.from('leader_follower_cache').upsert({ id: RECHECK_ROW, payload: { list, cnt, at: new Date().toISOString() }, fetched_at: new Date().toISOString() }, { onConflict: 'id' });

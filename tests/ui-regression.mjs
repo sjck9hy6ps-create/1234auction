@@ -84,6 +84,19 @@ try {
   });
   ok('모바일에서 설명 버튼이 저장·취소 줄과 겹치지 않음', ov.skip || !ov.hit, JSON.stringify(ov));
 } catch (e) { ok('화면 시험 진행 중 예외 없음', false, e.message); }
+// 2026-12-13: 빌라 탭은 새벽 저장분만 보여 주고 기기에서 지역 자료를 받아 계산하지 않아야 함(여러 번 재발 - 저장분과 값이 조금 달라지면 기기 계산으로 넘어가던 것)
+try {
+  const dc = await page.evaluate(() => {
+    window.__villaSrvOk = true; villaRestoreState = 2;
+    const r = { id: 't-calc', a: { id: 't-calc', addr: '경기 파주시 아동동 357-7', dong: '아동동', bunji: '357-7', pyung: 15, bidDate: '2099-01-01', buildYear: 2015 } };
+    const out = { fresh: villaNeedCalc(r) };
+    villaVeCache[r.id] = { sig: ['v1', 'old-stack'].concat(villaVeSig(r.a).split('|').slice(2)).join('|'), ve: { est: 1 } };
+    out.stale = villaNeedCalc(r); out.kept = villaVeOk(villaVeCache[r.id], r.a); delete villaVeCache[r.id];
+    return out;
+  });
+  ok('빌라: 저장분이 없는 물건을 기기에서 계산하지 않음', dc.fresh === false, JSON.stringify(dc));
+  ok('빌라: 계산 버전·종합 시세 값만 달라진 저장분은 그대로 사용', dc.stale === false && dc.kept === true, JSON.stringify(dc));
+} catch (e) { ok('빌라 저장분 사용 시험 진행 중 예외 없음', false, e.message); }
 ok('화면 시험 중 스크립트 오류 없음', errors.length === 0, errors.slice(0, 3).join(' | '));
 await browser.close(); server.close();
 const failed = R.filter((r) => !r.pass);
