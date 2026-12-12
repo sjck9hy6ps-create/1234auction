@@ -5306,7 +5306,8 @@ async function villaFetchServerCalc() { // 서버가 미리 계산해 둔 빌라
         var withT = function(p, ms) { return Promise.race([p, new Promise(function(_, rej) { setTimeout(function() { rej(new Error('시간 초과')); }, ms); })]); };
         /* 2026-11-10: 서버가 응답을 최대 1시간 이전 값으로 캐시해 사전 계산 직후에도 옛 저장본을 받았음 - 저장 시각 확인(meta)은 서버에서 캐시를 짧게(60초) 두고, 묶음 주소엔 저장 시각(v)을 넣어 저장본마다 주소를 고정 */
         var meta = await withT(bdFetch('/api/data-coverage?mode=boardCacheMeta&kind=villa').then(function(r) { return r.json(); }), 8000);
-        if (!meta || !meta.n || !meta.at || Date.now() - meta.at > 9 * 24 * 3600 * 1000) return null;
+        if (!meta || !meta.n || !meta.at) return null;
+        if (Date.now() - meta.at > 9 * 24 * 3600 * 1000) { if (deviceCalcOn()) return null; window.__srvStale = meta.at; }   // 화면: 이번 주 계산이 없으면 직전 완성본 + 날짜 경고
         var parts = await withT(Promise.all(Array.from({ length: meta.n }, function(_, i) { return bdFetch('/api/data-coverage?mode=boardCacheChunk&kind=villa&i=' + i + '&v=' + meta.at).then(function(r) { return r.json(); }); })), 45000);
         var d = { ve: {}, liq: {}, hs: {}, ev: {}, rc: {} };
         parts.forEach(function(p) { ['ve', 'liq', 'hs', 'ev', 'rc'].forEach(function(k) { Object.assign(d[k], (p && p[k]) || {}); }); });
@@ -5355,18 +5356,14 @@ function villaStackSig(a) { var sk = villaStack && villaStack.rows && a.id != nu
    저장분을 그대로 씀 - 대장 반영은 다음 새벽 계산에서(모든 계산은 새벽에). 사전 계산(window.__forceLiq)에선 엄격하게 비교 */
 function villaVeOk(c, a) {
     if (!c) return false; var cur = villaVeSig(a); if (c.sig === cur) return true;
-    if (!window.__villaSrvOk || window.__forceLiq) return false;
-    var x = String(c.sig).split('|'), y = cur.split('|'); if (x.length !== y.length) return false;
-    // 2026-12-13: 맨 앞 두 칸(계산 버전·서버 종합 시세 값)은 비교 제외 - 새벽 사전 계산 뒤에 종합 시세만 새로 나오면(12/11 실제 발생: 사전 계산 취소) 기기가 지역 자료를 받아 다시 계산했음.
-    // 저장분을 그대로 보여 주고 새 값은 다음 새벽 계산에서 반영. 마지막 칸(대장 연식)은 서버 쪽이 빈 칸이면 같은 것으로 봄. 물건 입력(평형·주소·입찰일 등)이 다르면 다름
-    for (var i = 2; i < x.length - 1; i++) if (x[i] !== y[i]) return false; return x[x.length - 1] === '' || x[x.length - 1] === y[y.length - 1];
+    if (deviceCalcOn()) return false;
+    // 화면: 물건 입력값(평형·주소·동·번지·입찰일 = 3~7번째 칸)만 같으면 저장 결과를 그대로 씀
+    return String(c.sig).split('|').slice(2, 7).join('|') === cur.split('|').slice(2, 7).join('|');
 }
-/* 빌라 탭에서 이 기기가 지역 자료를 받아 계산해도 되는가(2026-12-13 사용자: 며칠째 지적 - 앱은 직접 계산하지 않는다). 사전 계산·🔄 다시 계산이 아니면, 저장분을 받은 뒤(또는 못 받았어도)
-   '이 기기에서 방금 고친 물건'(이미 결과가 있던 물건의 입력이 바뀜)만 계산. 새 물건·저장분 없는 물건은 월요일 새벽 대기 */
-function villaDeviceCalcOff() { return !window.__forceLiq && !window.__rcForce && !window.__fsrForce && villaRestoreState === 2; }
+function villaEvInput(sg) { var p = String(sg).split('|'); return [6, 7, 8, 10, 11].map(function(i) { return p[i]; }).concat(p.slice(13, -2)).join('|'); }   // 저장 판정 지문에서 물건 입력값만
 function villaNeedCalc(r) {
+    if (!deviceCalcOn()) return false;
     var c = villaVeCache[r.id], k = bidBoardLawdOf(r.a);
-    if (villaDeviceCalcOff()) return !villaVeOk(c, r.a) && !!(r._vev && !r._vev.dawnWait && !r._vev.preSrv && !r._vev.pending);
     return !villaVeOk(c, r.a) || (window.__rcForce && !villaRcFresh[r.id]) || (k && !villaLiqCache[r.id] && !villaPts[k]);
 }
 function villaVeSig(a) { return ['v10', villaStackSig(a), a.pyung, a.addr, a.dong, a.bunji, a.bidDate, a.buildYear || '', a.estBuildYear || '', a.buildYear || a.estBuildYear ? '' : (villaHsYear(a) || '')].join('|'); }
@@ -5427,6 +5424,13 @@ function villaEval(row) {
     var vc = villaVeCache[row.id], vcOk = villaVeOk(vc, row.a);
     var lq = villaLiqFinal ? villaLiqCache[row.id] : null;
     var sig = ['m12', vcOk ? 1 : 0, lq ? 1 + lq.r500.a6 : 0, lq && lq.sp != null ? (lq.sp >= VILLA_SPREAD_MAX ? 2 : 1) : 0, t ? 1 : 0, villaWinModel ? 1 : 0, row.minBid, row.a.floor, row.a.pyung, row.a.buildYear || '', row.a.bidDate || '', row.a.appraisal || '', st.loading ? 1 : 0, (row.a.listingParse && row.a.listingParse.at) || '', (row.a.listingParse && row.a.listingParse.n) || 0, row.a.repair || '', row.a.assumedDeposit || '', row.a.assumedFixed || '', row.a.assumedPrior || '', row.a.rights ? (row.a.rights.pastedAt || 1) + ':' + (row.a.rights.editedAt || 0) : '', row.a.unpaidMgmtFee || '', row.a.etc || '', 'fx3wa', villaStack ? villaStack.generatedAt : ''].join('|');
+    if (!deviceCalcOn()) {   // 화면: 저장 판정 그대로, 없거나 입력값이 다르면 새벽 대기
+        if (villaRestoreState < 2) return { sig: 'pending', pending: true, t: t, liq: lq, ve: null, mp: null, wb: null, pn: null, visit: { go: false, why: '저장 계산 불러오는 중' } };
+        var cu = villaEvInput(sig), lqs = villaLiqCache[row.id] || null, sv = villaEvPend[row.id] || (row._vev && row._vev.fromSrv ? row._vev.src : null);
+        if (row._vev && row._vev.src && row._vev.src === sv && row._vev.cu === cu) return row._vev;
+        if (sv && villaEvInput(sv.sig) === cu) { try { row.rightsStop = rightsStopFor(row.a); } catch (e) {} row._vev = Object.assign({}, sv, { t: t, liq: lqs, fromSrv: true, src: sv, cu: cu }); return row._vev; }
+        row._vev = null; return { sig: 'dawnwait', pending: false, dawnWait: true, t: t, liq: lqs, ve: null, mp: null, wb: null, pn: null, visit: { go: false, why: DAWN_WAIT_TEXT } };
+    }
     if (row._vev && row._vev.sig === sig) return row._vev;
     /* 2026-12-06(사용자: 빌라 탭 새로 계산 중이 계속 나옴 - 근본 원인): 서버 저장분을 그대로 쓴 판정(fromSrv)은 앱 쪽 상태(건축물대장 연식을 받았는지·받는 중인지·대장 조회가 끝나는 순서)가 바뀔 때마다
        식별값이 달라져 앱이 다시 계산했음 → 그 칸들만 다르면 서버 저장분을 그대로 유지(대장 반영은 다음 새벽 계산) */
@@ -5446,9 +5450,6 @@ function villaEval(row) {
         if (!okE && !window.__forceLiq) { var ra = String(pe0.sig).split('|'), rb = String(sig).split('|'); if (ra.length === rb.length && ra.length > 13) { [4, 12].forEach(function(k) { ra[k] = rb[k] = '*'; }); ra[ra.length - 1] = rb[rb.length - 1] = '*'; if (ra.join('|') === rb.join('|')) okE = true; } }
         if (okE) { delete villaEvPend[row.id]; var re0 = Object.assign({}, pe0, { sig: sig, t: t, liq: lq, fromSrv: true }); row._vev = re0; return re0; }
     }
-    /* 2026-12-06(사용자 결정: 모든 계산은 월요일 새벽에 한 번만): 서버 저장분을 받은 상태에서, 서버 계산 뒤에 올라오거나 입력이 바뀐 빌라는 앱이 직접 계산하지 않고 '월요일 새벽 계산 대기'로 둠.
-       이 기기에서 이미 계산돼 있던 물건(사용자가 방금 고친 경우)과 사전 계산(window.__forceLiq)은 그대로 계산 */
-    if (villaDeviceCalcOff() && (!row._vev || row._vev.dawnWait || row._vev.preSrv)) return { sig: 'dawnwait', pending: false, dawnWait: true, t: t, liq: lq, ve: null, mp: null, wb: null, pn: null, visit: { go: false, why: '월요일 새벽 계산 뒤에 표시돼요' } };
     if (window.__villaEvDeadline && performance.now() > window.__villaEvDeadline) return { sig: 'pending', pending: true, t: t, liq: lq, ve: null, mp: null, wb: null, pn: null, visit: { go: false, why: '계산 중' } }; // 한 번에 몰아 계산해 화면이 멈추지 않게 14ms씩 나눔
     delete villaEvPend[row.id];
     var ev = { sig: sig, t: t, liq: lq, ve: null, mp: null, wb: null, pn: null, visit: { go: false, why: '' } };
@@ -5586,7 +5587,7 @@ function buildingDetailHtml(row, st) {
     var a = row.a;
         var info = st.info, t = info && info.title, chk = st.chk, f = function(v, u) { return v == null || v === '' ? '-' : v + (u || ''); };
         var h = (!t ? '<div class="dr-warn" style="margin-bottom:6px;">건축물대장을 못 찾았어요. 도로명 주소(예: 문학길 102-2)를 넣으면 찾아 연식·승강기를 채워요 <input id="bld-road-input" style="width:60%;font-size:12px;" placeholder="인천 미추홀구 문학길 102-2"> <button id="bld-road-btn" class="modal-btn btn-gray" onclick="bldgFindByRoad(\'' + String(row.id).replace(/'/g, "\\'") + '\')">찾기</button></div>' : '') + (a.bldgMethod ? '<div class="dr-sub">대장 찾은 방법: ' + ({ 'road-lot': '도로명 → 대표 지번', 'near-lot': '같은 본번의 인접 부번', 'road-scan': '법정동 전체 도로명 검색(최후 수단)' }[a.bldgMethod] || a.bldgMethod) + '</div>' : '') + (bldUseWarn(t) ? '<div class="dr-warn" style="margin-bottom:6px;">⚠️ ' + bbEsc(bldUseWarn(t)) + (a.bldgBunji ? '' : '') + '</div>' : '') + (a.bldgBunji ? '<div class="dr-sub">대장 번지: ' + bbEsc(a.bldgBunji) + ' (경매 주소 번지 ' + bbEsc(a.bunji || '') + ' → 도로명 주소로 찾은 대표 번지)</div>' : '') + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' + hsPill(chk.verdict, st.quota) + '<span class="bb-sub">' + bbEsc(a.addr || '') + (a.floor ? ' · ' + a.floor + '층' : '') + (a.pyung ? ' · ' + a.pyung + '평' : '') + '</span></div>';
-        var ve = null, vc0 = villaVeCache[row.id]; if (vc0 && vc0.ve) ve = vc0.ve; else { try { ve = villaSaleEst(a); } catch (e) {} } // 저장된 계산 우선(지역 자료가 내려가 있어도 바로)
+        var ve = null, vc0 = villaVeCache[row.id]; if (vc0 && vc0.ve) ve = vc0.ve; else if (deviceCalcOn()) { try { ve = villaSaleEst(a); } catch (e) {} } // 저장된 계산 우선(지역 자료가 내려가 있어도 바로)
         if (ve) h += '<div style="margin-top:8px;background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:6px 10px;"><b>예상매도가(참고)</b> ' + toEok(String(ve.est)) + ' <span class="bb-sub" style="display:inline;">실제 10~90% 범위 ' + toEok(String(ve.lo)) + ' ~ ' + toEok(String(ve.hi)) + '</span><div class="bb-sub">근거: ' + ve.lvl + '(' + (ve.n1 || ve.n2) + '건) · 같은 방식 백테스트 보통 오차 약 ' + ve.errPct + '% (아파트는 4~5%) - 빌라는 호별 차이가 커서 현장 확인 값으로 다시 판단하세요</div></div>';
         if (ve) { var vp = villaMarginPlan(row, ve, t); if (vp) h += '<div style="margin-top:6px;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:8px;padding:6px 10px;"><b>필요 마진 ' + toEok(String(vp.margin)) + '</b>' + (vp.floorMin ? ' (빌라 최소 2,000만)' : ' (예상매도가의 ' + vp.buf + '%)') + (vp.bid ? ' → <b style="color:' + (vp.feasible ? '#15803d' : '#b91c1c') + ';">' + (vp.feasible ? '입찰 상한 ' + toEok(String(vp.bid)) : '최저가로도 마진 부족') + '</b>' : '') + '<div class="bb-sub">' + (vp.age != null ? '연식 ' + vp.age + '년(구축일수록 여유를 더 둠)' : '연식을 몰라 20~30년으로 가정') + (vp.elv != null ? ' · 승강기 ' + (vp.elv > 0 ? '있음(오차 작음)' : '없음(오차 큼)') : '') + ' · 근거 ' + ve.lvl + (ve.stack ? '. 🧮 종합 평가 적용: 건물·동·시군구 시세와 층·연식·승강기·거래 흩어짐을 함께 보고 계산한 값이에요(기존 방식 ' + toEok(String(ve.estApp)) + '). 여유는 이 물건이 크게 빗나갈 경우(하위 10%)의 절반.' : '. 빌라는 예상 오차가 아파트의 약 3배라 마진 기준을 높였어요.') + '</div></div>'; }
 
@@ -21249,7 +21250,23 @@ function withLawdOnly(a, fn) {
     try { return fn(); }
     finally { allAptList = sv.a; allRentList = sv.r; aptIndexByDongBunji = sv.i1; aptIndexByName = sv.i2; aptIndexByDong = sv.i3; lawdPinned = sv.p; }
 }
-function computeBidBoardRow(a) { return withLawdOnly(a, function() { return computeBidBoardRowRaw(a); }); }
+/* ═══ 계산은 새벽 서버에서만, 사용자 화면은 보여 주기 전용 (2026-12-13 사용자 승인: 근본 원인 제거) ═══
+   전에는 기기와 서버가 같은 계산 코드를 갖고, 기기가 '저장본이 아직 맞는지'(모델·시세 시각 등 재료 비교) 판단해 다시 계산했음 → 재료가 하나만 어긋나도 재계산이 반복.
+   이제 사용자 브라우저는 저장 결과를 그대로 보여 줌. 저장 결과가 없거나 '이 물건에 직접 넣은 값'이 저장 때와 다르면 월요일 새벽 계산 대기.
+   계산하는 곳: 사전 계산·검증 스크립트(자동화 브라우저: navigator.webdriver / __forceLiq). __viewerOnly는 자동 시험에서 사용자 화면을 흉내낼 때 */
+function deviceCalcOn() { return !window.__viewerOnly && (!!window.__forceLiq || !!navigator.webdriver); }
+var DAWN_WAIT_TEXT = '월요일 새벽 계산 뒤에 표시돼요';
+/* 저장 지문에서 '물건 입력값'만 남김: 계산 버전(0)·좌표(1,2)·자동으로 채운 연식(12)·낙찰결과 기록(22)·입찰일 지남(P/F)·규제지역 표시는 비교하지 않음 */
+function boardInputKey(sig) { return String(sig).split('|').filter(function(v, i) { return !(i === 0 || i === 1 || i === 2 || i === 12 || i === 22 || v === 'P' || v === 'F' || v === 'R' || v === 'E0v2'); }).join('|'); }
+function boardWaitRow(a) {
+    return { id: a.id, a: a, pending: false, awaitingDawn: true, region: bidBoardRegionLabel(a.addr), name: cleanField(a.name) || cleanField(a.addr) || '', dday: a.bidDate ? calcAuctionDday(a.bidDate) : null, verdict: 'nodata', reasons: [DAWN_WAIT_TEXT], warns: [] };
+}
+function boardRowFromSaved(c, a) { return Object.assign({}, c.row, { a: a, dday: a.bidDate ? calcAuctionDday(a.bidDate) : null, fromCache: c.at, stale: false, inputKey: boardInputKey(boardBaseSig(a)) }); }
+function savedBoardRow(a) {
+    var c = (window.__srvBoardById && window.__srvBoardById[a.id]) || (window.__boardSaved && window.__boardSaved[a.id]);
+    return c && c.row && boardInputKey(c.sig) === boardInputKey(boardBaseSig(a)) ? boardRowFromSaved(c, a) : boardWaitRow(a);
+}
+function computeBidBoardRow(a) { if (!deviceCalcOn()) return savedBoardRow(a); return withLawdOnly(a, function() { return computeBidBoardRowRaw(a); }); }
 function getAuctionWonEstimates(a, budgeted) { return withLawdOnly(a, function() { return getAuctionWonEstimatesRaw(a, budgeted); }); }
 function aptRuleSale(a) {
     if (!a || a.propType !== 'apt') return null;
@@ -22688,6 +22705,7 @@ function srvAssetsSame() {
 }
 var _fsrBusy = false, _fsrAgain = false;
 function finalizeStaleRows(cb) {
+    if (!deviceCalcOn()) { if (cb) cb(); if (_mkRedrawAfterFsr) { _mkRedrawAfterFsr = false; try { renderAuctionMarkers(); } catch (e) {} } return; }
     /* 2026-12-12(사용자: 입찰후보 탭에서 '새 기준으로 다시 판정하는 중' 계산이 자꾸 반복됨 - 계산은 월요일 새벽 한 번만): 서버가 미리 계산해 둔 행(내 자산·세금까지 새벽에 반영)을 받았으면 앱은 다시 판정하지 않음.
        예외: 이 기기에서 내 자산을 방금 고쳤을 때, 🔄 다시 계산을 눌렀을 때만 */
     if (window.__srvMergedOk && !window.__assetsEditedHere && !window.__fsrForce && srvAssetsSame()) { if (cb) cb(); if (_mkRedrawAfterFsr) { _mkRedrawAfterFsr = false; try { renderAuctionMarkers(); } catch (e) {} } return; }
@@ -22749,7 +22767,8 @@ async function boardInputsReady(ms) { // 내 자산·낙찰가 모델이 도착�
     try { loadLiqCurve(); } catch (e) {}
     var t = Date.now(); while (Date.now() - t < ms && (!winbidModel || !myAssets.loaded || !liqCurve || !SALE_RULE_PARAMS.gen)) await new Promise(function(r) { setTimeout(r, 50); });
 }
-function finalizeBidBoardRow(row) {
+function finalizeBidBoardRow(row, whatIf) {
+    if (!whatIf && !deviceCalcOn()) return (row.a && row.inputKey && row.inputKey !== boardInputKey(boardBaseSig(row.a))) ? boardWaitRow(row.a) : row;
     var a = row.a, type = row.type, minBid = row.minBid, pyung = row.pyung;
     if (/주\s*건축물/.test(row.name || '')) row.name = cleanBldgName(row.name) || buildingNameFromAddr(a.addr, a.dong) || ((a.dong || '') + ' ' + (a.bunji || '')).trim() || row.name; // 저장된 계산에 남은 옛 이름 정리
     row.reasons = []; row.warns = []; if (row.villaAsApt) row.warns.push('ℹ️ 법원은 아파트로 표시했지만 같은 번지 실거래는 연립·다세대로 신고된 건물이에요 - 그 거래로 시세를 잡았어요'); row.nextFail = null; row.overshoot = false; row.bulk = false; row.sweet = false; row.volDown = false; row.sturdy = false; row.hardHold = false; row.recBidRaw = null; row.recCapped = null; row.safetyExtra = null; row.safetyPct = null;
@@ -23068,7 +23087,7 @@ function getBidVerdictForMarker(a) {
     }
     var row = null;
     try { row = computeBidBoardRow(a); } catch (e) { row = null; }
-    bidVerdictCache[a.id] = { sig: sig, row: row };
+    if (!(row && row.awaitingDawn)) bidVerdictCache[a.id] = { sig: sig, row: row };   // 대기 행은 기억하지 않음(저장 결과가 뒤늦게 도착하면 바로 반영)
     return row;
 }
 function bidVerdictKey(a) {
@@ -23161,6 +23180,7 @@ async function refreshBidBoard() {
     // 지역 자료를 다시 불러오지 않고 그대로 씀(세금·마진 단계만 지금 내 자산 기준으로 다시). 🔄 다시 계산을 누르면 전부 새로.
     var boardCache = bidBoardState.forceFresh ? {} : ((await listIdbOp('readonly', function(st) { return st.get(BOARD_CACHE_KEY); })) || {});
     // 매일 새벽 가상 브라우저가 미리 계산해 서버에 올려 둔 결과를 받아 합침(2026-10-10) - 처음 열 때 지역 수백 곳을 받아 계산하던 걸 건너뜀(실패해도 예전처럼 직접 계산)
+    if (!deviceCalcOn()) bidBoardState.forceFresh = false;   // '다시 계산' = 저장 결과 다시 받기
     var useSrv = !bidBoardState.forceFresh;
     if (useSrv) boardCache = await mergeServerBoardCache(boardCache, true); // 임장 후보 묶음만 먼저(2026-10-21) - 나머지는 아래에서 이어 받음
     bidBoardState.forceFresh = false;
@@ -23178,6 +23198,7 @@ async function refreshBidBoard() {
         var wa = work[wi];
         var c = boardCache[wa.id];
         if (!c || !c.row) continue;
+        if (!deviceCalcOn()) { if (boardInputKey(c.sig) === boardInputKey(boardBaseSig(wa))) reused[wa.id] = boardRowFromSaved(c, wa); continue; }   // 저장 결과 그대로
         if (!wbBaseRuleOk(c.row)) continue;   // 옛 시세 규칙으로 저장된 행은 다시 계산(위 wbBaseRuleOk 설명)
         var fresh = (c.sig === boardBaseSig(wa) || c.sig === boardBaseSig(wa, true)) && nowMs - c.at <= (c.srv ? BOARD_SRV_MAX_AGE : BOARD_CACHE_MAX_AGE);
         try {
@@ -23201,6 +23222,7 @@ async function refreshBidBoard() {
         setTimeout(function() { try { finalizeStaleRows(); } catch (e) {} }, 0); // 지문이 다른 저장본은 뒤에서 나눠 다시 계산
     }
     };
+    window.__boardSaved = boardCache;
     await reuseStep();
     if (useSrv) { boardCache = await mergeServerBoardCache(boardCache); await reuseStep(); } // 나머지 묶음까지 받은 뒤 아직 못 쓴 물건 재사용
     /* 2026-12-06(사용자 결정: 모든 계산은 월요일 새벽에 한 번만) - 서버 미리 계산에 없거나 입력값이 달라진 물건(주말에 올린 CSV 등)은 앱이 지역 자료를 받아 직접 계산하지 않고
@@ -23208,7 +23230,7 @@ async function refreshBidBoard() {
     var dawnWaitN = 0;
     if (useSrv && window.__srvMergedOk && work.length) {
         var dwWait = {}, dwKeep = [];
-        work.forEach(function(a) { var pv = rowsById[a.id]; var mine = pv && !pv.pending && !pv.awaitingDawn && !pv.skippedPast && !bidBoardState.updated[a.id]; if (mine) dwKeep.push(a); else dwWait[a.id] = true; });
+        work.forEach(function(a) { var pv = rowsById[a.id]; var mine = deviceCalcOn() && pv && !pv.pending && !pv.awaitingDawn && !pv.skippedPast && !bidBoardState.updated[a.id]; if (mine) dwKeep.push(a); else dwWait[a.id] = true; });
         dawnWaitN = Object.keys(dwWait).length;
         if (dawnWaitN) {
             bidBoardRows = bidBoardRows.map(function(r) { return dwWait[r.id] ? Object.assign({}, r, { pending: false, awaitingDawn: true, verdict: 'nodata', reasons: ['월요일 새벽 계산 뒤에 표시돼요'], warns: [] }) : r; });
@@ -23293,7 +23315,7 @@ async function refreshBidBoard() {
     // 지도에서 보던 지역이 목록에서 빠졌으면 되살림
     var didCompute = order.length > 0;
     if (keepLawd && dataCache[keepLawd]) { mergedLawdCds.add(keepLawd); touchLawdCd(keepLawd); } else if (didCompute) rebuildMergedLists(); // 새로 계산한 게 없으면 지도 자료를 다시 합치지 않음(왕복할 때마다 멈추던 원인 후보, 2026-10-21)
-    setBidBoardProgress(window.__srvStale ? srvStaleNote() : srvDown ? '저장된 계산을 가져오지 못했어요(서버 점검 중일 수 있어요). 잠시 뒤 다시 열어 주세요 · 🔄 다시 계산을 누르면 이 기기에서 직접 계산해요' : dawnWaitN ? '새로 올라오거나 바뀐 물건 ' + dawnWaitN + '건은 월요일 새벽 계산 뒤에 표시돼요' : '');
+    setBidBoardProgress(window.__srvStale ? srvStaleNote() : srvDown ? '저장된 계산을 가져오지 못했어요(서버 점검 중일 수 있어요). 잠시 뒤 다시 열어 주세요' : dawnWaitN ? '새로 올라오거나 바뀐 물건 ' + dawnWaitN + '건은 월요일 새벽 계산 뒤에 표시돼요' : '');
     setTimeout(prefetchCandidateRegions, 4000); // 상세 창을 열 때 기다리지 않게 후보 지역 실거래가를 한가할 때 미리 받아 둠(2026-10-21)
     setTimeout(fillHouseholdsInBackground, 2000); // 회전율용 세대수를 뒤에서 천천히 채움
     // 계산 결과 저장(다음에 열 때 바로 보이게) - 등록에서 빠진 물건은 지움
@@ -23390,7 +23412,7 @@ async function mergeServerBoardCache(local, onlyFirst) {
         if (!parts) return local;
         window.__srvMergedOk = true;   // 서버가 미리 계산해 둔 저장분을 받았음(받지 못하면 예전처럼 직접 계산)
         var merged = 0;
-        parts.forEach(function(p) { Object.keys((p && p.items) || {}).forEach(function(id) { var sv = p.items[id], lc = local[id]; if (!lc || !lc.row || (sv.at || 0) > (lc.at || 0) || (!wbBaseRuleOk(lc.row) && wbBaseRuleOk(sv.row))) { local[id] = sv; merged++; } }); });
+        parts.forEach(function(p) { Object.keys((p && p.items) || {}).forEach(function(id) { var sv = p.items[id], lc = local[id]; if (!deviceCalcOn() || !lc || !lc.row || (sv.at || 0) > (lc.at || 0) || (!wbBaseRuleOk(lc.row) && wbBaseRuleOk(sv.row))) { local[id] = sv; merged++; } }); });
         console.log('미리 계산된 입찰후보 ' + merged + '건 받음');
     } catch (e) { console.warn('미리 계산 결과 못 받음(직접 계산):', e && e.message); }
     return local;
@@ -23449,7 +23471,7 @@ function boardRowForCache(r) {
     Object.keys(r).forEach(function(k) { if (k !== 'a' && k !== 'dday' && k !== '_pickCache' && k !== '_pickSig' && k !== '_crowd' && k !== '_crowdGen') o[k] = r[k]; });
     try { return JSON.parse(JSON.stringify(o)); } catch (e) { return null; }
 }
-function forceRefreshBidBoard() { window.__fsrForce = true; bidBoardState.forceFresh = true; bidBoardRows = []; refreshBidBoard(); }
+function forceRefreshBidBoard() { if (!deviceCalcOn()) window.__srvBoardP = null; window.__fsrForce = true; bidBoardState.forceFresh = true; bidBoardRows = []; refreshBidBoard(); }
 function setBidBoardProgress(t) {
     var p = document.getElementById('bb-progress');
     if (p) { p.innerText = t; p.style.display = t ? '' : 'none'; }
@@ -23892,7 +23914,7 @@ function renderBidBoard() {
         var staleN = bidBoardRows.filter(function(r) { return r.stale; }).length;
         cn.innerHTML = (staleN ? '⏳ ' + staleN + '건은 이전 계산을 먼저 보여주는 중 - 새로 계산되는 대로 바뀌어요 · ' : '')
             + (cached.length - staleN > 0 ? '⚡ ' + (cached.length - staleN) + '건은 저장된 시세 계산 사용(' + Math.max(1, Math.round((Date.now() - oldest) / 3600000)) + '시간 이내) · 세금·마진은 지금 내 자산 기준 ' : '')
-            + '<a href="#" onclick="forceRefreshBidBoard();return false;">🔄 전부 다시 계산</a>'
+            + '<a href="#" onclick="forceRefreshBidBoard();return false;">' + (deviceCalcOn() ? '🔄 전부 다시 계산' : '🔄 저장 계산 다시 받기') + '</a>'
             + (sim ? ' · <b style="color:#6a1b9a;">🧪 시뮬레이션 중: ' + sim + '건 매도 가정</b>' : '');
     }
     var assumed = base.filter(function(r) { return r.assumedFail; }).length;
@@ -24365,7 +24387,7 @@ function repairScenarios(row) {
             /* 2026-11-15: 카드와 같은 값이 나오게 - 처음부터 다시 계산(computeBidBoardRow)하면 동네 인기 등급(row.pop) 같은 '이미 불러온 자료'가 빠져 예상 입찰자 수·낙찰가가 달라졌음.
                이 물건의 행(row)을 복사해 수리비만 바꿔 같은 방식(finalizeBidBoardRow)으로 다시 계산 */
             r3 = Object.assign({}, row, { a: Object.assign({}, a, { repair: lv[1] }), notes: (row.notes || []).slice(), warns: (row.warns || []).slice() });
-            finalizeBidBoardRow(r3); pl = bidPlanFor(r3, false);
+            finalizeBidBoardRow(r3, true); pl = bidPlanFor(r3, false);
         } catch (e) { r3 = null; try { r3 = computeBidBoardRow(Object.assign({}, a, { repair: lv[1] })); pl = bidPlanFor(r3, false); } catch (e2) {} }
         return { label: lv[0], rep: lv[1], rec: r3 && r3.recBid, max: pl && pl.max ? pl.max.bid : null, p: r3 && r3.winbid ? r3.winbid.probRec : null };
     });
@@ -25984,7 +26006,7 @@ async function addNewBoardRows(newAs, tries) {
     try {
         for (var k in byLawd) {
             var boardOnly = k !== '_' && !dataCache[k];
-            if (k !== '_') {
+            if (k !== '_' && deviceCalcOn()) {
                 try {
                     if (boardOnly) { var dd = await fetchHouseDataCached(k); if (dd && !dd.error && Array.isArray(dd.apt)) { await ingestRegionHouseData(dd, '', k); didLoad = true; } }
                     else { mergedLawdCds.add(k); touchLawdCd(k); }
@@ -26655,7 +26677,7 @@ function renderEstimateSummary() {
     var curPropType = (document.getElementById('a-prop-type') || {}).value;
     if (curPropType === 'apt' && curAuction) {
         try {
-            var boardRow = computeBidBoardRow(Object.assign({}, curAuction, { target: '' }));
+            var boardRow = computeBidBoardRow(deviceCalcOn() ? Object.assign({}, curAuction, { target: '' }) : curAuction);
             if (boardRow && boardRow.sale) {
                 predictedSale = boardRow.sale;
                 if (row1Sub && row1Sub.classList.contains('est-sub')) row1Sub.textContent = '같은 단지 실거래 ' + (boardRow.own || 0) + '건 기준 (입찰 판단 카드와 같은 계산) · 호가·매물재고는 아래 참고';
@@ -32797,7 +32819,7 @@ async function wrDetail(caseNo, region) {
             + '<tr><td>최저가</td><td class="r">' + f(sn.minBid) + '</td><td class="r">' + f(it.minbid || (a && a.minBid)) + '</td><td class="r"></td></tr></tbody></table>' : '')
             + '</div>';
     // 2026-12-08(전수검사 D1, 사용자 승인): 열 때는 저장값만 - 오늘 자료로 다시 계산은 버튼을 눌렀을 때만
-    if (a && a.propType === 'apt') h += '<div id="wr-recalc"><button class="wr-btn" onclick="wrDetailRecalc(\'' + String(caseNo).replace(/'/g, '') + '\',\'' + String(region || '').replace(/'/g, '') + '\')">🔄 오늘 자료로 다시 계산해 보기</button><div class="pn-muted">수리비 3가지 · 입찰가 고르기 · 비용 구성 · 거래 근거. 성적이 아니라 참고용이에요.</div></div>';
+    if (a && a.propType === 'apt' && deviceCalcOn()) h += '<div id="wr-recalc"><button class="wr-btn" onclick="wrDetailRecalc(\'' + String(caseNo).replace(/'/g, '') + '\',\'' + String(region || '').replace(/'/g, '') + '\')">🔄 오늘 자료로 다시 계산해 보기</button><div class="pn-muted">수리비 3가지 · 입찰가 고르기 · 비용 구성 · 거래 근거. 성적이 아니라 참고용이에요.</div></div>';
     else h += '<div class="pn-muted">' + (!a ? '이 물건이 경매물건으로 등록돼 있지 않아 다시 계산은 못 해요.' : '아파트가 아니라 다시 계산은 지원하지 않아요.') + '</div>';
     b.innerHTML = h;
     b.scrollTop = 0; var pnl = document.getElementById('weekly-panel'); if (pnl) pnl.scrollTop = 0;
@@ -34959,8 +34981,9 @@ function renderAuctionSummaryCard(a) {
     var r = null;
     try { r = computeBidBoardRow(a); } catch (e) { r = null; }
     if (!r) { box.innerHTML = ''; return; }
+    if (r.awaitingDawn) { box.innerHTML = '<div class="pn-muted">' + DAWN_WAIT_TEXT + '</div>'; return; }
     // 빌라: 등록 화면의 ①(호가·매물재고 반영) 값으로 추천 입찰가·여유를 다시 계산
-    var modalSale = window.__predictedSaleValue;
+    var modalSale = deviceCalcOn() ? window.__predictedSaleValue : 0;
     if (a.propType === 'villa' && modalSale > 0) {
         try {
             var rm = riskMarginFor(modalSale, r.own, r.risk, r.popEff);
