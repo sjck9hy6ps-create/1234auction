@@ -13,15 +13,15 @@ function sameSidoAsRegion(regionName, sigunguCd) {
 }
 let geoTrace = 0;
 
-const VK = process.env.VWORLD_API_KEY?.trim();
-console.log("브이월드 키 길이:", (VK || "").length);
-const CASES = [["parcel", "대구광역시 달서구 본리동 300-1"], ["parcel", "대구광역시 달서구 본리동 300-5"], ["parcel", "대구 달서구 본리동 300-5"], ["parcel", "울산광역시 북구 명촌동 85"], ["parcel", "부산광역시 부산진구 전포동 323-6"], ["parcel", "대구광역시 북구 복현동 210-1"], ["road", "대구광역시 달서구 당산로 7"], ["parcel", "서울특별시 강남구 역삼동 737"]];
+const SITE = process.env.SITE_URL || "https://1234auction.vercel.app", SEC = (process.env.COLLECT_PROXY_SECRET || "").trim();
+console.log("프록시 비밀 길이:", SEC.length);
+const CASES = [["parcel", "대구광역시 달서구 본리동 300-1"], ["parcel", "대구광역시 달서구 본리동 300-5"], ["parcel", "울산광역시 북구 명촌동 85"], ["parcel", "부산광역시 부산진구 전포동 323-6"], ["parcel", "대구광역시 북구 복현동 210-1"], ["road", "대구광역시 달서구 당산로 7"], ["parcel", "서울특별시 강남구 역삼동 737"]];
 for (const [type, q] of CASES) {
-  const url = `https://api.vworld.kr/req/address?service=address&request=getcoord&version=2.0&crs=epsg:4326&refine=true&simple=false&format=json&type=${type}&address=${encodeURIComponent(q)}&key=${VK}`;
+  const url = `${SITE}/api/get-house?action=vworldProxy&secret=${encodeURIComponent(SEC)}&kind=address&service=address&request=getcoord&version=2.0&crs=epsg:4326&refine=true&simple=false&format=json&type=${type}&address=${encodeURIComponent(q)}`;
   try {
-    const r = await fetch(url); const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch (e) {}
+    const r = await fetch(url); const w = await r.json(); let j = null; try { j = JSON.parse(w.body || "{}"); } catch (e) {}
     const st = j?.response?.status, pt = j?.response?.result?.point, rf = j?.response?.refined?.text;
-    console.log(`[vworld ${type}] "${q}" → HTTP ${r.status} · ${st}${pt ? ' · ' + pt.y + ',' + pt.x : ''}${rf ? ' · ' + rf : ''}${st !== 'OK' ? ' · ' + t.slice(0, 160) : ''}`);
+    console.log(`[vworld ${type}] "${q}" → 프록시 ${r.status}/vworld ${w.status} · ${st}${pt ? ' · ' + pt.y + ',' + pt.x : ''}${rf ? ' · ' + rf : ''}${st !== 'OK' ? ' · ' + JSON.stringify(w).slice(0, 200) : ''}`);
   } catch (e) { console.log(`[vworld ${type}] "${q}" → 오류 ${String(e).slice(0, 100)}`); }
-  await new Promise((r) => setTimeout(r, 300));
+  await new Promise((r) => setTimeout(r, 400));
 }
