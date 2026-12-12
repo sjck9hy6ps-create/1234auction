@@ -5305,6 +5305,7 @@ async function villaRestoreCalc() {
         /* 2026-12-06(원인 규명: 빌라 탭에서 입찰 가까운 195건을 앱이 다시 계산): 이 기기에 저장해 둔 스냅샷의 시각(at)은 저장한 때라 항상 서버 계산 시각보다 새롭다고 취급돼, 서버가 새벽에 계산한 값이 한 번도 덮어쓰지 못하고
            앱이 자기 기기에서 계산한 값(위치 확인된 거래만 세어 반경 500m 6개월 거래가 서버 62건 vs 앱 17건처럼 적게 나옴)이 계속 남았음 → 서버 저장분이 있으면 항상 서버 값을 씀 */
         if (sd) { window.__villaSrvOk = true; sd.srv = true; villaApplyCalc(sd, true); villaSaveCalcSoon(); }
+        else if (d && d.at && !fresh) { if (d.srv) window.__villaSrvOk = true; villaApplyCalc(d); window.__srvStale = window.__srvStale || d.at; } // 서버 응답이 없고 이 기기 저장본이 오래됐어도 지난 계산을 보여 줌(2026-12-12)
     } catch (e) {}
     try { villaFlushHsPend(); } catch (e) {}
     villaRestoreState = 2;
@@ -23250,7 +23251,7 @@ async function refreshBidBoard() {
     // 지도에서 보던 지역이 목록에서 빠졌으면 되살림
     var didCompute = order.length > 0;
     if (keepLawd && dataCache[keepLawd]) { mergedLawdCds.add(keepLawd); touchLawdCd(keepLawd); } else if (didCompute) rebuildMergedLists(); // 새로 계산한 게 없으면 지도 자료를 다시 합치지 않음(왕복할 때마다 멈추던 원인 후보, 2026-10-21)
-    setBidBoardProgress(srvDown ? '저장된 계산을 가져오지 못했어요(서버 점검 중일 수 있어요). 잠시 뒤 다시 열어 주세요 · 🔄 다시 계산을 누르면 이 기기에서 직접 계산해요' : dawnWaitN ? '새로 올라오거나 바뀐 물건 ' + dawnWaitN + '건은 월요일 새벽 계산 뒤에 표시돼요' : '');
+    setBidBoardProgress(window.__srvStale ? srvStaleNote() : srvDown ? '저장된 계산을 가져오지 못했어요(서버 점검 중일 수 있어요). 잠시 뒤 다시 열어 주세요 · 🔄 다시 계산을 누르면 이 기기에서 직접 계산해요' : dawnWaitN ? '새로 올라오거나 바뀐 물건 ' + dawnWaitN + '건은 월요일 새벽 계산 뒤에 표시돼요' : '');
     setTimeout(prefetchCandidateRegions, 4000); // 상세 창을 열 때 기다리지 않게 후보 지역 실거래가를 한가할 때 미리 받아 둠(2026-10-21)
     setTimeout(fillHouseholdsInBackground, 2000); // 회전율용 세대수를 뒤에서 천천히 채움
     // 계산 결과 저장(다음에 열 때 바로 보이게) - 등록에서 빠진 물건은 지움
@@ -23267,6 +23268,17 @@ async function refreshBidBoard() {
 var OVERSHOOT_SALE_FACTORS = { apt: [[1.3, 0.90], [1.5, 0.76], [2, 0.61], [Infinity, 0.51]], villa: [[1.5, 0.82], [2, 0.76], [Infinity, 0.60]] };
 var BOARD_CACHE_KEY = 'bidBoardCache:v2', BOARD_CACHE_MAX_AGE = 8 * 24 * 3600 * 1000, BOARD_SRV_MAX_AGE = 9 * 24 * 3600 * 1000; // 2026-10-11: 서버 미리 계산이 매주 토요일 03시 1회 → 일주일(+여유)간 그대로 사용
 /* 서버가 미리 계산해 둔 입찰후보 받기(2026-10-10 속도: 입찰후보 창을 열기 전, 앱을 켠 직후 배경에서 미리 받아 둠 - 열 때는 이미 도착해 있음) */
+/* 2026-12-12(사용자: 서버 상태에 따라 앱 사용 여부가 갈리면 안 됨 - 새 계산이 없거나 못 받으면 지난 계산 결과를 보여 줌) - 마지막으로 받은 서버 저장 계산을 이 기기에 보관했다가,
+   서버가 응답하지 않을 때만 그것을 씀(평소엔 읽지 않으므로 느려지지 않음). 날짜는 화면 위쪽 안내로 알림. */
+function srvRegParts(parts) { try { var byId = window.__srvBoardById || (window.__srvBoardById = {}); parts.forEach(function(pp) { Object.keys((pp && pp.items) || {}).forEach(function(id) { byId[id] = pp.items[id]; }); }); } catch (e) {} }
+async function srvLastParts() {
+    try {
+        var saved = await listIdbOp('readonly', function(st) { return st.get('srvBoardLast:v1'); });
+        if (saved && saved.parts && saved.parts.length) { window.__srvStale = saved.at || 1; srvRegParts(saved.parts); return saved.parts; }
+    } catch (e) {}
+    return null;
+}
+function srvStaleNote() { var t = window.__srvStale; if (!t) return ''; var d = t > 10 ? new Date(t) : null; return '서버에서 새 계산을 받지 못해 ' + (d ? (d.getMonth() + 1) + '월 ' + d.getDate() + '일에 받아 둔 ' : '지난 ') + '계산 결과를 보여 줘요'; }
 function srvBoardParts() {
     if (window.__srvBoardP && Date.now() - (window.__srvBoardAt || 0) < 10 * 60 * 1000) return window.__srvBoardP; // 입찰후보↔지도를 오갈 때마다 29MB를 다시 받아 해석하던 것(2026-10-21) - 10분 안이면 받아 둔 것을 씀
     window.__srvBoardAt = Date.now();
@@ -23275,7 +23287,8 @@ function srvBoardParts() {
         var withTimeout = function(p, ms) { return Promise.race([p, new Promise(function(_, rej) { setTimeout(function() { rej(new Error('시간 초과')); }, ms); })]); };
         try {
             var meta = await withTimeout(fetch('/api/data-coverage?mode=boardCacheMeta').then(function(r) { return r.json(); }), 6000);
-            if (!meta || !meta.n || !meta.at || Date.now() - meta.at > BOARD_SRV_MAX_AGE) { window.__srvFirstDone = true; resolveFirst(null); return null; }
+            if (!meta || !meta.n || !meta.at) throw new Error('저장 계산 안내를 못 받음');
+            if (Date.now() - meta.at > BOARD_SRV_MAX_AGE) window.__srvStale = meta.at; // 이번 주 계산이 없으면 지난 계산을 그대로 보여 주고 날짜를 알림
             // 2026-10-21(사용자: 입찰후보 저장 계산 불러오기가 김) - 서버가 임장 후보를 앞쪽 묶음에 모아 둠(goChunks): 후보 묶음을 먼저 받아 화면을 채우고, 나머지는 8개씩 뒤에서 받음
             var N = meta.n, F = Math.min(N, Math.max(1, meta.goChunks || N));
             var getChunk = function(i) { return fetch('/api/data-coverage?mode=boardCacheChunk&i=' + i + '&v=' + meta.at).then(function(r) { return r.json(); }); }; // v=저장 시각 → 주소가 저장본마다 고정이라 서버·브라우저가 오래 보관(2026-10-21)
@@ -23292,8 +23305,15 @@ function srvBoardParts() {
                 reg(batch); all = all.concat(batch);
                 await new Promise(function(r) { setTimeout(r, 0); });
             }
+            if (!window.__srvStale) { // 서버 최신본을 끝까지 받았으면 이 기기에 보관(주 1회 바뀔 때만, 화면이 한가할 때)
+                try { if (localStorage.getItem('srvBoardLastAt') !== String(meta.at)) setTimeout(function() { listIdbOp('readwrite', function(st) { return st.put({ at: meta.at, parts: all }, 'srvBoardLast:v1'); }).then(function(k) { if (k) { try { localStorage.setItem('srvBoardLastAt', String(meta.at)); } catch (e) {} } }); }, 4000); } catch (e) {}
+            }
             return all;
-        } catch (e) { console.warn('미리 계산 결과 못 받음(직접 계산):', e && e.message); window.__srvFirstDone = true; resolveFirst(null); return null; }
+        } catch (e) {
+            console.warn('미리 계산 결과 못 받음(지난 계산 사용 시도):', e && e.message);
+            var fb = await srvLastParts();
+            window.__srvFirstDone = true; resolveFirst(fb || null); return fb || null;
+        }
     })();
     return window.__srvBoardP;
 }
