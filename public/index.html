@@ -5063,6 +5063,7 @@ async function villaLiqCompute() {
     var now = Date.now(), D = 86400000, rows = villaMetroRows(true), nd0 = new Date(), cm0 = nd0.getFullYear() * 12 + nd0.getMonth();
     for (var ri = 0; ri < rows.length; ri++) {
         var r = rows[ri], a = r.a; if (!(a.lat && a.lon) || !villaPts[bidBoardLawdOf(a)]) continue;
+        if (window.__quickCalc && villaLiqCache[r.id]) continue;   // ⚡ 지금 계산: 일부 지역만 받은 상태라 저장된 값을 덮지 않음
         if (!window.__forceLiq && villaLiqSrv[r.id] && villaLiqCache[r.id]) continue;   // 서버가 새벽에 계산해 준 생활권 값은 앱이 다시 계산해 덮어쓰지 않음(사전 계산은 예외)
         var ia = Math.floor(a.lat / CA), ib = Math.floor(a.lon / CB), o = { r500: { a6: 0, a12: 0, a24: 0 }, r1000: { a6: 0, a12: 0, a24: 0 }, s12: 0, pm12: null, sp: null, spv: villaCompModel ? 1 : 0 }, myA = (parseFloat(a.pyung) || 0) * 3.305785, sPr = [], cmp = [], gS = [], gP = [], gB = [], gD = [];
         for (var da = -2; da <= 2; da++) for (var db = -2; db <= 2; db++) {
@@ -5357,7 +5358,7 @@ function villaStackSig(a) { var sk = villaStack && villaStack.rows && a.id != nu
    저장분을 그대로 씀 - 대장 반영은 다음 새벽 계산에서(모든 계산은 새벽에). 사전 계산(window.__forceLiq)에선 엄격하게 비교 */
 function villaVeOk(c, a) {
     if (!c) return false; var cur = villaVeSig(a); if (c.sig === cur) return true;
-    if (deviceCalcOn()) return false;
+    if (deviceCalcOn() && !window.__quickCalc) return false;   // ⚡ 지금 계산: 화면과 같은 기준(입력값이 바뀐 물건만 다시)
     // 화면: 물건 입력값(평형·주소·동·번지·입찰일 = 3~7번째 칸)만 같으면 저장 결과를 그대로 씀
     return String(c.sig).split('|').slice(2, 7).join('|') === cur.split('|').slice(2, 7).join('|');
 }
@@ -5365,6 +5366,7 @@ function villaEvInput(sg) { var p = String(sg).split('|'); return [6, 7, 8, 10, 
 function villaNeedCalc(r) {
     if (!deviceCalcOn()) return false;
     var c = villaVeCache[r.id], k = bidBoardLawdOf(r.a);
+    if (window.__quickCalc) return !villaVeOk(c, r.a);
     return !villaVeOk(c, r.a) || (window.__rcForce && !villaRcFresh[r.id]) || (k && !villaLiqCache[r.id] && !villaPts[k]);
 }
 function villaVeSig(a) { return ['v10', villaStackSig(a), a.pyung, a.addr, a.dong, a.bunji, a.bidDate, a.buildYear || '', a.estBuildYear || '', a.buildYear || a.estBuildYear ? '' : (villaHsYear(a) || '')].join('|'); }
@@ -5386,6 +5388,7 @@ async function villaLoadRegions() {
                     for (var rci = 0; rci < rl.length; rci++) { try { var rcs = villaRentStats(rl[rci].a, lawd); if (rcs) { villaRcCache[rl[rci].id] = rcs; villaRcFresh[rl[rci].id] = 1; } } catch (e) {} } delete villaRentIdx[lawd]; // 월세 시세(지역 자료가 있을 때 한 번)
                     for (var ri = 0; ri < rl.length; ri++) {
                         var r = rl[ri], c0 = villaVeCache[r.id]; if (villaVeOk(c0, r.a)) continue;
+                        if (window.__quickCalc) delete villaLiqCache[r.id];   // 바뀐 물건은 생활권도 다시
                         var ve = null; try { ve = villaSaleEst(r.a); } catch (e) {}
                         villaVeCache[r.id] = { sig: villaVeSig(r.a), ve: ve }; delete r._vev;
                         var yv = villaYield(stv); if (yv) await yv;
@@ -24449,10 +24452,11 @@ function drawerTrades(row) {
 }
 
 /* 🔧 수리 가정 3가지별 입찰 상한 (2026-10-10, 사용자: "입찰후보 상세에도 도배·장판만 할 경우를 표기") - 같은 예상매도가·같은 비용 계산에서 수리비만 전체/중간/도배·장판으로 바꿔 입찰 상한·추천가를 다시 구함 */
+function repairSig(row) { var a = row.a; return [boardBaseSig(a), a.repair || '', JSON.stringify(a.fieldCheck || {}), row.sale, row.recBid, row.winbid ? row.winbid.price : '', 'v2'].join('|'); }   // 카드 추천가·예상 낙찰가가 바뀌면 다시 계산
 function repairScenarios(row) {
     if (!row || row.type !== 'apt' || !row.sale || !row.minBid) return null;
     if (!deviceCalcOn()) return row._repSc ? row._repSc.list : null;   // 화면: 서버가 계산해 둔 비교
-    var a = row.a, sig = [boardBaseSig(a), a.repair || '', JSON.stringify(a.fieldCheck || {}), row.sale, row.recBid, row.winbid ? row.winbid.price : '', 'v2'].join('|');   // 카드 추천가·예상 낙찰가가 바뀌면 다시 계산(카드와 같은 값 유지)
+    var a = row.a, sig = repairSig(row);
     if (row._repSc && row._repSc.sig === sig) return row._repSc.list;
     var by = a.buildYear || row.estBuildYear || null;
     var full = effRepairFee(a, 'apt', row.pyung, by), basic = basicRepairFee(row.pyung), half = Math.round((full + basic) / 2);

@@ -93,6 +93,8 @@ let repMap = {};
     const start = performance.now(), map = {}; let n = 0, t = performance.now();
     for (const r of bidBoardRows) {
       if (r.type !== 'apt' || r.pending || r.skippedPast || !r.dday || r.dday.diffDays < 0) continue;
+      // ⚡ 지금 계산: 임장 후보·즐겨찾기만 다시 계산. 나머지는 값이 그대로면 저장본 유지, 바뀌었으면 옛 비교를 지움(카드와 다른 숫자가 보이지 않게 - 월요일 새벽에 채워짐)
+      if (window.__quickCalc && !(r.visit && r.visit.go) && !r.a.fav) { try { if (r._repSc && r._repSc.sig !== repairSig(r)) { r._repSc = null; map[r.a.id] = null; } } catch (e) {} continue; }
       try { if (repairScenarios(r)) { n++; map[r.a.id] = r._repSc; } } catch (e) {}
       if (performance.now() - start > 15 * 60 * 1000) break;
       if (performance.now() - t > 200) { await new Promise((z) => setTimeout(z, 0)); t = performance.now(); }
@@ -134,7 +136,7 @@ try {
   // 대장 연식이 채워진 뒤 예상매도가가 새 연식으로 다시 계산돼야 하므로(식별값에 연식 포함) 다 맞을 때까지 기다림(최대 20분)
   const tw = Date.now();
   for (;;) {
-    const ok = await page.evaluate(() => !villaLoadBusy && villaMetroRows(true).every((r) => { const c = villaVeCache[r.id]; return c && c.sig === villaVeSig(r.a); }));
+    const ok = await page.evaluate(() => !villaLoadBusy && villaMetroRows(true).every((r) => villaVeOk(villaVeCache[r.id], r.a)));
     if (ok || Date.now() - tw > 20 * 60 * 1000) { console.log(`빌라 연식 반영 재계산 대기 ${Math.round((Date.now() - tw) / 1000)}s · ${ok ? '완료' : '시간 초과'}`); break; }
     await page.waitForTimeout(10000);
   }
