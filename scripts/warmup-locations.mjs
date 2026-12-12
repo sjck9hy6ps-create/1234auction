@@ -467,7 +467,13 @@ async function main() {
     process.exit(1);
   }
   // 좌표가 아예 없는 단지 → 신규 웜업 대상
-  const coordTargets = allEntries.filter(([key, row]) => !existingCoords.has(key) && !existingCoords.has(legacyKeyOf(row)));
+  // 2026-12-12: 찾지 못한 단지를 매주 2천 건씩 다시 검색하는 낭비(카카오 호출량·실행 시간) 방지 - 실패 기록을 남겨 RETRY_DAYS(기본 60일) 동안은 건너뜀. 기록은 leader_follower_cache 'warmup|coord-fail'
+  const FAIL_ROW = 'warmup|coord-fail', RETRY_DAYS = parseInt(process.env.COORD_RETRY_DAYS || '60', 10), todayN = Math.floor(Date.now() / 86400000);
+  let failMap = {};
+  try { const { data: fr } = await supabase.from('leader_follower_cache').select('payload').eq('id', FAIL_ROW).maybeSingle(); failMap = (fr && fr.payload && fr.payload.failed) || {}; } catch (e) { console.log('실패 기록 읽기 오류(무시):', String(e.message || e).slice(0, 80)); }
+  const coordTargetsAll = allEntries.filter(([key, row]) => !existingCoords.has(key) && !existingCoords.has(legacyKeyOf(row)));
+  const coordTargets = coordTargetsAll.filter(([key]) => !(failMap[key] && todayN - failMap[key] < RETRY_DAYS));
+  console.log(`📦 좌표 없는 단지 ${coordTargetsAll.length}개 중 최근 ${RETRY_DAYS}일 안에 이미 실패한 ${coordTargetsAll.length - coordTargets.length}개는 건너뜀`);
   // 좌표는 있지만 건축물대장이 아직 캐시 안 된 단지 → 건축물대장만 재시도 대상
   const buildingOnlyTargets = allEntries.filter(([key, row]) => {
     const coord = existingCoords.get(key) || existingCoords.get(legacyKeyOf(row));
@@ -555,7 +561,7 @@ async function main() {
   let success = 0, fail = 0;
   await processQueue(coordTargets, async ([cacheKey, row, type]) => {
     const coord = await geocodeComplex(row, type);
-    if (!coord) { fail++; if (fail <= 8) console.log(`   ↳ 좌표 못 찾음 예시: ${JSON.stringify(buildCandidates(row, type))}`); return; }
+    if (!coord) { fail++; failMap[cacheKey] = todayN; if (fail <= 8) console.log(`   ↳ 좌표 못 찾음 예시: ${JSON.stringify(buildCandidates(row, type))}`); return; }
     const region = coord.region || await kakaoCoordToRegionCode(coord.lat, coord.lon);
     await saveCoord(cacheKey, coord.lat, coord.lon, region?.sigunguCd, region?.bjdongCd);
     success++;
@@ -563,6 +569,11 @@ async function main() {
       await warmBuildingInfo(row, region.sigunguCd, region.bjdongCd);
     }
   }, CONCURRENCY);
+  try {   // 실패 기록 저장(찾은 단지는 기록에서 뺌, 60일 넘은 기록은 정리)
+    const keep = {}; Object.keys(failMap).forEach((k) => { if (todayN - failMap[k] < RETRY_DAYS * 2) keep[k] = failMap[k]; });
+    const { error: fe } = await supabase.from('leader_follower_cache').upsert({ id: FAIL_ROW, payload: { failed: keep, n: Object.keys(keep).length, at: new Date().toISOString() }, fetched_at: new Date().toISOString() }, { onConflict: 'id' });
+    if (fe) console.log('실패 기록 저장 오류:', fe.message); else console.log(`📝 좌표 실패 기록 ${Object.keys(keep).length}건 저장(다음 ${RETRY_DAYS}일 동안 재시도 안 함)`);
+  } catch (e) { console.log('실패 기록 저장 오류(무시):', String(e.message || e).slice(0, 80)); }
   if (quotaExhausted) {
     console.log(`\n⏸️  일일 호출 제한으로 좌표 웜업 중간에 중단됨. 성공 ${success}건 / 실패 ${fail}건 / 미처리 ${coordTargets.length - success - fail}건`);
     console.log(`   나중에(예: 다음날) 이 workflow를 다시 실행하면 미처리 단지부터 이어서 진행됩니다.`);
