@@ -350,6 +350,7 @@ async function geocodeComplex(row, buildingType) {
         const addr = String(d.address_name || '');
         if (!toks.slice(1).every((t) => addr.includes(t))) continue;
         if (dongN && !addr.includes(dongN)) continue;
+        if (!/주거시설|아파트|빌라|주택/.test(String(d.category_name || ''))) continue;   // 2026-12-13: 이름만 비슷한 가게·주유소를 잡은 사례(동방빌라→동방석유) - 주거시설만 채택
         const coord = { lat: parseFloat(d.y), lon: parseFloat(d.x) };
         const region = await kakaoCoordToRegionCode(coord.lat, coord.lon);
         await sleep(DELAY_MS);
