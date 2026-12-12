@@ -23172,6 +23172,14 @@ async function refreshBidBoard() {
             work = dwKeep; renderBidBoard();
         }
     }
+    /* 2026-12-12(사용자: 서버 장애 때 '계산중'이 계속 돎) - 서버 저장 계산을 못 받았으면(🔄 다시 계산이 아닌 경우) 앱이 지역 자료 254곳을 받아 직접 계산하지 않고 안내만 보여 줌.
+       '모든 계산은 월요일 새벽 한 번만, 앱은 직접 계산하지 않는다' 원칙. 서버가 돌아오면 다음에 열 때 저장 계산을 받아 채워짐. */
+    var srvDown = false;
+    if (useSrv && !window.__srvMergedOk && work.length) {
+        srvDown = true; var dwDown = {}; work.forEach(function(a) { dwDown[a.id] = true; });
+        bidBoardRows = bidBoardRows.map(function(r) { return dwDown[r.id] ? Object.assign({}, r, { pending: false, awaitingDawn: true, verdict: 'nodata', reasons: ['저장된 계산을 가져오지 못했어요 - 잠시 뒤 다시 열어 주세요'], warns: [] }) : r; });
+        dawnWaitN = work.length; work = []; renderBidBoard();
+    }
     var noCode = work.filter(function(a) { return !a.bCode && !a._lawd && a.lat && a.lon; });
     for (var j = 0; j < noCode.length; j += 8) {
         setBidBoardProgress('물건 위치 확인 중 ' + Math.min(j + 8, noCode.length) + '/' + noCode.length);
@@ -23242,7 +23250,7 @@ async function refreshBidBoard() {
     // 지도에서 보던 지역이 목록에서 빠졌으면 되살림
     var didCompute = order.length > 0;
     if (keepLawd && dataCache[keepLawd]) { mergedLawdCds.add(keepLawd); touchLawdCd(keepLawd); } else if (didCompute) rebuildMergedLists(); // 새로 계산한 게 없으면 지도 자료를 다시 합치지 않음(왕복할 때마다 멈추던 원인 후보, 2026-10-21)
-    setBidBoardProgress(dawnWaitN ? '새로 올라오거나 바뀐 물건 ' + dawnWaitN + '건은 월요일 새벽 계산 뒤에 표시돼요' : '');
+    setBidBoardProgress(srvDown ? '저장된 계산을 가져오지 못했어요(서버 점검 중일 수 있어요). 잠시 뒤 다시 열어 주세요 · 🔄 다시 계산을 누르면 이 기기에서 직접 계산해요' : dawnWaitN ? '새로 올라오거나 바뀐 물건 ' + dawnWaitN + '건은 월요일 새벽 계산 뒤에 표시돼요' : '');
     setTimeout(prefetchCandidateRegions, 4000); // 상세 창을 열 때 기다리지 않게 후보 지역 실거래가를 한가할 때 미리 받아 둠(2026-10-21)
     setTimeout(fillHouseholdsInBackground, 2000); // 회전율용 세대수를 뒤에서 천천히 채움
     // 계산 결과 저장(다음에 열 때 바로 보이게) - 등록에서 빠진 물건은 지움
