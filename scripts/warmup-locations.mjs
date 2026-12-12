@@ -317,7 +317,7 @@ function sameSidoAsRegion(regionName, sigunguCd) {
   const gj = (x) => x === '광주' || x === '전남' || x === '전남광주';
   return gj(want) && gj(got);
 }
-let geoTrace = 0, nameFallbackOk = 0;
+let geoTrace = 0, nameFallbackOk = 0, nearLotOk = 0;
 async function kakaoKeywordDocs(query) {
   const json = await kakaoFetch(`https://dapi.kakao.com/v2/local/search/keyword.json?query=${encodeURIComponent(query)}`);
   return json?.documents || [];
@@ -358,6 +358,28 @@ async function geocodeComplex(row, buildingType) {
         if (nameFallbackOk <= 5) console.log(`   🧭 이름 검색으로 찾음: ${row.region} ${dongN} ${danji} → ${d.place_name} (${addr})`);
         return { ...coord, region };
       }
+    }
+  }
+  // 2026-12-12 보강 2: 신고 지번이 카카오 지번 목록에 없는 경우(합필·분필·신고 지번 오기 - 예: 대구 본리동 성당보성은 신고 300-1, 실제 300-5, 카카오는 300-3·300-4만 있음)
+  // 같은 본번의 가까운 부번(±1~±6)·본번만을 차례로 찾아 같은 동 안의 가까운 필지 좌표를 씀(한 블록 안, 수십~백여 m 오차 - 생활권·법정동 판단에는 충분)
+  const bj = String(row.bunji || '').trim(), mm = bj.match(/^(\d+)(?:-(\d+))?$/);
+  if (mm && dongN && toks.length >= 2) {
+    const mainN = parseInt(mm[1], 10), subN = mm[2] ? parseInt(mm[2], 10) : 0, tried = new Set([bj]);
+    const order = [];
+    for (let k = 1; k <= 6; k++) { if (subN + k <= 99) order.push(`${mainN}-${subN + k}`); if (subN - k >= 1) order.push(`${mainN}-${subN - k}`); }
+    order.push(String(mainN));
+    for (const cand of order) {
+      if (tried.has(cand)) continue; tried.add(cand);
+      const q = `${row.region} ${dongN} ${cand}`;
+      const coord = await kakaoAddressSearch(q);
+      await sleep(DELAY_MS);
+      if (!coord) continue;
+      const region = await kakaoCoordToRegionCode(coord.lat, coord.lon);
+      await sleep(DELAY_MS);
+      if (region && !sameSidoAsRegion(row.region, region.sigunguCd)) continue;
+      nearLotOk++;
+      if (nearLotOk <= 5) console.log(`   📍 이웃 필지 좌표 사용: ${row.region} ${dongN} ${bj} → ${cand}`);
+      return { ...coord, region };
     }
   }
   return null;
@@ -545,7 +567,7 @@ async function main() {
     console.log(`\n⏸️  일일 호출 제한으로 좌표 웜업 중간에 중단됨. 성공 ${success}건 / 실패 ${fail}건 / 미처리 ${coordTargets.length - success - fail}건`);
     console.log(`   나중에(예: 다음날) 이 workflow를 다시 실행하면 미처리 단지부터 이어서 진행됩니다.`);
   } else {
-    console.log(`\n🎉 좌표 웜업 완료! 성공 ${success}건 / 실패 ${fail}건 (이름 검색 보강으로 찾은 것 ${nameFallbackOk}건)`);
+    console.log(`\n🎉 좌표 웜업 완료! 성공 ${success}건 / 실패 ${fail}건 (이름 검색 보강 ${nameFallbackOk}건 · 이웃 필지 좌표 ${nearLotOk}건)`);
     if (fail > 0) {
       console.log(`   (실패한 단지는 주소 정보가 부실하거나 카카오에서 찾지 못한 경우입니다. 다시 실행하면 재시도됩니다.)`);
     }
