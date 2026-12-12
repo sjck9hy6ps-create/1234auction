@@ -6,8 +6,14 @@ on:
       df_run_id:
         description: 'Villa df prepare 실행 번호(villa-df 보관 30일)'
         default: '43536754447'
+      nn:
+        description: '생활권 이웃 거래 수'
+        default: '200'
+      lam:
+        description: '축소 강도(가상 관측 수)'
+        default: '40'
 concurrency:
-  group: exp-villa-local-age
+  group: exp-villa-local-age-${{ inputs.nn }}-${{ inputs.lam }}
   cancel-in-progress: false
 jobs:
   exp:
@@ -30,6 +36,8 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - env:
           PYTHONUNBUFFERED: '1'
+          NN: ${{ inputs.nn }}
+          LAM: ${{ inputs.lam }}
         run: set -o pipefail; python exp-villa-local-age.py | tee local-age-log.txt
       - uses: actions/upload-artifact@v4
         if: always()
