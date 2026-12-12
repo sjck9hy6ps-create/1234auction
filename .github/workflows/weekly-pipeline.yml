@@ -9,6 +9,9 @@ on:
     - cron: '0 15 * * 0'   # 매주 월요일 KST 00:00 (일요일 UTC 15:00) - 2026-12-06(사용자: 앱의 모든 계산은 잠자는 새벽에). 전엔 일요일 20:00. 주말에 올린 CSV는 모두 반영되고 약 6시간 뒤 월요일 06시경 끝남
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 concurrency:
   group: db-heavy
   cancel-in-progress: false
@@ -36,11 +39,54 @@ jobs:
     secrets: inherit
     needs: collect-rent
     if: ${{ !cancelled() }}
+# 2026-12-12(사용자: 초기 수집이 끝났으니 앞으로 수집은 주 1회) - 새 입찰물건·새 단지에 필요한 보조 자료를 한 줄로 채움(전엔 매일 따로 돌았음)
+  bldg-bid:
+    name: 4a 입찰물건 건축물대장 수집
+    uses: ./.github/workflows/collect-building-info.yml
+    secrets: inherit
+    needs: collect-presale
+    if: ${{ !cancelled() }}
+  official-price:
+    name: 4b 호별 공시가격 올리기
+    uses: ./.github/workflows/publish-apt-official.yml
+    secrets: inherit
+    needs: bldg-bid
+    if: ${{ !cancelled() }}
+  warmup-locations:
+    name: 4c 새 단지 좌표·건축물대장 채우기
+    uses: ./.github/workflows/warmup-locations.yml
+    secrets: inherit
+    needs: official-price
+    if: ${{ !cancelled() }}
+  bldg-hh:
+    name: 4d 건물 세대수 갱신
+    uses: ./.github/workflows/refresh-building-hh.yml
+    secrets: inherit
+    needs: warmup-locations
+    if: ${{ !cancelled() }}
+  sync-kapt:
+    name: 4e 단지 특성(K-apt) 갱신
+    uses: ./.github/workflows/sync-kapt.yml
+    secrets: inherit
+    needs: bldg-hh
+    if: ${{ !cancelled() }}
+  sync-transit:
+    name: 4f 지하철 거리 갱신
+    uses: ./.github/workflows/sync-transit.yml
+    secrets: inherit
+    needs: sync-kapt
+    if: ${{ !cancelled() }}
+  sync-school:
+    name: 4g 학군 근사치 갱신
+    uses: ./.github/workflows/sync-school.yml
+    secrets: inherit
+    needs: sync-transit
+    if: ${{ !cancelled() }}
   train-avm:
     name: 5 AVM 학습
     uses: ./.github/workflows/train-avm.yml
     secrets: inherit
-    needs: collect-presale
+    needs: sync-school
     if: ${{ !cancelled() }}
   analyze-cycle:
     name: 6 사이클 분석
@@ -126,11 +172,42 @@ jobs:
     secrets: inherit
     needs: analyze-region-liquidity
     if: ${{ !cancelled() }}
+# 계산 단계도 주 1회(전엔 매일): 모두 순서대로, 입찰후보 사전 계산 바로 앞에서
+  newhigh:
+    name: 11a 신고가 사전 계산
+    uses: ./.github/workflows/precompute-newhigh.yml
+    secrets: inherit
+    needs: [refit-sale-rule, refit-sale-fallback, refit-sale-jeonse, market-snapshot]
+    if: ${{ !cancelled() }}
+  villa-stack:
+    name: 11b 빌라 종합 시세
+    uses: ./.github/workflows/compute-villa-stack.yml
+    secrets: inherit
+    needs: newhigh
+    if: ${{ !cancelled() }}
+  villa-quality:
+    name: 11c 빌라 동네 점수
+    uses: ./.github/workflows/compute-villa-quality.yml
+    secrets: inherit
+    needs: villa-stack
+    if: ${{ !cancelled() }}
+  macro:
+    name: 11d 금리·거시 수집
+    uses: ./.github/workflows/collect-macro.yml
+    secrets: inherit
+    needs: villa-quality
+    if: ${{ !cancelled() }}
+  warmup-leader:
+    name: 11e 대장·후발주자 캐시 웜업
+    uses: ./.github/workflows/warmup-leader-follower.yml
+    secrets: inherit
+    needs: macro
+    if: ${{ !cancelled() }}
   precompute-board:
     name: 12 입찰후보 전체 미리 계산
     uses: ./.github/workflows/precompute-board.yml
     secrets: inherit
-    needs: [refit-sale-rule, refit-sale-fallback, refit-sale-jeonse, market-snapshot]
+    needs: warmup-leader
     if: ${{ !cancelled() }}
   score-bid-objects:
     name: 13 입찰 경쟁·등수·환금성 점수
