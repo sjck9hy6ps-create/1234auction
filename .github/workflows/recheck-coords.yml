@@ -1,0 +1,23 @@
+name: 좌표 재검사(이름 검색 저장분)
+on:
+  workflow_dispatch:
+    inputs:
+      last: { description: '최근 저장분 몇 건', default: '1360' }
+      apply: { description: '1이면 저장해 둔 점검 목록대로 삭제·교체', default: '' }
+jobs:
+  recheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install @supabase/supabase-js ws
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          KAKAO_REST_API_KEY: ${{ secrets.KAKAO_REST_API_KEY }}
+          RECHECK_LAST: ${{ inputs.apply == '1' && '' || inputs.last }}
+          RECHECK_APPLY: ${{ inputs.apply }}
+        run: node scripts/warmup-locations.mjs

@@ -334,7 +334,7 @@ async function geocodeComplex(row, buildingType) {
       await sleep(DELAY_MS);
       if (geoTrace < 10) { geoTrace++; console.log(`   🔬 ${finder.name} "${q}" → 좌표 ${coord.lat},${coord.lon} · 법정동 ${JSON.stringify(region)} · 시도 일치 ${region ? sameSidoAsRegion(row.region, region.sigunguCd) : 'n/a'} (단지 지역 ${row.region})`); }
       if (region && !sameSidoAsRegion(row.region, region.sigunguCd)) continue; // 다른 시도 결과는 버림
-      return { ...coord, region };
+      return { ...coord, region, via: '지번·도로명' };
     }
   }
   // 2026-12-12 보강: 지번·도로명 검색이 안 되는 단지(블록·빌라·번지 오류)는 '이름'으로 찾음.
@@ -357,7 +357,7 @@ async function geocodeComplex(row, buildingType) {
         if (region && !sameSidoAsRegion(row.region, region.sigunguCd)) continue;
         nameFallbackOk++;
         if (nameFallbackOk <= 5) console.log(`   🧭 이름 검색으로 찾음: ${row.region} ${dongN} ${danji} → ${d.place_name} (${addr})`);
-        return { ...coord, region };
+        return { ...coord, region, via: '이름', place: `${d.place_name} (${d.address_name})` };
       }
     }
   }
@@ -380,7 +380,7 @@ async function geocodeComplex(row, buildingType) {
       if (region && !sameSidoAsRegion(row.region, region.sigunguCd)) continue;
       nearLotOk++;
       if (nearLotOk <= 5) console.log(`   📍 이웃 필지 좌표 사용: ${row.region} ${dongN} ${bj} → ${cand}`);
-      return { ...coord, region };
+      return { ...coord, region, via: `이웃 필지 ${cand}` };
     }
   }
   return null;
@@ -431,11 +431,55 @@ async function processQueue(items, worker, concurrency) {
   }
   await Promise.all(Array.from({ length: concurrency }, runOne));
 }
+/* 저장한 좌표 재검사(2026-12-13): 이름 검색이 주유소 같은 엉뚱한 곳을 잡은 것을 찾음. 최근에 저장한 좌표(id 큰 것)를 지금의 엄격한 방법으로 다시 찾아 비교.
+   RECHECK_LAST=건수 → 점검만(목록 출력·저장), RECHECK_APPLY=1 → 저장해 둔 목록대로만 삭제·교체 */
+const RECHECK_ROW = 'warmup|coord-recheck';
+const meters = (a, b) => Math.hypot((a.lat - b.lat) * 111000, (a.lon - b.lon) * 88800);
+async function recheckCoords() {
+  if (process.env.RECHECK_APPLY === '1') {
+    const { data } = await supabase.from('leader_follower_cache').select('payload').eq('id', RECHECK_ROW).maybeSingle();
+    const list = (data && data.payload && data.payload.list) || [];
+    if (!list.length) { console.error('저장된 점검 목록이 없어요'); process.exit(1); }
+    let del = 0, upd = 0;
+    for (const it of list) {
+      if (it.act === '삭제') { const { error } = await supabase.from('complex_coords').delete().eq('cache_key', it.key).eq('lat', it.lat).eq('lon', it.lon); if (error) console.error(error.message); else del++; }
+      else { await saveCoord(it.key, it.to.lat, it.to.lon, it.to.sgg, it.to.bjd); upd++; }
+    }
+    console.log(`적용 완료: 삭제 ${del}건 · 위치 교체 ${upd}건`);
+    return;
+  }
+  const n = parseInt(process.env.RECHECK_LAST, 10), saved = [];
+  for (let from = 0; saved.length < n; from += 1000) {
+    const { data, error } = await supabase.from('complex_coords').select('id,cache_key,lat,lon').order('id', { ascending: false }).range(from, Math.min(from + 999, n - 1));
+    if (error) { console.error(error.message); process.exit(1); }
+    if (!data.length) break; saved.push(...data);
+  }
+  const rows = new Map();
+  for (const [table, type] of [['house_trades', 'apt'], ['villa_trades', 'villa']]) for (const [k, r] of await fetchDistinctComplexes(table)) if (!rows.has(k)) rows.set(k, [r, type]);
+  console.log(`재검사 대상 ${saved.length}건(최근 저장) · 단지 목록 ${rows.size}개`);
+  const list = [], cnt = { 유지: 0, 삭제: 0, 교체: 0, 단지목록에없음: 0 };
+  geoTrace = 99;
+  await processQueue(saved, async (c) => {
+    const hit = rows.get(c.cache_key); if (!hit) { cnt.단지목록에없음++; return; }
+    const [row, type] = hit;
+    let nc = await geocodeComplex(row, type); if (!nc) { await sleep(1500); nc = await geocodeComplex(row, type); }
+    if (nc && meters(c, nc) <= 300) { cnt.유지++; return; }
+    const label = `${row.region} ${row.dong || ''} ${row.danji} (${row.bunji || '-'})`;
+    if (!nc) { cnt.삭제++; list.push({ key: c.cache_key, lat: c.lat, lon: c.lon, act: '삭제', label }); return; }
+    const reg = nc.region || await kakaoCoordToRegionCode(nc.lat, nc.lon);
+    cnt.교체++; list.push({ key: c.cache_key, lat: c.lat, lon: c.lon, act: '교체', label, m: Math.round(meters(c, nc)), via: nc.via, place: nc.place, to: { lat: nc.lat, lon: nc.lon, sgg: reg && reg.sigunguCd, bjd: reg && reg.bjdongCd } });
+  }, CONCURRENCY);
+  console.log('📋 점검 결과', JSON.stringify(cnt));
+  list.forEach((it) => console.log(`📋 ${it.act} | ${it.label}${it.act === '교체' ? ` | ${it.m}m 이동 → ${it.via}${it.place ? ' ' + it.place : ''}` : ''}`));
+  await supabase.from('leader_follower_cache').upsert({ id: RECHECK_ROW, payload: { list, cnt, at: new Date().toISOString() }, fetched_at: new Date().toISOString() }, { onConflict: 'id' });
+}
+
 async function main() {
   if (!KAKAO_REST_KEY) {
     console.error('❌ KAKAO_REST_API_KEY 환경변수가 없습니다. GitHub 저장소 Secrets에 추가해 주세요.');
     process.exit(1);
   }
+  if (process.env.RECHECK_LAST || process.env.RECHECK_APPLY) return recheckCoords();
   console.log('📦 기존 캐시된 좌표 목록 불러오는 중...');
   const existingCoords = await fetchExistingCoords();
   console.log(`   → 이미 캐시된 단지 ${existingCoords.size}개`);
