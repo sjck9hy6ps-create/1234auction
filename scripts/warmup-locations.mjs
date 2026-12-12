@@ -317,6 +317,7 @@ function sameSidoAsRegion(regionName, sigunguCd) {
   const gj = (x) => x === '광주' || x === '전남' || x === '전남광주';
   return gj(want) && gj(got);
 }
+let geoTrace = 0;
 async function geocodeComplex(row, buildingType) {
   const candidates = buildCandidates(row, buildingType);
   for (const q of candidates) {
@@ -324,9 +325,10 @@ async function geocodeComplex(row, buildingType) {
     for (const finder of [kakaoAddressSearch, kakaoKeywordSearch]) {
       const coord = await finder(q);
       await sleep(DELAY_MS);
-      if (!coord) continue;
+      if (!coord) { if (geoTrace < 10) { geoTrace++; console.log(`   🔬 ${finder.name} 결과 없음: ${q}`); } continue; }
       const region = await kakaoCoordToRegionCode(coord.lat, coord.lon);
       await sleep(DELAY_MS);
+      if (geoTrace < 10) { geoTrace++; console.log(`   🔬 ${finder.name} "${q}" → 좌표 ${coord.lat},${coord.lon} · 법정동 ${JSON.stringify(region)} · 시도 일치 ${region ? sameSidoAsRegion(row.region, region.sigunguCd) : 'n/a'} (단지 지역 ${row.region})`); }
       if (region && !sameSidoAsRegion(row.region, region.sigunguCd)) continue; // 다른 시도 결과는 버림
       return { ...coord, region };
     }
