@@ -5285,9 +5285,9 @@ async function villaFetchServerCalc() { // 서버가 미리 계산해 둔 빌라
     try {
         var withT = function(p, ms) { return Promise.race([p, new Promise(function(_, rej) { setTimeout(function() { rej(new Error('시간 초과')); }, ms); })]); };
         /* 2026-11-10: 서버가 응답을 최대 1시간 이전 값으로 캐시해 사전 계산 직후에도 옛 저장본을 받았음 - 저장 시각 확인(meta)은 서버에서 캐시를 짧게(60초) 두고, 묶음 주소엔 저장 시각(v)을 넣어 저장본마다 주소를 고정 */
-        var meta = await withT(fetch('/api/data-coverage?mode=boardCacheMeta&kind=villa').then(function(r) { return r.json(); }), 8000);
+        var meta = await withT(bdFetch('/api/data-coverage?mode=boardCacheMeta&kind=villa').then(function(r) { return r.json(); }), 8000);
         if (!meta || !meta.n || !meta.at || Date.now() - meta.at > 9 * 24 * 3600 * 1000) return null;
-        var parts = await withT(Promise.all(Array.from({ length: meta.n }, function(_, i) { return fetch('/api/data-coverage?mode=boardCacheChunk&kind=villa&i=' + i + '&v=' + meta.at).then(function(r) { return r.json(); }); })), 45000);
+        var parts = await withT(Promise.all(Array.from({ length: meta.n }, function(_, i) { return bdFetch('/api/data-coverage?mode=boardCacheChunk&kind=villa&i=' + i + '&v=' + meta.at).then(function(r) { return r.json(); }); })), 45000);
         var d = { ve: {}, liq: {}, hs: {}, ev: {}, rc: {} };
         parts.forEach(function(p) { ['ve', 'liq', 'hs', 'ev', 'rc'].forEach(function(k) { Object.assign(d[k], (p && p[k]) || {}); }); });
         d.at = meta.at; return d;
@@ -8918,8 +8918,8 @@ function histPreHash(key) { var h = 0, t = String(key); for (var i = 0; i < t.le
 function histPreEnsure(key) {
     var k = histPreHash(key);
     if (!histPre.pend[k]) {
-        histPre.pend[k] = (histPre.meta || (histPre.meta = fetch('/api/data-coverage?mode=boardCacheMeta&kind=hist').then(function(r) { return r.json(); })))
-            .then(function(m) { return fetch('/api/data-coverage?mode=boardCacheChunk&kind=hist&i=' + k + (m && m.at ? '&v=' + m.at : '')).then(function(r) { return r.json(); }); })
+        histPre.pend[k] = (histPre.meta || (histPre.meta = bdFetch('/api/data-coverage?mode=boardCacheMeta&kind=hist').then(function(r) { return r.json(); })))
+            .then(function(m) { return bdFetch('/api/data-coverage?mode=boardCacheChunk&kind=hist&i=' + k + (m && m.at ? '&v=' + m.at : '')).then(function(r) { return r.json(); }); })
             .then(function(d) { var it = (d && d.items) || {}; Object.keys(it).forEach(function(kk) { histPre.st[kk] = it[kk]; }); })
             .catch(function() {});
     }
@@ -23268,6 +23268,22 @@ async function refreshBidBoard() {
 var OVERSHOOT_SALE_FACTORS = { apt: [[1.3, 0.90], [1.5, 0.76], [2, 0.61], [Infinity, 0.51]], villa: [[1.5, 0.82], [2, 0.76], [Infinity, 0.60]] };
 var BOARD_CACHE_KEY = 'bidBoardCache:v2', BOARD_CACHE_MAX_AGE = 8 * 24 * 3600 * 1000, BOARD_SRV_MAX_AGE = 9 * 24 * 3600 * 1000; // 2026-10-11: 서버 미리 계산이 매주 토요일 03시 1회 → 일주일(+여유)간 그대로 사용
 /* 서버가 미리 계산해 둔 입찰후보 받기(2026-10-10 속도: 입찰후보 창을 열기 전, 앱을 켠 직후 배경에서 미리 받아 둠 - 열 때는 이미 도착해 있음) */
+/* 2026-12-12(사용자: 서버 상태에 따라 앱 사용 여부가 갈리면 안 됨) - 입찰후보 사전 계산 결과는 Cloudflare Pages의 정적 파일을 먼저 읽고(서버·데이터베이스를 거치지 않음), 못 읽을 때만 서버(API)를 씀.
+   파일은 사전 계산이 끝날 때마다 같은 실행에서 올라감(publish-board-static.yml). 저장 시각(meta)을 받은 쪽과 같은 쪽에서 묶음을 받아 버전이 섞이지 않게 함. */
+var BD_STATIC = 'https://auction-data-1234.pages.dev', BD_SRC = {};
+function bdFetch(url) {
+    var q = {}; (url.split('?')[1] || '').split('&').forEach(function(kv) { var p = kv.split('='); q[p[0]] = decodeURIComponent(p[1] || ''); });
+    var kind = q.kind || 'cache', isMeta = q.mode === 'boardCacheMeta', diff = q.mode === 'boardDiff', key = diff ? 'diff' : kind;
+    var file = diff ? 'diff_latest.json' : (isMeta ? kind + '_meta.json' : kind + '_' + (parseInt(q.i, 10) || 0) + '.json');
+    var api = function() { if (isMeta) BD_SRC[key] = 'api'; return fetch(url); };
+    if (BD_SRC[key] === 'api' && !isMeta) return api();
+    var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, tm = setTimeout(function() { try { ctl && ctl.abort(); } catch (e) {} }, isMeta ? 5000 : 30000);
+    return fetch(BD_STATIC + '/b/' + file + '?' + (q.v ? 'v=' + q.v : 't=' + Math.floor(Date.now() / 60000)), ctl ? { signal: ctl.signal } : {}).then(function(r) {
+        clearTimeout(tm);
+        if (r.ok && /json/i.test(r.headers.get('content-type') || '')) { if (isMeta) BD_SRC[key] = 'static'; return r; }
+        return api();
+    }).catch(function() { clearTimeout(tm); return api(); });
+}
 /* 2026-12-12(사용자: 서버 상태에 따라 앱 사용 여부가 갈리면 안 됨 - 새 계산이 없거나 못 받으면 지난 계산 결과를 보여 줌) - 마지막으로 받은 서버 저장 계산을 이 기기에 보관했다가,
    서버가 응답하지 않을 때만 그것을 씀(평소엔 읽지 않으므로 느려지지 않음). 날짜는 화면 위쪽 안내로 알림. */
 function srvRegParts(parts) { try { var byId = window.__srvBoardById || (window.__srvBoardById = {}); parts.forEach(function(pp) { Object.keys((pp && pp.items) || {}).forEach(function(id) { byId[id] = pp.items[id]; }); }); } catch (e) {} }
@@ -23286,12 +23302,12 @@ function srvBoardParts() {
     window.__srvBoardP = (async function() {
         var withTimeout = function(p, ms) { return Promise.race([p, new Promise(function(_, rej) { setTimeout(function() { rej(new Error('시간 초과')); }, ms); })]); };
         try {
-            var meta = await withTimeout(fetch('/api/data-coverage?mode=boardCacheMeta').then(function(r) { return r.json(); }), 6000);
+            var meta = await withTimeout(bdFetch('/api/data-coverage?mode=boardCacheMeta').then(function(r) { return r.json(); }), 6000);
             if (!meta || !meta.n || !meta.at) throw new Error('저장 계산 안내를 못 받음');
             if (Date.now() - meta.at > BOARD_SRV_MAX_AGE) window.__srvStale = meta.at; // 이번 주 계산이 없으면 지난 계산을 그대로 보여 주고 날짜를 알림
             // 2026-10-21(사용자: 입찰후보 저장 계산 불러오기가 김) - 서버가 임장 후보를 앞쪽 묶음에 모아 둠(goChunks): 후보 묶음을 먼저 받아 화면을 채우고, 나머지는 8개씩 뒤에서 받음
             var N = meta.n, F = Math.min(N, Math.max(1, meta.goChunks || N));
-            var getChunk = function(i) { return fetch('/api/data-coverage?mode=boardCacheChunk&i=' + i + '&v=' + meta.at).then(function(r) { return r.json(); }); }; // v=저장 시각 → 주소가 저장본마다 고정이라 서버·브라우저가 오래 보관(2026-10-21)
+            var getChunk = function(i) { return bdFetch('/api/data-coverage?mode=boardCacheChunk&i=' + i + '&v=' + meta.at).then(function(r) { return r.json(); }); }; // v=저장 시각 → 주소가 저장본마다 고정이라 서버·브라우저가 오래 보관(2026-10-21)
             var range = function(a, b) { var o = []; for (var k = a; k < b; k++) o.push(k); return o; };
             var reg = function(parts) { // 지도 배지가 서버 계산본을 그대로 쓰도록 id별로 보관(없으면 배지마다 건당 최대 60ms 계산을 다시 했음)
                 try { var byId = window.__srvBoardById || (window.__srvBoardById = {}); parts.forEach(function(pp) { Object.keys((pp && pp.items) || {}).forEach(function(id) { byId[id] = pp.items[id]; }); }); } catch (e) {}
@@ -23600,7 +23616,7 @@ var top10Cache = { sig: '', ranks: {} };
 var top10Pre = { d: null, pend: false };
 function top10PreLoad() {
     if (top10Pre.d || top10Pre.pend) return; top10Pre.pend = true;
-    fetch('/api/data-coverage?mode=boardCacheChunk&kind=top10&i=0&v=' + Math.floor(Date.now() / 600000)).then(function(r) { return r.json(); }).then(function(d) {
+    bdFetch('/api/data-coverage?mode=boardCacheChunk&kind=top10&i=0&v=' + Math.floor(Date.now() / 600000)).then(function(r) { return r.json(); }).then(function(d) {
         top10Pre.d = d && (d.apt || d.villa) ? d : { apt: [], villa: [] }; top10Pre.pend = false; top10Cache.sig = '';
         try { if (document.getElementById('bid-board') && document.getElementById('bid-board').style.display !== 'none') renderBidBoard(); } catch (e) {}
     }).catch(function() { top10Pre.d = { apt: [], villa: [] }; top10Pre.pend = false; });
@@ -24265,8 +24281,8 @@ function chartPreEnsure(row) {
     if (!row || chartPre.items[row.id] !== undefined) return Promise.resolve(chartPre.items[row.id]);
     var k = chartPreHash(row.id);
     if (!chartPre.pend[k]) {
-        chartPre.pend[k] = (chartPre.meta || (chartPre.meta = fetch('/api/data-coverage?mode=boardCacheMeta&kind=chart').then(function(r) { return r.json(); })))
-            .then(function(m) { return fetch('/api/data-coverage?mode=boardCacheChunk&kind=chart&i=' + k + (m && m.at ? '&v=' + m.at : '')).then(function(r) { return r.json(); }); })
+        chartPre.pend[k] = (chartPre.meta || (chartPre.meta = bdFetch('/api/data-coverage?mode=boardCacheMeta&kind=chart').then(function(r) { return r.json(); })))
+            .then(function(m) { return bdFetch('/api/data-coverage?mode=boardCacheChunk&kind=chart&i=' + k + (m && m.at ? '&v=' + m.at : '')).then(function(r) { return r.json(); }); })
             .then(function(d) { var it = (d && d.items) || {}; Object.keys(it).forEach(function(id) { chartPre.items[id] = it[id]; }); return it; })
             .catch(function() { return {}; });
     }
@@ -24679,7 +24695,7 @@ function aptBandTrades(row, fetchMissing) {
 var bandPre = { items: null, pend: false, live: {} };
 function bandPreLoad() {
     if (bandPre.items || bandPre.pend) return; bandPre.pend = true;
-    fetch('/api/data-coverage?mode=boardCacheChunk&kind=band&i=0&v=' + Math.floor(Date.now() / 600000)).then(function(r) { return r.json(); }).then(function(d) {
+    bdFetch('/api/data-coverage?mode=boardCacheChunk&kind=band&i=0&v=' + Math.floor(Date.now() / 600000)).then(function(r) { return r.json(); }).then(function(d) {
         bandPre.items = (d && d.items) || {}; bandPre.pend = false;
         try { if (typeof renderBidBoard === 'function' && document.getElementById('bid-board') && document.getElementById('bid-board').style.display !== 'none') renderBidBoard(); } catch (e) {}
     }).catch(function() { bandPre.items = {}; bandPre.pend = false; });
@@ -32833,7 +32849,7 @@ function wrTab(k) {
 /* 🔄 이번 주 변동(2026-10-12, 사용자: 파이프라인으로 달라진 값 확인) - 서버가 매주 계산 후 지난 기준과 비교해 저장(임장 후보 신규·제외, 추천가·예상매도가 3% 이상 변동, 새 물건) */
 function wrLoadChg() {
     var el = document.getElementById('wr-t-chg'); if (!el || el.dataset.done) return;
-    fetch('/api/data-coverage?mode=boardDiff').then(function(r) { return r.json(); }).then(function(d) {
+    bdFetch('/api/data-coverage?mode=boardDiff').then(function(r) { return r.json(); }).then(function(d) {
         el.dataset.done = '1';
         if (!d || !d.at) { el.innerHTML = '<div class="pn-muted" style="padding:8px 0;">아직 비교할 기준이 없어요. 이번 계산을 기준으로 저장했고, 다음 주 계산부터 달라진 값이 여기에 나와요.</div>'; return; }
         var f = function(v) { return v ? toEok(String(Math.round(v))) : '-'; }, c = d.counts || {}, ds = function(s) { return String(s || '').slice(5, 10).replace('-', '/'); };

@@ -33,3 +33,9 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SITE_URL: https://1234auction.vercel.app
         run: node scripts/precompute-board.mjs
+  # 2026-12-12: 계산 결과를 정적 파일로도 올려 Supabase가 멈춰도 앱이 받게 함(Cloudflare 비밀값이 없으면 건너뜀)
+  publish-static:
+    needs: precompute
+    if: ${{ !cancelled() && needs.precompute.result == 'success' }}
+    uses: ./.github/workflows/publish-board-static.yml
+    secrets: inherit

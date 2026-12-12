@@ -1,0 +1,45 @@
+name: 입찰후보 계산 결과를 정적 파일로 올리기 (Cloudflare Pages)
+
+# 2026-12-12(사용자: 서버 상태에 따라 앱 사용 여부가 갈리면 안 됨): 사전 계산 결과를 Cloudflare Pages(무료)에 파일로 올려, Supabase가 멈춰도 앱이 결과를 받게 함.
+# 앱은 이 파일을 먼저 읽고, 못 읽을 때만 서버(API)를 씀. 사전 계산(precompute-board.yml)이 끝날 때마다 이어서 돌고, 수동 실행도 가능.
+# 필요한 GitHub 비밀값: CLOUDFLARE_API_TOKEN(Cloudflare Pages 편집 권한), CLOUDFLARE_ACCOUNT_ID. 없으면 올리지 않고 건너뜀.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: publish-board-static
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: 비밀값 확인
+        id: chk
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then echo "::warning::Cloudflare 비밀값이 아직 없어 정적 파일을 올리지 않습니다"; echo "go=no" >> $GITHUB_OUTPUT; else echo "go=yes" >> $GITHUB_OUTPUT; fi
+      - uses: actions/checkout@v4
+        if: steps.chk.outputs.go == 'yes'
+      - uses: actions/setup-node@v4
+        if: steps.chk.outputs.go == 'yes'
+        with:
+          node-version: '20'
+      - name: 설치
+        if: steps.chk.outputs.go == 'yes'
+        run: npm install @supabase/supabase-js ws wrangler
+      - name: 결과 내보내기
+        if: steps.chk.outputs.go == 'yes'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node scripts/export-board-static.mjs
+      - name: Cloudflare Pages에 올리기
+        if: steps.chk.outputs.go == 'yes'
+        run: |
+          npx wrangler pages project create auction-data-1234 --production-branch main 2>&1 | tail -3 || true
+          npx wrangler pages deploy dist --project-name auction-data-1234 --branch main --commit-dirty=true
