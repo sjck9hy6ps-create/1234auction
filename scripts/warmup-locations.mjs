@@ -401,6 +401,12 @@ async function main() {
     }
   }
   console.log(`\n📦 전체 고유 단지: ${allEntries.length}개`);
+  // 2026-12-12: 데이터베이스가 응답하지 않을 때 목록이 0개로 읽혀도 '웜업 완료(0건)'으로 끝나 성공 처리되던 것을 실패로 바꿈(12/12 실행이 단지 0개·기존 좌표 0개로 3분 만에 '완료'였음 -
+  // 실제로는 아무것도 읽지 못했는데 진행 상황 점검에서 '수집 끝'으로 오해됨). 읽은 자료가 비어 있으면 아무 것도 하지 않고 오류로 끝냄.
+  if (allEntries.length === 0 || existingCoords.size === 0) {
+    console.error(`❌ 자료를 읽지 못함(고유 단지 ${allEntries.length}개, 기존 좌표 ${existingCoords.size}개) - 데이터베이스 응답 이상으로 보고 실패로 끝냅니다. 완료가 아닙니다.`);
+    process.exit(1);
+  }
   // 좌표가 아예 없는 단지 → 신규 웜업 대상
   const coordTargets = allEntries.filter(([key, row]) => !existingCoords.has(key) && !existingCoords.has(legacyKeyOf(row)));
   // 좌표는 있지만 건축물대장이 아직 캐시 안 된 단지 → 건축물대장만 재시도 대상
