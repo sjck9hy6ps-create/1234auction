@@ -317,7 +317,11 @@ function sameSidoAsRegion(regionName, sigunguCd) {
   const gj = (x) => x === '광주' || x === '전남' || x === '전남광주';
   return gj(want) && gj(got);
 }
-let geoTrace = 0;
+let geoTrace = 0, nameFallbackOk = 0;
+async function kakaoKeywordDocs(query) {
+  const json = await kakaoFetch(`https://dapi.kakao.com/v2/local/search/keyword.json?query=${encodeURIComponent(query)}`);
+  return json?.documents || [];
+}
 async function geocodeComplex(row, buildingType) {
   const candidates = buildCandidates(row, buildingType);
   for (const q of candidates) {
@@ -331,6 +335,29 @@ async function geocodeComplex(row, buildingType) {
       if (geoTrace < 10) { geoTrace++; console.log(`   🔬 ${finder.name} "${q}" → 좌표 ${coord.lat},${coord.lon} · 법정동 ${JSON.stringify(region)} · 시도 일치 ${region ? sameSidoAsRegion(row.region, region.sigunguCd) : 'n/a'} (단지 지역 ${row.region})`); }
       if (region && !sameSidoAsRegion(row.region, region.sigunguCd)) continue; // 다른 시도 결과는 버림
       return { ...coord, region };
+    }
+  }
+  // 2026-12-12 보강: 지번·도로명 검색이 안 되는 단지(블록·빌라·번지 오류)는 '이름'으로 찾음.
+  // 괄호·끝 숫자·'맨션/아파트' 같은 군더더기를 뗀 이름으로 키워드 검색 → 결과 주소가 같은 시군구·같은 동일 때만 채택(다른 동네 같은 이름 방지)
+  const danji = (row.danji || '').trim(), toks = String(row.region || '').trim().split(/\s+/), dongN = (row.dong || '').trim();
+  if (danji && toks.length >= 2) {
+    const base = danji.replace(/\([^)]*\)/g, '').trim();
+    const names = [...new Set([base, base.replace(/(맨션|아파트|빌라|빌리지|주택|타운)$/, '').trim(), base.replace(/\d+(차|단지)?$/, '').trim()])].filter((v) => v.length >= 2);
+    for (const nm of names) {
+      const docs = await kakaoKeywordDocs(`${row.region} ${nm}`);
+      await sleep(DELAY_MS);
+      for (const d of docs) {
+        const addr = String(d.address_name || '');
+        if (!toks.slice(1).every((t) => addr.includes(t))) continue;
+        if (dongN && !addr.includes(dongN)) continue;
+        const coord = { lat: parseFloat(d.y), lon: parseFloat(d.x) };
+        const region = await kakaoCoordToRegionCode(coord.lat, coord.lon);
+        await sleep(DELAY_MS);
+        if (region && !sameSidoAsRegion(row.region, region.sigunguCd)) continue;
+        nameFallbackOk++;
+        if (nameFallbackOk <= 5) console.log(`   🧭 이름 검색으로 찾음: ${row.region} ${dongN} ${danji} → ${d.place_name} (${addr})`);
+        return { ...coord, region };
+      }
     }
   }
   return null;
@@ -518,7 +545,7 @@ async function main() {
     console.log(`\n⏸️  일일 호출 제한으로 좌표 웜업 중간에 중단됨. 성공 ${success}건 / 실패 ${fail}건 / 미처리 ${coordTargets.length - success - fail}건`);
     console.log(`   나중에(예: 다음날) 이 workflow를 다시 실행하면 미처리 단지부터 이어서 진행됩니다.`);
   } else {
-    console.log(`\n🎉 좌표 웜업 완료! 성공 ${success}건 / 실패 ${fail}건`);
+    console.log(`\n🎉 좌표 웜업 완료! 성공 ${success}건 / 실패 ${fail}건 (이름 검색 보강으로 찾은 것 ${nameFallbackOk}건)`);
     if (fail > 0) {
       console.log(`   (실패한 단지는 주소 정보가 부실하거나 카카오에서 찾지 못한 경우입니다. 다시 실행하면 재시도됩니다.)`);
     }
