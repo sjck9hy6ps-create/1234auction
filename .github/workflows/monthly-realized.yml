@@ -12,10 +12,6 @@ on:
         description: '과거 시점 재계산(오래 걸림)은 건너뛰고 병합 계산만'
         type: boolean
         default: false
-      skip_precompute:
-        description: '입찰후보 사전 계산은 건너뜀'
-        type: boolean
-        default: false
 
 jobs:
   plan:
@@ -30,15 +26,10 @@ jobs:
           echo "sale_from=$pm" >> $GITHUB_OUTPUT
           echo "cutoff=$(echo $pm | tr -d '-')" >> $GITHUB_OUTPUT
           echo "지난달 첫날: $pm"
-  precompute:
-    name: 1 입찰후보 전체 사전 계산(앱 값 새로 고침)
-    needs: plan
-    if: ${{ !cancelled() && !inputs.skip_precompute }}
-    uses: ./.github/workflows/precompute-board.yml
-    secrets: inherit
+  # 2026-12-13: 여기서 사전 계산을 따로 돌리던 단계를 없앰 - 계산은 주간 파이프라인에서만(검증은 그 주의 저장 값을 씀)
   asof-apt:
     name: 2 아파트 지난달 이후 낙찰 사례 재계산
-    needs: [plan, precompute]
+    needs: plan
     if: ${{ !cancelled() && !inputs.skip_asof }}
     uses: ./.github/workflows/apt-case-rows.yml
     with:
