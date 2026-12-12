@@ -21283,7 +21283,8 @@ async function requestServerCalc() {
         if (calcBadToken(r.status)) return;
         if (!r.ok) throw new Error('GitHub 응답 ' + r.status);
         var runs = (await r.json()).workflow_runs || [];
-        if (runs.some(function(x) { return x.status !== 'completed'; })) { calcNowStatus('이미 계산 중이에요…'); try { localStorage.setItem('calcReqAt', String(now)); } catch (e) {} watchServerCalc(); return; }
+        var act = runs.filter(function(x) { return x.status !== 'completed'; })[0];
+        if (act) { calcNowStatus('이미 계산 중이에요…'); try { localStorage.setItem('calcReqAt', String(Date.parse(act.created_at))); } catch (e) {}   // 그 계산의 시작 시각으로 지켜봄(지금 시각을 쓰면 끝나도 '계산 중'이 남음) watchServerCalc(); return; }
         if (log.length && now - log[log.length - 1] < CALC_MIN_GAP) { alert('방금 계산을 요청했어요. ' + Math.ceil((CALC_MIN_GAP - (now - log[log.length - 1])) / 60000) + '분 뒤에 다시 눌러 주세요.'); return; }
         if (log.length >= CALC_DAY_MAX) { alert('오늘 요청 횟수(' + CALC_DAY_MAX + '번)를 다 썼어요. 월요일 새벽에는 자동으로 계산돼요.'); return; }
         var d = await calcGh('/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { quick: '1' } }) });
@@ -23390,7 +23391,7 @@ async function refreshBidBoard() {
     // 지도에서 보던 지역이 목록에서 빠졌으면 되살림
     var didCompute = order.length > 0;
     if (keepLawd && dataCache[keepLawd]) { mergedLawdCds.add(keepLawd); touchLawdCd(keepLawd); } else if (didCompute) rebuildMergedLists(); // 새로 계산한 게 없으면 지도 자료를 다시 합치지 않음(왕복할 때마다 멈추던 원인 후보, 2026-10-21)
-    setBidBoardProgress(window.__srvStale ? srvStaleNote() : srvDown ? '저장된 계산을 가져오지 못했어요(서버 점검 중일 수 있어요). 잠시 뒤 다시 열어 주세요' : dawnWaitN ? '새로 올라오거나 바뀐 물건 ' + dawnWaitN + '건은 월요일 새벽 계산 뒤에 표시돼요' : '');
+    setBidBoardProgress(window.__srvStale ? srvStaleNote() : srvDown ? '저장된 계산을 가져오지 못했어요(서버 점검 중일 수 있어요). 잠시 뒤 다시 열어 주세요' : dawnWaitN ? '새로 올라오거나 바뀐 물건 ' + dawnWaitN + '건은 월요일 새벽 계산 뒤에 표시돼요 (바로 보려면 ⚡ 지금 계산)' : '');
     setTimeout(prefetchCandidateRegions, 4000); // 상세 창을 열 때 기다리지 않게 후보 지역 실거래가를 한가할 때 미리 받아 둠(2026-10-21)
     setTimeout(fillHouseholdsInBackground, 2000); // 회전율용 세대수를 뒤에서 천천히 채움
     // 계산 결과 저장(다음에 열 때 바로 보이게) - 등록에서 빠진 물건은 지움
