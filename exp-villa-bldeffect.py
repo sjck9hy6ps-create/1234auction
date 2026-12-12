@@ -93,7 +93,6 @@ print(f"잔차 있는 과거 거래 {len(past):,}건 · 잔차 표준편차 {pas
 from collections import defaultdict
 PB = defaultdict(list)
 for b, d, r in zip(past["bkc"].values, past["day"].values.astype(float), past["res"].values): PB[int(b)].append((d, float(r)))
-def days_between(d1, d0): return (pd.to_datetime(d0.astype(int).astype(str), format="%Y%m%d") - pd.to_datetime(d1.astype(int).astype(str), format="%Y%m%d")).days
 # 앞뒤 거래 쌍의 잔차 상관(건물 효과가 실제로 있는지)
 pairs = []
 for b, lst in PB.items():
@@ -102,16 +101,14 @@ for b, lst in PB.items():
         if lst[i][0] - lst[i - 1][0] >= 100: pairs.append((lst[i - 1][1], lst[i][1]))
 pa = np.array(pairs); print(f"  같은 건물 앞·뒤 거래 잔차 쌍 {len(pa):,} · 상관 {np.corrcoef(pa[:,0], pa[:,1])[0,1]:.3f} (0이면 건물 고유 효과 없음)", flush=True)
 # 시험: 건물 효과 = 과거 잔차의 축소 평균
-D2 = pd.to_datetime(test["deal_date"].astype(int).astype(str), format="%Y%m%d")
-tdays = D2.values
 def bld_effect(lam, half_years):
     eff = np.zeros(N); nb = np.zeros(N)
     for j in range(N):
-        lst = PB.get(int(tbk[j]));
+        lst = PB.get(int(tbk[j]))
         if not lst: continue
-        t0 = pd.Timestamp(tdays[j]) - pd.Timedelta(days=30); sw = 0.0; sr = 0.0; n = 0
+        t0 = T["day"][j] - 30; sw = 0.0; sr = 0.0; n = 0
         for d, r in lst:
-            dd = pd.Timestamp(str(int(d))) ; gap = (t0 - dd).days
+            gap = t0 - d                      # day는 일 단위 연속 번호
             if gap < 0: continue
             w = 0.5 ** (gap / 365.0 / half_years); sw += w; sr += w * r; n += 1
         if n: eff[j] = sr / (sw + lam); nb[j] = n
