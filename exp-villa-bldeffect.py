@@ -80,7 +80,7 @@ lt_ex = est_log(lat_t, lon_t, T["day"], T["size"], T["by"], T["adj"], tbk, "excl
 print("시험 예상 계산 완료", flush=True)
 # ─── 같은 건물의 과거 거래: 그 거래 당시 '건물 밖 주변 시세' 대비 얼마나 높/낮았나(잔차) ───
 bset = set(np.unique(tbk).tolist())
-past = pool[(pool["day"] >= 20220101)].copy()
+past = pool[(pool["deal_date"] >= 20220101)].copy()
 _cbp = pd.factorize(pd.concat([pool["bk"].astype(str), test["bk"].astype(str)], ignore_index=True))[0][:len(pool)]
 pool_bk = pd.Series(_cbp, index=pool.index)
 past["bkc"] = pool_bk.loc[past.index].values
