@@ -21284,7 +21284,7 @@ async function requestServerCalc() {
         if (!r.ok) throw new Error('GitHub 응답 ' + r.status);
         var runs = (await r.json()).workflow_runs || [];
         var act = runs.filter(function(x) { return x.status !== 'completed'; })[0];
-        if (act) { calcNowStatus('이미 계산 중이에요…'); try { localStorage.setItem('calcReqAt', String(Date.parse(act.created_at))); } catch (e) {}   // 그 계산의 시작 시각으로 지켜봄(지금 시각을 쓰면 끝나도 '계산 중'이 남음) watchServerCalc(); return; }
+        if (act) { calcNowStatus('이미 계산 중이에요…'); try { localStorage.setItem('calcReqAt', String(Date.parse(act.created_at))); } catch (e) {}   /* 그 계산의 시작 시각으로 지켜봄(지금 시각을 쓰면 끝나도 '계산 중'이 남음) */ watchServerCalc(); return; }
         if (log.length && now - log[log.length - 1] < CALC_MIN_GAP) { alert('방금 계산을 요청했어요. ' + Math.ceil((CALC_MIN_GAP - (now - log[log.length - 1])) / 60000) + '분 뒤에 다시 눌러 주세요.'); return; }
         if (log.length >= CALC_DAY_MAX) { alert('오늘 요청 횟수(' + CALC_DAY_MAX + '번)를 다 썼어요. 월요일 새벽에는 자동으로 계산돼요.'); return; }
         var d = await calcGh('/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { quick: '1' } }) });
