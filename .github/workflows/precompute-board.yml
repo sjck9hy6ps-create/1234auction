@@ -1,12 +1,9 @@
 name: 입찰후보 계산 미리 해 두기
+# 2026-12-13: 다른 작업이 끝나면 따로 계산을 시작하던 연결(workflow_run)을 없앰 - 계산은 주간 파이프라인에서 한 번(수동 실행만 예외)
 
 on:
   # 2026-12-06(사용자: 모든 계산은 월요일 새벽에 한 번만) - 매일 03:00 자동 실행을 없앰. 주간 파이프라인(월요일 00:00 KST)이 맨 끝에서 부름.
   workflow_call:       # 주간 파이프라인(weekly-pipeline.yml)이 순서대로 부름
-  workflow_run:        # 2026-12-01: 빌라 종합 시세(Compute villa stack)가 새로 만들어지면 저장된 빌라 계산 식별값(villaStack.generatedAt)이 전부 어긋나
-                       # 앱이 1,900여 건을 브라우저에서 다시 계산하며 멈췄음(사전 계산이 시세 생성보다 먼저 돌았음) → 시세 계산이 끝나면 바로 다시 사전 계산
-    workflows: ["Compute villa stack", "Analyze bid cases", "검증 - 예상매도가 규칙 비교(지역·회전율·거래량)", "검증 - 예상매도가 추론 규칙(6개월 거래 부족)", "검증 - 예상매도가 전세가 반영 검증"]   # 2026-12-06: 아파트 낙찰가 모델·예상매도가 보정표(판매가 규칙 3종)가 단독으로 갱신돼도(모델 생성 시각이 바뀌어 저장 계산이 전부 어긋남) 바로 다시 사전 계산 - 기기마다 다시 계산하는 일 방지
-    types: [completed]
   push:                # 2026-11-04: 트리거 파일을 고쳐 올리면 한 번 실행(git push로 구동)
     paths: ['.github/triggers/precompute-board.txt']
   workflow_dispatch:
@@ -16,7 +13,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   precompute:
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     env:
       WRITE_KEY: ${{ secrets.WRITE_KEY || secrets.COLLECT_PROXY_SECRET }}   # 저장 열쇠(없으면 빈 값 - 강제 단계 전까지는 없어도 동작)

@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: db-heavy
@@ -173,11 +174,41 @@ jobs:
     needs: analyze-region-liquidity
     if: ${{ !cancelled() }}
 # 계산 단계도 주 1회(전엔 매일): 모두 순서대로, 입찰후보 사전 계산 바로 앞에서
+  permit:
+    name: 11-1 허가구역 판정
+    uses: ./.github/workflows/collect-permit-zones.yml
+    secrets: inherit
+    needs: [refit-sale-rule, refit-sale-fallback, refit-sale-jeonse, market-snapshot]
+    if: ${{ !cancelled() }}
+  villa-rent:
+    name: 11-2 빌라 전월세 수집
+    uses: ./.github/workflows/collect-villa-rent.yml
+    secrets: inherit
+    needs: permit
+    if: ${{ !cancelled() }}
+  villa-cycle:
+    name: 11-3 빌라 시장 사이클
+    uses: ./.github/workflows/analyze-cycle-villa.yml
+    secrets: inherit
+    needs: villa-rent
+    if: ${{ !cancelled() }}
+  location-index:
+    name: 11-4 입지 지수
+    uses: ./.github/workflows/compute-location-index.yml
+    secrets: inherit
+    needs: villa-cycle
+    if: ${{ !cancelled() }}
+  villa-asks:
+    name: 11-5 빌라 호가 분석
+    uses: ./.github/workflows/analyze-villa-asks.yml
+    secrets: inherit
+    needs: location-index
+    if: ${{ !cancelled() }}
   newhigh:
     name: 11a 신고가 사전 계산
     uses: ./.github/workflows/precompute-newhigh.yml
     secrets: inherit
-    needs: [refit-sale-rule, refit-sale-fallback, refit-sale-jeonse, market-snapshot]
+    needs: villa-asks
     if: ${{ !cancelled() }}
   villa-stack:
     name: 11b 빌라 종합 시세

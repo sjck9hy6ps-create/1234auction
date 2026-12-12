@@ -271,6 +271,7 @@ for (const r of rows) {
     if (!error) break;
     console.log('저장 재시도', r.id, error.message);
     await new Promise((res) => setTimeout(res, 3000 * (a + 1)));
+    if (a === 3) { console.error('❌ 저장 실패 - 반쪽 결과를 확정하지 않고 끝냄(직전 완성본 유지):', r.id); process.exit(1); }
   }
 }
 await supabase.from('leader_follower_cache').upsert({ id: 'board|cache|meta', payload: { n: rows.length, count: ids.length, at: Date.now(), goN, goChunks: Math.max(1, Math.ceil(goN / CH)) }, fetched_at: now }, { onConflict: 'id' });
@@ -304,6 +305,7 @@ if (villa && villaFull) {
       if (!error) break;
       console.log('빌라 저장 재시도', r.id, error.message);
       await new Promise((res) => setTimeout(res, 3000 * (a + 1)));
+      if (a === 3) { console.error('❌ 빌라 저장 실패 - 반쪽 결과를 확정하지 않고 끝냄(직전 완성본 유지):', r.id); process.exit(1); }
     }
   }
   await supabase.from('leader_follower_cache').upsert({ id: 'board|villa|meta', payload: { n: vrows.length, count: vids.length, at: Date.now() }, fetched_at: now }, { onConflict: 'id' });
