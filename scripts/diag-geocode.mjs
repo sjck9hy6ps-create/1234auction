@@ -13,18 +13,10 @@ function sameSidoAsRegion(regionName, sigunguCd) {
 }
 let geoTrace = 0;
 
-const CASES = [["울산 북구", "울산 북구 명촌동 BL-85"], ["울산 동구", "울산 동구 옥류로 5-1"], ["부산 부산진구", "부산 부산진구 전포동 323-6"], ["부산 부산진구", "부산 부산진구 진남로 347 323-6"], ["대구 달서구", "대구 달서구 본리동 300-1"], ["대구 달서구", "대구 달서구 당산로 7 300-1"], ["대구 북구", "대구 북구 복현동 210-1"], ["서울 강남구", "서울 강남구 역삼동 737"]];
+const CASES = [["대구 달서구", "대구광역시 달서구 본리동 300-1"], ["대구 달서구", "달서구 본리동 300-1"], ["대구 달서구", "대구 달서구 본리동 300"], ["부산 부산진구", "부산광역시 부산진구 전포동 323-6"], ["부산 부산진구", "부산진구 전포동 323-6"], ["울산 북구", "울산광역시 북구 명촌동 85"], ["울산 동구", "울산광역시 동구 옥류로 5-1"], ["경기 수원시 팔달구", "경기도 수원시 팔달구 인계동 1"], ["경기 수원시 팔달구", "경기 수원시 팔달구 인계동 1"], ["경기 성남시 분당구", "경기 성남시 분당구 정자동 100"], ["충북 청주시", "충북 청주시 흥덕구 복대동 100"], ["충청북도", "충청북도 청주시 흥덕구 복대동 100"], ["광주 북구", "광주 북구 용봉동 300"], ["광주 북구", "광주광역시 북구 용봉동 300"], ["대전 서구", "대전 서구 둔산동 1000"], ["대전 서구", "대전광역시 서구 둔산동 1000"]];
 for (const [region, q] of CASES) {
-  for (const kind of ["address", "keyword"]) {
-    const r = await kf(`https://dapi.kakao.com/v2/local/search/${kind}.json?query=${encodeURIComponent(q)}`);
-    const doc = r.json?.documents?.[0];
-    console.log(`[${kind}] "${q}" → status ${r.status} · 결과 ${r.json?.documents?.length ?? 'n/a'}건 ${doc ? '· 첫 결과 ' + (doc.address_name || doc.place_name) + ' (' + doc.y + ',' + doc.x + ')' : '· ' + r.raw}`);
-    if (doc) {
-      const g = await kf(`https://dapi.kakao.com/v2/local/geo/coord2regioncode.json?x=${doc.x}&y=${doc.y}`);
-      const b = (g.json?.documents || []).find((d) => d.region_type === 'B');
-      const sg = b?.code?.slice(0, 5);
-      console.log(`     법정동: status ${g.status} · ${b ? b.region_1depth_name + ' ' + b.region_2depth_name + ' 코드 ' + b.code : g.raw} · 시도 일치(단지 지역 "${region}") ${b ? sameSidoAsRegion(region, sg) : 'n/a'}`);
-    }
-    await new Promise((r) => setTimeout(r, 300));
-  }
+  const r = await kf(`https://dapi.kakao.com/v2/local/search/address.json?query=${encodeURIComponent(q)}`);
+  const doc = r.json?.documents?.[0];
+  console.log(`"${q}" → ${r.status} · ${r.json?.documents?.length ?? 'n/a'}건 ${doc ? '· ' + doc.address_name : ''}`);
+  await new Promise((r) => setTimeout(r, 300));
 }
