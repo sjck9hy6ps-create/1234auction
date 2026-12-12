@@ -7679,6 +7679,7 @@ function pruneMarkers(neededKeys, gen) {
     });
 }
  
+var coordByName = new Set();
 function tryStepGeocode(candidates, callback) {
     var idx = 0;
     var centerLat = map.getCenter().getLat();
@@ -7730,6 +7731,7 @@ function tryStepGeocode(candidates, callback) {
                             if (settled) return;
                             if (st === kakao.maps.services.Status.OK && res && res.length > 0) {
                                 var lat = parseFloat(res[0].y), lon = parseFloat(res[0].x);
+                                coordByName.add(lat + ',' + lon);   // 2026-12-13: 이름 검색 좌표는 화면에만 쓰고 서버에 저장하지 않음
                                 coordCache[qKey] = { lat: lat, lon: lon };
                                 pendingQueries.delete(qKey);
                                 callback(lat, lon);
@@ -30844,6 +30846,7 @@ async function prefetchCoordsFromDB(aptList) {
 }
  
 function saveCoordToDB(cacheKey, lat, lon, sigunguCd, bjdongCd) {
+    if (coordByName.has(lat + ',' + lon)) return;   // 2026-12-13: 이름 검색은 다른 건물을 잡을 수 있어 공용 좌표에 남기지 않음
     fetch('/api/save-coord', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

@@ -269,14 +269,6 @@ async function kakaoAddressSearch(query) {
   if (!doc) return null;
   return { lat: parseFloat(doc.y), lon: parseFloat(doc.x) };
 }
-/* ── 카카오 REST 키워드(장소) 검색 - 주소 검색 실패 시 fallback ── */
-async function kakaoKeywordSearch(query) {
-  const url = `https://dapi.kakao.com/v2/local/search/keyword.json?query=${encodeURIComponent(query)}`;
-  const json = await kakaoFetch(url);
-  const doc = json?.documents?.[0];
-  if (!doc) return null;
-  return { lat: parseFloat(doc.y), lon: parseFloat(doc.x) };
-}
 /* ── 카카오 REST 좌표 → 법정동코드 ── */
 async function kakaoCoordToRegionCode(lat, lon) {
   const url = `https://dapi.kakao.com/v2/local/geo/coord2regioncode.json?x=${lon}&y=${lat}`;
@@ -286,7 +278,7 @@ async function kakaoCoordToRegionCode(lat, lon) {
   return { sigunguCd: b.code.slice(0, 5), bjdongCd: b.code.slice(5, 10) };
 }
 /* ── 클라이언트의 buildGeocodeCandidates()와 동일한 우선순위 ──
-   1) 동 + 지번   2) 동 + 단지명   3) (아파트만) 도로명 + 본번(-부번) */
+   1) 동 + 지번   2) (아파트만) 도로명 + 본번(-부번)  - 서버는 단지명으로 찾지 않음(2026-12-13) */
 function buildCandidates(row, buildingType) {
   const region = (row.region || '').trim();
   const dong = (row.dong || '').trim();
@@ -297,7 +289,6 @@ function buildCandidates(row, buildingType) {
   const sub = row.sub_num;
   const candidates = [];
   if (dong && bunji) candidates.push(`${region} ${dong} ${bunji}`.trim());
-  if (dong && danji) candidates.push(`${region} ${dong} ${danji}`.trim());
   if (buildingType === 'apt' && road && main) {
     let addr = `${road} ${main}`;
     if (sub && sub !== 0) addr += `-${sub}`;
@@ -317,50 +308,21 @@ function sameSidoAsRegion(regionName, sigunguCd) {
   const gj = (x) => x === '광주' || x === '전남' || x === '전남광주';
   return gj(want) && gj(got);
 }
-let geoTrace = 0, nameFallbackOk = 0, nearLotOk = 0;
-async function kakaoKeywordDocs(query) {
-  const json = await kakaoFetch(`https://dapi.kakao.com/v2/local/search/keyword.json?query=${encodeURIComponent(query)}`);
-  return json?.documents || [];
-}
+let geoTrace = 0, nearLotOk = 0;
 async function geocodeComplex(row, buildingType) {
   const candidates = buildCandidates(row, buildingType);
   for (const q of candidates) {
     if (!q || q.length < 2) continue;
-    for (const finder of [kakaoAddressSearch, kakaoKeywordSearch]) {
-      const coord = await finder(q);
-      await sleep(DELAY_MS);
-      if (!coord) { if (geoTrace < 10) { geoTrace++; console.log(`   🔬 ${finder.name} 결과 없음: ${q}`); } continue; }
-      const region = await kakaoCoordToRegionCode(coord.lat, coord.lon);
-      await sleep(DELAY_MS);
-      if (geoTrace < 10) { geoTrace++; console.log(`   🔬 ${finder.name} "${q}" → 좌표 ${coord.lat},${coord.lon} · 법정동 ${JSON.stringify(region)} · 시도 일치 ${region ? sameSidoAsRegion(row.region, region.sigunguCd) : 'n/a'} (단지 지역 ${row.region})`); }
-      if (region && !sameSidoAsRegion(row.region, region.sigunguCd)) continue; // 다른 시도 결과는 버림
-      return { ...coord, region, via: '지번·도로명' };
-    }
+    const coord = await kakaoAddressSearch(q);
+    await sleep(DELAY_MS);
+    if (!coord) { if (geoTrace < 10) { geoTrace++; console.log(`   🔬 주소 검색 결과 없음: ${q}`); } continue; }
+    const region = await kakaoCoordToRegionCode(coord.lat, coord.lon);
+    await sleep(DELAY_MS);
+    if (geoTrace < 10) { geoTrace++; console.log(`   🔬 주소 검색 "${q}" → 좌표 ${coord.lat},${coord.lon} · 법정동 ${JSON.stringify(region)} · 시도 일치 ${region ? sameSidoAsRegion(row.region, region.sigunguCd) : 'n/a'} (단지 지역 ${row.region})`); }
+    if (region && !sameSidoAsRegion(row.region, region.sigunguCd)) continue; // 다른 시도 결과는 버림
+    return { ...coord, region, via: '지번·도로명' };
   }
-  // 2026-12-12 보강: 지번·도로명 검색이 안 되는 단지(블록·빌라·번지 오류)는 '이름'으로 찾음.
-  // 괄호·끝 숫자·'맨션/아파트' 같은 군더더기를 뗀 이름으로 키워드 검색 → 결과 주소가 같은 시군구·같은 동일 때만 채택(다른 동네 같은 이름 방지)
-  const danji = (row.danji || '').trim(), toks = String(row.region || '').trim().split(/\s+/), dongN = (row.dong || '').trim();
-  if (danji && toks.length >= 2) {
-    const base = danji.replace(/\([^)]*\)/g, '').trim();
-    const names = [...new Set([base, base.replace(/(맨션|아파트|빌라|빌리지|주택|타운)$/, '').trim(), base.replace(/\d+(차|단지)?$/, '').trim()])].filter((v) => v.length >= 2);
-    for (const nm of names) {
-      const docs = await kakaoKeywordDocs(`${row.region} ${nm}`);
-      await sleep(DELAY_MS);
-      for (const d of docs) {
-        const addr = String(d.address_name || '');
-        if (!toks.slice(1).every((t) => addr.includes(t))) continue;
-        if (dongN && !addr.includes(dongN)) continue;
-        if (!/주거시설|아파트|빌라|주택/.test(String(d.category_name || ''))) continue;   // 2026-12-13: 이름만 비슷한 가게·주유소를 잡은 사례(동방빌라→동방석유) - 주거시설만 채택
-        const coord = { lat: parseFloat(d.y), lon: parseFloat(d.x) };
-        const region = await kakaoCoordToRegionCode(coord.lat, coord.lon);
-        await sleep(DELAY_MS);
-        if (region && !sameSidoAsRegion(row.region, region.sigunguCd)) continue;
-        nameFallbackOk++;
-        if (nameFallbackOk <= 5) console.log(`   🧭 이름 검색으로 찾음: ${row.region} ${dongN} ${danji} → ${d.place_name} (${addr})`);
-        return { ...coord, region, via: '이름', place: `${d.place_name} (${d.address_name})` };
-      }
-    }
-  }
+  // 2026-12-13: 지번·도로명이 안 되면 '이름만'으로 찾던 단계를 끔 - 다른 건물(빌라→같은 이름의 아파트 등) 좌표가 붙었음. 틀린 좌표보다 빈 좌표가 낫다.
   // 2026-12-12 보강 2: 신고 지번이 카카오 지번 목록에 없는 경우(합필·분필·신고 지번 오기 - 예: 대구 본리동 성당보성은 신고 300-1, 실제 300-5, 카카오는 300-3·300-4만 있음)
   // 같은 본번의 가까운 부번(±1~±6)·본번만을 차례로 찾아 같은 동 안의 가까운 필지 좌표를 씀(한 블록 안, 수십~백여 m 오차 - 생활권·법정동 판단에는 충분)
   const bj = String(row.bunji || '').trim(), mm = bj.match(/^(\d+)(?:-(\d+))?$/);
@@ -624,7 +586,7 @@ async function main() {
     console.log(`\n⏸️  일일 호출 제한으로 좌표 웜업 중간에 중단됨. 성공 ${success}건 / 실패 ${fail}건 / 미처리 ${coordTargets.length - success - fail}건`);
     console.log(`   나중에(예: 다음날) 이 workflow를 다시 실행하면 미처리 단지부터 이어서 진행됩니다.`);
   } else {
-    console.log(`\n🎉 좌표 웜업 완료! 성공 ${success}건 / 실패 ${fail}건 (이름 검색 보강 ${nameFallbackOk}건 · 이웃 필지 좌표 ${nearLotOk}건)`);
+    console.log(`\n🎉 좌표 웜업 완료! 성공 ${success}건 / 실패 ${fail}건 (이웃 필지 좌표 ${nearLotOk}건)`);
     if (fail > 0) {
       console.log(`   (실패한 단지는 주소 정보가 부실하거나 카카오에서 찾지 못한 경우입니다. 다시 실행하면 재시도됩니다.)`);
     }
