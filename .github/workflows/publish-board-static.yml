@@ -6,6 +6,11 @@ name: 입찰후보 계산 결과를 정적 파일로 올리기 (Cloudflare Pages
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      ping:
+        description: '연결 시험만(계산 결과 없이 점검용 파일 하나만 올림 - 데이터베이스를 읽지 않음)'
+        type: boolean
+        default: false
 
 concurrency:
   group: publish-board-static
@@ -33,11 +38,16 @@ jobs:
         if: steps.chk.outputs.go == 'yes'
         run: npm install @supabase/supabase-js ws wrangler
       - name: 결과 내보내기
-        if: steps.chk.outputs.go == 'yes'
+        if: steps.chk.outputs.go == 'yes' && inputs.ping != true
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: node scripts/export-board-static.mjs
+      - name: 연결 시험용 파일 만들기
+        if: steps.chk.outputs.go == 'yes' && inputs.ping == true
+        run: |
+          mkdir -p dist/b && echo '{"ok":true}' > dist/b/ping.json
+          printf '/b/*\n  Access-Control-Allow-Origin: *\n' > dist/_headers
       - name: Cloudflare Pages에 올리기
         if: steps.chk.outputs.go == 'yes'
         run: |
