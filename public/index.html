@@ -21261,35 +21261,58 @@ function deviceCalcOn() { return !window.__viewerOnly && (!!window.__forceLiq ||
 var DAWN_WAIT_TEXT = '월요일 새벽 계산 뒤에 표시돼요 (바로 보려면 ⚡ 지금 계산)';
 /* ⚡ 지금 계산(2026-12-13 사용자 승인): 화면은 계산하지 않고, 서버에 '바뀐 것만 계산'을 요청함(precompute-board.yml quick) - 끝나면 새로고침해 저장 결과를 다시 받음 */
 function calcNowStatus(t) { var el = document.getElementById('bb-calcnow-st'); if (el) el.textContent = t || ''; }
+/* 2026-12-13(사용자: 추후 유료화 걱정 없는 방식): 호스팅 서버를 거치지 않고 이 브라우저가 GitHub(공개 저장소 - 실행 무료)를 직접 부름 → 호스팅·요금제를 바꿔도 그대로.
+   토큰은 이 저장소의 Actions 권한만 있는 것을 사용자가 기기마다 한 번 넣음(이 브라우저에만 보관). 반복 실행으로 자료 전송량이 늘지 않게 10분에 1번, 하루 10번 */
+var CALC_GH = 'https://api.github.com/repos/sjck9hy6ps-create/1234auction/actions/workflows/precompute-board.yml';
+var CALC_MIN_GAP = 10 * 60 * 1000, CALC_DAY_MAX = 10;
+function calcToken(ask) {
+    var t = ''; try { t = localStorage.getItem('ghCalcToken') || ''; } catch (e) {}
+    if (t || !ask) return t;
+    t = (window.prompt('⚡ 지금 계산을 쓰려면 이 기기에 한 번 GitHub 토큰을 넣어 주세요.\n\n만들기: github.com → Settings → Developer settings → Fine-grained tokens\n저장소는 1234auction 하나만, 권한은 Actions: Read and write\n\n토큰은 이 브라우저에만 저장돼요.') || '').trim();
+    if (t) { try { localStorage.setItem('ghCalcToken', t); } catch (e) {} }
+    return t;
+}
+function calcGh(path, opt) { opt = opt || {}; opt.headers = { Authorization: 'Bearer ' + calcToken(false), Accept: 'application/vnd.github+json' }; return fetch(CALC_GH + path, opt); }
+function calcBadToken(st) { if (st !== 401 && st !== 403 && st !== 404) return false; try { localStorage.removeItem('ghCalcToken'); } catch (e) {} alert('토큰이 맞지 않거나 권한이 없어요(' + st + '). 버튼을 다시 눌러 새로 넣어 주세요.'); return true; }
 async function requestServerCalc() {
+    if (!calcToken(true)) return;
+    var now = Date.now(), log = [];
+    try { log = JSON.parse(localStorage.getItem('calcLog') || '[]').filter(function(x) { return now - x < 24 * 3600 * 1000; }); } catch (e) {}
     try {
-        var r = await fetch('/api/data-coverage?mode=calcRequest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-        var d = await r.json().catch(function() { return {}; });
-        if (r.status === 501) { alert('지금 계산을 쓰려면 한 번 설정이 필요해요.\nGitHub 토큰을 만들어 Vercel 환경변수 GH_DISPATCH_TOKEN에 넣어 주세요.'); return; }
-        if (r.status === 401) { alert('저장 열쇠가 필요해요 (☰ 메뉴 → 🔑 저장 열쇠)'); return; }
-        if (!r.ok && r.status !== 409) { alert('계산 요청이 실패했어요: ' + (d.error || r.status)); return; }
-        try { localStorage.setItem('calcReqAt', String(Date.now())); } catch (e) {}
-        calcNowStatus(r.status === 409 ? '이미 계산 중이에요…' : '서버에 계산을 요청했어요…');
+        var r = await calcGh('/runs?per_page=5');
+        if (calcBadToken(r.status)) return;
+        if (!r.ok) throw new Error('GitHub 응답 ' + r.status);
+        var runs = (await r.json()).workflow_runs || [];
+        if (runs.some(function(x) { return x.status !== 'completed'; })) { calcNowStatus('이미 계산 중이에요…'); try { localStorage.setItem('calcReqAt', String(now)); } catch (e) {} watchServerCalc(); return; }
+        if (log.length && now - log[log.length - 1] < CALC_MIN_GAP) { alert('방금 계산을 요청했어요. ' + Math.ceil((CALC_MIN_GAP - (now - log[log.length - 1])) / 60000) + '분 뒤에 다시 눌러 주세요.'); return; }
+        if (log.length >= CALC_DAY_MAX) { alert('오늘 요청 횟수(' + CALC_DAY_MAX + '번)를 다 썼어요. 월요일 새벽에는 자동으로 계산돼요.'); return; }
+        var d = await calcGh('/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { quick: '1' } }) });
+        if (calcBadToken(d.status)) return;
+        if (!d.ok) throw new Error('GitHub 응답 ' + d.status);
+        log.push(now);
+        try { localStorage.setItem('calcLog', JSON.stringify(log)); localStorage.setItem('calcReqAt', String(now)); } catch (e) {}
+        calcNowStatus('서버에 계산을 요청했어요…');
         watchServerCalc();
     } catch (e) { alert('계산 요청이 실패했어요: ' + e.message); }
 }
 function watchServerCalc() {
     var at = 0; try { at = parseInt(localStorage.getItem('calcReqAt'), 10) || 0; } catch (e) {}
-    if (!at || Date.now() - at > 3 * 3600 * 1000 || window.__calcWatch) return;
+    if (!at || Date.now() - at > 3 * 3600 * 1000 || window.__calcWatch || !calcToken(false)) return;
     var tick = async function() {
         try {
-            var d = await fetch('/api/data-coverage?mode=calcStatus&t=' + Date.now()).then(function(r) { return r.json(); });
-            var fin = d && !d.active && d.last && Date.parse(d.last.created_at) >= at - 60000;
+            var r = await calcGh('/runs?per_page=5'); if (!r.ok) return;
+            var runs = (await r.json()).workflow_runs || [], last = runs[0];
+            var fin = last && last.status === 'completed' && Date.parse(last.created_at) >= at - 60000;
             if (fin) {
                 clearInterval(window.__calcWatch); window.__calcWatch = null; try { localStorage.removeItem('calcReqAt'); } catch (e) {}
-                if (d.last.conclusion === 'success') { calcNowStatus('새 계산이 끝났어요'); if (confirm('새 계산이 끝났어요. 지금 새로고침할까요?')) location.reload(); }
+                if (last.conclusion === 'success') { calcNowStatus('새 계산이 끝났어요'); if (confirm('새 계산이 끝났어요. 지금 새로고침할까요?')) location.reload(); }
                 else calcNowStatus('계산이 실패했어요(직전 결과 유지). 다시 눌러 주세요');
                 return;
             }
             calcNowStatus('서버 계산 중… ' + Math.round((Date.now() - at) / 60000) + '분째');
         } catch (e) {}
     };
-    window.__calcWatch = setInterval(tick, 30000); tick();
+    window.__calcWatch = setInterval(tick, 60000); tick();
 }
 setTimeout(watchServerCalc, 8000);
 /* 저장 지문에서 '물건 입력값'만 남김: 계산 버전(0)·좌표(1,2)·자동으로 채운 연식(12)·낙찰결과 기록(22)·입찰일 지남(P/F)·규제지역 표시는 비교하지 않음 */

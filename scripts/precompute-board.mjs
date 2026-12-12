@@ -158,10 +158,12 @@ try {
 // ── 내 물건(낙찰·입찰대상) 추정치도 서버에서(2026-12-13) - 화면은 이 값을 보여 주기만 함
 let mine = null;
 try {
-  mine = await page.evaluate(async () => {
+  let prevMine = {};   // ⚡ 지금 계산: 물건 값이 그대로인 것은 직전 값을 그대로 씀(지역 자료를 다시 받지 않음)
+  if (QUICK) { const { data: pt } = await supabase.from('leader_follower_cache').select('payload').eq('id', 'board|top10|0').maybeSingle(); prevMine = (pt && pt.payload && pt.payload.mine) || {}; }
+  mine = await page.evaluate(async (prev) => {
     const out = {}, byL = {}, start = performance.now();
     auctionList.filter((a) => !a.isBacktest && (a.propType === 'apt' || a.propType === 'villa') && a.lat && a.lon && (parseFloat(a.actualBid) > 0 || a.isBidTarget))
-      .forEach((a) => { const k = bidBoardLawdOf(a); if (k) (byL[k] = byL[k] || []).push(a); });
+      .forEach((a) => { if (prev[a.id] && prev[a.id].sig === auctionWonEstSignature(a)) { out[a.id] = prev[a.id]; return; } const k = bidBoardLawdOf(a); if (k) (byL[k] = byL[k] || []).push(a); });
     for (const k of Object.keys(byL)) {
       if (performance.now() - start > 10 * 60 * 1000) break;
       const had = !!dataCache[k];
@@ -171,7 +173,7 @@ try {
       if (!had) { delete dataCache[k]; delete rentCacheByLawd[k]; mergedLawdCds.delete(k); const i = lawdCdVisitOrder.indexOf(k); if (i !== -1) lawdCdVisitOrder.splice(i, 1); }
     }
     return out;
-  });
+  }, prevMine);
   console.log(`내 물건 추정치 ${Object.keys(mine).length}건`);
 } catch (e) { console.log('내 물건 추정치 계산 실패(직전 값 유지):', String(e).slice(0, 200)); }
 // ── 추천 TOP 10 순위(2026-11-21, 사용자: 아파트·빌라 순위를 미리 계산해 목록에 바로 표시) - 필터 없는 기본 상태(낙찰 가능성 10% 이상)의 종합 점수 상위 10건을 아파트·빌라 따로 저장
