@@ -2867,6 +2867,30 @@ async function getBoundary(sggCd, wantRaw) {
 }
 
 export default async function handler(req, res) {
+  // ⚡ 지금 계산(2026-12-13): 앱은 계산하지 않고 서버 계산(precompute-board.yml 빠른 모드)을 요청·확인만 함. 토큰(GH_DISPATCH_TOKEN)은 Vercel 환경변수에만 둠
+  if (req.query.mode === 'calcRequest' || req.query.mode === 'calcStatus') {
+    res.setHeader('Cache-Control', 'no-store');
+    const isReq = req.query.mode === 'calcRequest';
+    if (isReq && req.method !== 'POST') return res.status(405).json({ error: 'POST만 지원합니다.' });
+    if (isReq && rejectWrite(req, res, (reason) => console.warn('쓰기 열쇠 ' + reason + ': ' + req.url))) return;
+    const token = process.env.GH_DISPATCH_TOKEN;
+    if (!token) return res.status(501).json({ error: '서버 계산 요청 설정(GH_DISPATCH_TOKEN)이 없어요', code: 'no-token' });
+    const base = 'https://api.github.com/repos/sjck9hy6ps-create/1234auction/actions/workflows/precompute-board.yml';
+    const gh = { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'User-Agent': 'auction-app' };
+    try {
+      const rr = await fetch(base + '/runs?per_page=5', { headers: gh });
+      if (!rr.ok) return res.status(502).json({ error: 'GitHub 응답 ' + rr.status });
+      const runs = (await rr.json()).workflow_runs || [];
+      const active = runs.find((x) => x.status !== 'completed'), last = runs[0];
+      if (!isReq) return res.status(200).json({ active: !!active, last: last ? { status: last.status, conclusion: last.conclusion, created_at: last.created_at } : null });
+      if (active) return res.status(409).json({ error: '이미 계산 중이에요', code: 'running' });
+      const dr = await fetch(base + '/dispatches', { method: 'POST', headers: gh, body: JSON.stringify({ ref: 'main', inputs: { quick: '1' } }) });
+      if (!dr.ok) return res.status(502).json({ error: 'GitHub 응답 ' + dr.status });
+      return res.status(200).json({ ok: true });
+    } catch (err) {
+      return res.status(500).json({ error: err.message });
+    }
+  }
   // 진단 전용(mode=monthlyGapCheck) - 2026-09 추가. 사용자 요청: "지방아파트 매매 데이터에
   // 백데이터(CSV)를 채워넣기 전에, 지금 업로드된 기간 안에 비어있는 달이 있는지 먼저 확인하고
   // 싶다"에 대응. house_trades(또는 villa_trades)의 min~max 기간을 월 단위로 잘라서 달마다

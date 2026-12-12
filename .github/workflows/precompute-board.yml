@@ -7,6 +7,10 @@ on:
   push:                # 2026-11-04: 트리거 파일을 고쳐 올리면 한 번 실행(git push로 구동)
     paths: ['.github/triggers/precompute-board.txt']
   workflow_dispatch:
+    inputs:
+      quick:
+        description: '1이면 바뀐 것만 계산(앱의 ⚡ 지금 계산)'
+        default: ''
 
 concurrency:
   group: precompute-board
@@ -28,6 +32,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SITE_URL: https://1234auction.vercel.app
+          QUICK: ${{ inputs.quick }}
         run: node scripts/precompute-board.mjs
   # 2026-12-12: 계산 결과를 정적 파일로도 올려 Supabase가 멈춰도 앱이 받게 함(Cloudflare 비밀값이 없으면 건너뜀)
   publish-static:

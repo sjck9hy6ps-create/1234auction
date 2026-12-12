@@ -14,8 +14,9 @@ const supabase = createClient(process.env.SUPABASE_URL?.trim(), process.env.SUPA
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, timezoneId: 'Asia/Seoul', locale: 'ko-KR' }); // 한국 시각 기준(입찰일 지남 여부·남은 일수가 사용자 화면과 같게, 2026-10-15)
 // 빌라 월세 시세는 매주 새 신고로 다시 계산(2026-10-11) - 단, 서버에 저장된 빌라 계산이 5일 안이면 다시 계산하지 않음(2026-10-18: 월세 강제 재계산이 빌라 단계 15분 이상의 대부분이었고, 아파트 규칙만 바뀐 재실행에서도 매번 돌았음). RC_FORCE=1이면 항상 강제
+const QUICK = process.env.QUICK === '1';   // ⚡ 지금 계산: 바뀐 물건만(2026-12-13)
 let rcForce = process.env.RC_FORCE === '1';
-if (!rcForce) {
+if (!rcForce && !QUICK) {
   try {
     const { data: vm } = await supabase.from('leader_follower_cache').select('payload').eq('id', 'board|villa|meta').maybeSingle();
     const at = vm && vm.payload && vm.payload.at;
@@ -24,7 +25,8 @@ if (!rcForce) {
   } catch (e) { rcForce = true; }
 }
 if (process.env.WRITE_KEY) await page.addInitScript((k) => { try { localStorage.setItem('writeKey', k); } catch (e) {} }, process.env.WRITE_KEY);   // 2026-11-22: 강제 단계에서도 내 자산·장부를 읽고 저장하도록
-await page.addInitScript((f) => { window.__rcForce = f; window.__prefetchAhead = 10; window.__forceLiq = true; }, rcForce);   // 2026-12-02: 저장된 생활권(liq)에 좋은 집 점수(gd)가 없으면 사전 계산에선 새로 계산 // 지역 자료 미리 받기도 4곳 → 10곳(가상 브라우저는 화면이 없어 더 많이 받아도 됨)
+await page.addInitScript((f) => { window.__rcForce = f; window.__prefetchAhead = 10; window.__forceLiq = true; }, rcForce);
+if (QUICK) await page.addInitScript(() => { window.__quickCalc = true; });   // 2026-12-02: 저장된 생활권(liq)에 좋은 집 점수(gd)가 없으면 사전 계산에선 새로 계산 // 지역 자료 미리 받기도 4곳 → 10곳(가상 브라우저는 화면이 없어 더 많이 받아도 됨)
 { // 🛡 2026-12-06: 내 자산을 못 읽으면(열쇠 없음·틀림) 주택 수·세금이 빠진 채로 계산해 저장하게 되므로 여기서 멈춤
   const ar = await fetch(`${SITE}/api/auction?kind=myAssets`, { headers: process.env.WRITE_KEY ? { 'x-write-key': process.env.WRITE_KEY } : {} });
   if (ar.status === 401) { console.log('❌ 내 자산을 읽을 수 없어요(저장 열쇠 없음/틀림) - 잘못된 값이 저장되지 않게 사전 계산을 멈춥니다'); process.exit(1); }
@@ -36,7 +38,7 @@ page.on('console', (m) => { if (m.type() === 'error') console.log('화면 오류
 page.on('requestfailed', (q) => console.log('요청 실패:', q.url().split('?')[0].slice(0, 120), q.failure() && q.failure().errorText));
 await page.goto(SITE, { waitUntil: 'load' });
 await page.waitForTimeout(10000);
-await page.evaluate(() => { try { const rp = document.getElementById('remind-panel'); if (rp) rp.style.display = 'none'; } catch (e) {} try { document.getElementById('bid-board').style.display = 'flex'; } catch (e) {} forceRefreshBidBoard(); });
+await page.evaluate(() => { try { const rp = document.getElementById('remind-panel'); if (rp) rp.style.display = 'none'; } catch (e) {} try { document.getElementById('bid-board').style.display = 'flex'; } catch (e) {} (window.__quickCalc ? refreshBidBoard() : forceRefreshBidBoard()); });
 const t0 = Date.now();
 let last = '', tRetry = Date.now(), openTries = 0;
 for (;;) {
@@ -54,7 +56,7 @@ for (;;) {
     try { const ping = await page.evaluate(async () => { try { const r = await fetch('/api/auction?kind=auctions&limit=1'); return r.status + ' ' + (await r.text()).length + '바이트'; } catch (e) { return String(e).slice(0, 80); } }); console.log('물건 목록 응답:', ping); } catch (e) {}
     await page.goto(SITE + (SITE.includes('?') ? '&' : '?') + 'r=' + Date.now(), { waitUntil: 'load' });
     await page.waitForTimeout(10000);
-    await page.evaluate(() => { try { const rp = document.getElementById('remind-panel'); if (rp) rp.style.display = 'none'; } catch (e) {} try { document.getElementById('bid-board').style.display = 'flex'; } catch (e) {} forceRefreshBidBoard(); });
+    await page.evaluate(() => { try { const rp = document.getElementById('remind-panel'); if (rp) rp.style.display = 'none'; } catch (e) {} try { document.getElementById('bid-board').style.display = 'flex'; } catch (e) {} (window.__quickCalc ? refreshBidBoard() : forceRefreshBidBoard()); });
     tRetry = Date.now();
   }
   if (Date.now() - t0 > 80 * 60 * 1000) { console.log('시간 초과'); break; }
@@ -71,6 +73,32 @@ await page.waitForTimeout(3000);
     await page.waitForTimeout(10000);
   }
   console.log(`연식·세대수 채우기 대기 ${Math.round((Date.now() - tf) / 1000)}s`);
+}
+if (QUICK) {   // 내 자산·세율·모델이 바뀐 행은 판정 단계만 다시(서버 저장본을 재사용한 행은 그대로라서)
+  const nf = await page.evaluate(async () => {
+    for (let i = 0; i < 90 && !(myAssets.loaded && winbidModel && liqCurve && SALE_RULE_PARAMS.gen); i++) await new Promise((r) => setTimeout(r, 1000));
+    const sig = boardFinalSig(); let n = 0, t = performance.now();
+    for (const r of bidBoardRows) {
+      if (r.pending || r.skippedPast || !r.type || r.finalSig === sig) continue;
+      try { finalizeBidBoardRow(r); n++; } catch (e) {}
+      if (performance.now() - t > 200) { await new Promise((z) => setTimeout(z, 0)); t = performance.now(); }
+    }
+    return n;
+  });
+  console.log(`판정 단계 다시 계산 ${nf}건`);
+}
+{ // 상세 창의 수리비 3단계 비교도 서버에서(2026-12-13) - 입찰일이 남은 아파트
+  const rs = await page.evaluate(async () => {
+    const start = performance.now(); let n = 0, t = performance.now();
+    for (const r of bidBoardRows) {
+      if (r.type !== 'apt' || r.pending || r.skippedPast || !r.dday || r.dday.diffDays < 0) continue;
+      try { if (repairScenarios(r)) n++; } catch (e) {}
+      if (performance.now() - start > 15 * 60 * 1000) break;
+      if (performance.now() - t > 200) { await new Promise((z) => setTimeout(z, 0)); t = performance.now(); }
+    }
+    return n;
+  });
+  console.log(`수리비 3단계 비교 ${rs}건`);
 }
 const fixed = await page.evaluate(async () => {
   const cache = (await listIdbOp('readonly', function (st) { return st.get(BOARD_CACHE_KEY); })) || {};
@@ -127,6 +155,25 @@ try {
     return out;
   });
 } catch (e) { FAILS.push('변동 요약 만들기 실패:'); console.log('변동 요약 만들기 실패:', String(e).slice(0, 200)); }
+// ── 내 물건(낙찰·입찰대상) 추정치도 서버에서(2026-12-13) - 화면은 이 값을 보여 주기만 함
+let mine = null;
+try {
+  mine = await page.evaluate(async () => {
+    const out = {}, byL = {}, start = performance.now();
+    auctionList.filter((a) => !a.isBacktest && (a.propType === 'apt' || a.propType === 'villa') && a.lat && a.lon && (parseFloat(a.actualBid) > 0 || a.isBidTarget))
+      .forEach((a) => { const k = bidBoardLawdOf(a); if (k) (byL[k] = byL[k] || []).push(a); });
+    for (const k of Object.keys(byL)) {
+      if (performance.now() - start > 10 * 60 * 1000) break;
+      const had = !!dataCache[k];
+      try { if (!had) { const dd = await fetchHouseDataCached(k); if (dd && !dd.error && Array.isArray(dd.apt)) await ingestRegionHouseData(dd, '', k); } } catch (e) {}
+      if (!dataCache[k]) continue;
+      for (const a of byL[k]) { try { const r = getAuctionWonEstimates(a); if (r) out[a.id] = r; } catch (e) {} }
+      if (!had) { delete dataCache[k]; delete rentCacheByLawd[k]; mergedLawdCds.delete(k); const i = lawdCdVisitOrder.indexOf(k); if (i !== -1) lawdCdVisitOrder.splice(i, 1); }
+    }
+    return out;
+  });
+  console.log(`내 물건 추정치 ${Object.keys(mine).length}건`);
+} catch (e) { console.log('내 물건 추정치 계산 실패(직전 값 유지):', String(e).slice(0, 200)); }
 // ── 추천 TOP 10 순위(2026-11-21, 사용자: 아파트·빌라 순위를 미리 계산해 목록에 바로 표시) - 필터 없는 기본 상태(낙찰 가능성 10% 이상)의 종합 점수 상위 10건을 아파트·빌라 따로 저장
 let top10 = null;
 try {
@@ -144,7 +191,7 @@ try {
 //    ② 빌라 최근거래가 1건(앱과 같은 규칙 villaRecentPick, 비교 건물 승강기 정보 포함)
 //    ③ 단지별 10년 그래프의 '최근 자료보다 오래된' 달 [년월, 거래 수, 중앙값]
 const charts = {}, hist = {}, band = {}, bandWhy = {};   // band: 단지 안 잘 거래되는 평형 요약(2026-11-21) id → [0비활발·1보통·2활발, 이 평형 거래수, 순위, 평형 수, 비중%]
-try {
+if (!QUICK) try {
   const lawds = await page.evaluate(() => {
     const set = {};
     (bidBoardRows || []).forEach((r) => { if (r.type === 'apt' && !r.pending && !r.skippedPast && r.a) { const l = r.lawd || bidBoardLawdOf(r.a); if (l) set[l] = (set[l] || 0) + 1; } });
@@ -258,6 +305,11 @@ const ids = Object.keys(cache || {}).sort((x, y) => {
 const goN = ids.filter((id) => cache[id] && cache[id].row && cache[id].row.visit && cache[id].row.visit.go).length;
 console.log(`저장 계산 ${ids.length}건 (임장 후보 ${goN}건)`);
 if (ids.length < 50) { console.error('저장 계산이 너무 적어 올리지 않음'); process.exit(1); }
+if (QUICK) {   // 반쪽 결과가 전체를 덮지 않도록: 직전 저장본의 90% 미만이면 올리지 않음
+  const { data: pm } = await supabase.from('leader_follower_cache').select('payload').eq('id', 'board|cache|meta').maybeSingle();
+  const prev = (pm && pm.payload && pm.payload.count) || 0;
+  if (!prev || ids.length < 0.9 * prev) { console.error(`❌ 빠른 계산 결과 ${ids.length}건이 직전 ${prev}건의 90% 미만 - 올리지 않음(직전 결과 유지)`); process.exit(1); }
+}
 const CH = 150, now = new Date().toISOString();
 const rows = [];
 for (let i = 0; i * CH < ids.length; i++) {
@@ -350,7 +402,7 @@ try {
 try {
   if (top10 && (top10.apt.length || top10.villa.length)) {
     for (let t = 0; t < 4; t++) {
-      const { error } = await supabase.from('leader_follower_cache').upsert({ id: 'board|top10|0', payload: { ...top10, at: Date.now() }, fetched_at: now }, { onConflict: 'id' });
+      const { error } = await supabase.from('leader_follower_cache').upsert({ id: 'board|top10|0', payload: { ...top10, ...(mine ? { mine } : {}), at: Date.now() }, fetched_at: now }, { onConflict: 'id' });
       if (!error) { console.log(`✅ TOP 10 올림: 아파트 ${top10.apt.length} · 빌라 ${top10.villa.length}`); break; }
       console.log('TOP 10 저장 재시도', error.message); await new Promise((res) => setTimeout(res, 3000 * (t + 1)));
     }
@@ -392,7 +444,7 @@ function rollSnapshots(base, week, cur) {
 // ── 이번 주 변동(2026-10-12): 지난 기준 저장본(board|snap|base)과 비교해 board|diff|latest에 저장.
 //    2026-12-08: 기준 = 지난주 첫 계산(월요일 새벽). 이번 주 첫 계산은 board|snap|week에 두었다가 다음 주 첫 계산 때 기준으로 올림(주중에 다시 돌려도 지난 월요일과 비교) ──
 try {
-  if (summary && Object.keys(summary).length >= 100) {
+  if (!QUICK && summary && Object.keys(summary).length >= 100) {
     const nowIso = new Date().toISOString();
     const load = async (id) => { const { data, error } = await supabase.from('leader_follower_cache').select('payload').eq('id', id).maybeSingle(); if (error) throw error; return data && data.payload && data.payload.items ? data.payload : null; };
     const save = async (id, payload) => { const { error } = await supabase.from('leader_follower_cache').upsert({ id, payload, fetched_at: nowIso }, { onConflict: 'id' }); if (error) throw error; };
