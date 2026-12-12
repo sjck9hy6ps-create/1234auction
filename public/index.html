@@ -4409,6 +4409,9 @@ function villaAdjLog(area, fl, age) {   // 그 조건의 ㎡당 가격(로그) �
     if (!isNaN(fl)) { if (fl <= 0) v += VILLA_ADJ.fb; else if (fl === 1) v += VILLA_ADJ.f1; else if (fl >= 5) v += VILLA_ADJ.f5; }
     return v;
 }
+/* 연식 가중(2026-12-12): 같은 동 비교에서 준공연도 차이 1년마다 비중을 e^(-1/τ)로 줄임(τ=2년: 3년 22%·5년 8%·8년 1.8%). 상한 ±8년은 안전장치(±5~±15년 정확도 같음 11.0~11.1%, ±25년↑ 11.45%).
+   직접 채점(2026년 이후 거래, 그 거래 30일 전 자료): 고정 ±3년은 거래 적은 동에서 시군구 단계로 밀림(48→68건) - 가중으로 해소 */
+var VILLA_AGE_TAU = 2;
 var VILLA_STACK_ERR = { '건물5+': 6.2, '건물1~2+동': 7.9, '건물1~2': 7.9, '동5+': 10.5, '동1~4': 11.9, '시군구': 14.7 };
 function villaSaleEst(a, ref) {
     var area = (parseFloat(a.pyung) || 0) * 3.305785; if (!area) return null;
@@ -4432,7 +4435,7 @@ function villaSaleEst(a, ref) {
                 // 환산(2026-12-12): 이 집 조건(면적·층·연식)으로 비교 거래의 ㎡당 가격을 바꿈. 연식은 둘 다 알 때만. 예전 지하 0.616 배수는 실측 계수(-31%)로 대체
                 var ybA = parseInt(t.build_year || (ap.latest && ap.latest.build_year), 10), cAge = ybA > 1950 ? new Date(td).getFullYear() - ybA : null, useAge = subjAge != null && cAge != null;
                 var dLog = villaAdjLog(area, subjFl, useAge ? subjAge : null) - villaAdjLog(t.area, parseInt(t.floor, 10), useAge ? cAge : null);
-                out.push({ v: p / t.area * Math.exp(dLog), w: Math.exp(-(ref - td) / 86400000 / 365) * Math.exp(-ds / 10), f: parseInt(t.floor, 10), a: t.area, p: p, td: td });
+                out.push({ v: p / t.area * Math.exp(dLog), w: (subjAge != null && cAge != null ? Math.exp(-Math.abs(cAge - subjAge) / VILLA_AGE_TAU) : 1) * Math.exp(-(ref - td) / 86400000 / 365) * Math.exp(-ds / 10), f: parseInt(t.floor, 10), a: t.area, p: p, td: td });
             });
         });
         // 같은 집 중복 정리(2026-10-10, 사용자: 미영팰리스 - 같은 호실이 8일 간격 같은 값으로 두 번 잡혀 시세가 높게 나옴): 같은 층·같은 면적·가격 3% 이내·45일 안이면 1건
@@ -4450,7 +4453,7 @@ function villaSaleEst(a, ref) {
     var own = ownComplexEntries(a, bunjiFull, 'villa');
     var c1 = coll(own, 730, 6, 0);
     var dongEnt = (aptIndexByDong.get(dongKey(a.dong)) || []).filter(function(ap) { return (ap.buildingType || 'apt') === 'villa'; });
-    var c2 = coll(dongEnt, 365, 8, 3);   // 연식 ±3년(2026-12-12, 시험: 좁을수록 정확 ±8년 13.9% → ±3년 13.3%)
+    var c2 = coll(dongEnt, 365, 8, 8);   // 연식은 상한 ±8년까지만 쓰고 가까울수록 큰 비중(아래 w, τ=2년) - 고정 ±3년은 거래 적은 곳에서 근거가 모자랐음
     var v1 = wq(c1, .5), v2 = wq(c2, .5), v3 = null, n1 = c1.length, n2 = c2.length, p, lvl, cAll = null;
     if (n1 < 3 && n2 < 5) {  // 시군구 단위는 이 지역 데이터에 있는 빌라 전체에서
         var lawd = bidBoardLawdOf(a), all = [];
@@ -25282,7 +25285,7 @@ async function renderVillaDrawer(d, row) {
             + (ve.bs ? '<div class="dr-warn">🕳️ 지하층 물건이라 비교 거래를 지하 기준(일반층의 약 62%)으로 맞춰 계산했어요 - 층 정보가 실제와 다르면 "층" 값을 확인하세요</div>' : '')
             + (ve.src === 'stack'
                 ? '<div class="dr-sub">종합 평가: 같은 건물·같은 동·반경 생활권의 최근 2년 거래를 층·연식·승강기·공시가격과 함께 모델이 종합한 값(단계 표시는 같은 건물·동 거래 수 기준). 이 값보다 낮게 팔릴 가능성이 약 10%인 지점은 ' + r2(ve.lo) + '(과거 시험 기준).'
-                : '<div class="dr-sub">같은 건물 24개월 → 같은 동 12개월(준공 ±3년) → 시군구 순으로 비교 거래의 ㎡당 가격을 이 물건의 연식·면적·층 조건으로 환산한 중간값 × 면적(지금까지의 최근 거래 기준). 실제 값이 ' + r2(ve.lo) + '~' + r2(ve.hi) + ' 사이였던 비율 80%(백테스트).')
+                : '<div class="dr-sub">같은 건물 24개월 → 같은 동 12개월(준공 ±8년 안, 가까울수록 큰 비중) → 시군구 순으로 비교 거래의 ㎡당 가격을 이 물건의 연식·면적·층 조건으로 환산하고 준공연도가 비슷한 거래에 더 큰 비중을 둔 중간값 × 면적(지금까지의 최근 거래 기준). 실제 값이 ' + r2(ve.lo) + '~' + r2(ve.hi) + ' 사이였던 비율 80%(백테스트).')
             + (ve.capped ? '<br><span style="color:#7c3aed;">📋 매물 호가 상한 적용: ' + bbEsc(ve.capped.desc) + ' (실거래 기반 ' + fmt(ve.estTrade) + ')</span>' : '') + '</div></div>';
     }
     if (mp) {
