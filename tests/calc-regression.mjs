@@ -159,6 +159,11 @@ const results = await page.evaluate(async () => {
   ok('저감 단계에 안 맞으면 등록 자료 값', villaFails(6650, 10000, { failCount: 1 }) === 1, villaFails(6650, 10000, { failCount: 1 }));
   // 낙찰가 모델 입력은 학습 코드(fails_stage)와 같은 저감 단계(2026-12-13)
   [[4900, 10000, '2'], [5600, 10000, '2'], [3430, 10000, '3'], [1680, 10000, '4'], [6650, 10000, '2'], [10000, 10000, '0'], [5000, 0, '?']].forEach(([m, a2, e]) => ok('낙찰가 모델 유찰 입력 ' + m + '/' + a2, villaFailsKey(m, a2) === e, villaFailsKey(m, a2)));
+  // 화면 추천가 한 곳(2026-12-13: 목록 '추천가 없음'인데 상세에 최저가 아래 금액)
+  ok('추천가: 고르기 결과 없으면 표시 안 함', recShown({ type: 'apt', recBid: 6118, minBid: 7448 }) === null, recShown({ type: 'apt', recBid: 6118, minBid: 7448 }));
+  ok('추천가: 고르기 결과 표시', recShown({ type: 'apt', recBid: 8000, minBid: 7448, pick: { ev: { bid: 8100 } } }) === 8100);
+  ok('추천가: 최저가 아래는 어떤 경우도 표시 안 함', recShown({ recBid: 100, minBid: 200 }) === null && recShown({ type: 'apt', minBid: 200, pick: { ev: { bid: 100 } } }) === null);
+  ok('화면에 recBid를 직접 내보내지 않음', ![uxCardHtml, renderBidDrawer].some((fn) => /(fmt|toEok|pnFmtEok|f)\((String\()?(row|r|rowD)\.recBid/.test(String(fn))));
   ledger.items = []; myAssets.items = [];
   return R;
 });

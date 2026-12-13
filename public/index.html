@@ -5653,8 +5653,15 @@ function renderVillaLite(body) {
     window.__villaLastHtml = h; window.__villaLastKey = vKey;
     body.innerHTML = h;
 }
+var hsPtsFailed = false;
+function hsPtsEnsure() {
+    if (homestayPts || homestayLoading || hsPtsFailed) return; homestayLoading = true;
+    var done = function() { homestayLoading = false; try { if (bidDrawerId != null) renderBidDrawer(); } catch (e) {} };
+    fetch('/api/data-coverage?mode=homestayPts').then(function(r) { return r.json(); }).then(function(d) { if (d && d.pts) homestayPts = d.pts; else hsPtsFailed = true; done(); }).catch(function() { hsPtsFailed = true; done(); });
+}
 function buildingDetailHtml(row, st) {
     var a = row.a;
+        hsPtsEnsure();
         var info = st.info, t = info && info.title, chk = st.chk, f = function(v, u) { return v == null || v === '' ? '-' : v + (u || ''); };
         var h = (!t ? '<div class="dr-warn" style="margin-bottom:6px;">건축물대장을 못 찾았어요. 도로명 주소(예: 문학길 102-2)를 넣으면 찾아 연식·승강기를 채워요 <input id="bld-road-input" style="width:60%;font-size:12px;" placeholder="인천 미추홀구 문학길 102-2"> <button id="bld-road-btn" class="modal-btn btn-gray" onclick="bldgFindByRoad(\'' + String(row.id).replace(/'/g, "\\'") + '\')">찾기</button></div>' : '') + (a.bldgMethod ? '<div class="dr-sub">대장 찾은 방법: ' + ({ 'road-lot': '도로명 → 대표 지번', 'near-lot': '같은 본번의 인접 부번', 'road-scan': '법정동 전체 도로명 검색(최후 수단)' }[a.bldgMethod] || a.bldgMethod) + '</div>' : '') + (bldUseWarn(t) ? '<div class="dr-warn" style="margin-bottom:6px;">⚠️ ' + bbEsc(bldUseWarn(t)) + (a.bldgBunji ? '' : '') + '</div>' : '') + (a.bldgBunji ? '<div class="dr-sub">대장 번지: ' + bbEsc(a.bldgBunji) + ' (경매 주소 번지 ' + bbEsc(a.bunji || '') + ' → 도로명 주소로 찾은 대표 번지)</div>' : '') + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' + hsPill(chk.verdict, st.quota) + '<span class="bb-sub">' + bbEsc(a.addr || '') + (a.floor ? ' · ' + a.floor + '층' : '') + (a.pyung ? ' · ' + a.pyung + '평' : '') + '</span></div>';
         var ve = null, vc0 = villaVeCache[row.id]; if (vc0 && vc0.ve) ve = vc0.ve; else if (deviceCalcOn()) { try { ve = villaSaleEst(a); } catch (e) {} } // 저장된 계산 우선(지역 자료가 내려가 있어도 바로)
@@ -5669,7 +5676,7 @@ function buildingDetailHtml(row, st) {
         var dk = hsDongKey(a.addr), ag = dk && homestayAgg && homestayAgg.byDong ? homestayAgg.byDong[dk] : null, near = hsNearby(a, 200);
         h += '<h4 style="margin:12px 0 4px;">📍 이 지역 도시민박 현황</h4>';
         h += ag ? '<div><span class="hs-pill" style="background:' + (HS_STATE[ag.state] || HS_STATE['안정']).c + ';">' + (HS_STATE[ag.state] || HS_STATE['안정']).t + '</span> ' + bbEsc(dk.replace('|', ' ')) + ' 영업 <b>' + ag.open + '곳</b> · 최근 1년 신규 ' + ag.new1y + ' · 폐업 ' + ag.closed1y + ' → 순증 <b>' + (ag.net1y > 0 ? '+' : '') + ag.net1y + '</b> (그 전 1년 신규 ' + ag.new2y + ')</div>' : '<div class="bb-sub">이 동은 등록된 도시민박 업소가 거의 없거나 집계에 없어요.</div>';
-        h += '<div>반경 200m 등록 업소: ' + (near == null ? '<span class="bb-sub">불러오는 중…</span>' : '<b>' + near + '곳</b>') + '</div>';
+        h += '<div>반경 200m 등록 업소: ' + (near == null ? '<span class="bb-sub">' + (homestayPts ? '좌표가 없어 확인할 수 없어요' : (hsPtsFailed ? '자료를 받지 못했어요' : '불러오는 중…')) + '</span>' : '<b>' + near + '곳</b>') + '</div>';
         if (t) {
             var elv = (t.rideElvtCnt || 0) + (t.emgenElvtCnt || 0), park = (t.indrAutoUtcnt || 0) + (t.oudrAutoUtcnt || 0) + (t.indrMechUtcnt || 0) + (t.oudrMechUtcnt || 0);
             h += '<h4 style="margin:12px 0 4px;">🏢 건축물대장 표제부</h4><table>'
@@ -16597,7 +16604,7 @@ function myrVerdict(a, R, my, cmp, bidWon, opts, row) {
     var man = function(v) { return toEok(String(Math.round(v / 10000))); };
     if (!R.registry || !R.registry.length) up('yellow', '건물등기(권리 목록)를 못 읽었어요 - 권리분석을 믿을 수 없어요. 등기부를 직접 확인하세요.');
     if (!my.base) up('yellow', '말소기준권리를 정하지 못했어요(근저당·압류 등 없음 또는 못 읽음) - 등기부를 직접 확인하세요.');
-    var ex = my.extraWon, minM = row ? (parseInt(row.minBid) || parseInt(a.minBid) || 0) : 0, recM = row && row.recBid ? row.recBid : 0;
+    var ex = my.extraWon, minM = row ? (parseInt(row.minBid) || parseInt(a.minBid) || 0) : 0, recM = recShown(row) || 0;
     var appEx = cmp && cmp.appAssumedAtRef != null ? cmp.appAssumedAtRef : null, minWon = minM * 10000;
     var wvExplains = !!(R.waiver && R.waiver.hard && R.waiver.tankExt && appEx != null && appEx <= MYR_DIFF_WON);  // 확약서(인수조건변경)가 법원에 제출됐다면 법 기준 추가금이 사라짐
     if (ex != null && ex > 0) {
@@ -16775,7 +16782,7 @@ function myrTaxSim(a, R, my, row, bidWon, opts) {
     if (z == null) return out;
     out.base = user; out.baseAssumed = z;
     out.rows = amts.map(function(T) { var v = inca(user + T); return { T: T, assumed: v, d: v == null ? null : v - z }; });
-    out.recM = row && row.recBid ? row.recBid : 0; out.minM = row ? (parseInt(row.minBid) || parseInt(a.minBid) || 0) : 0;
+    out.recM = recShown(row) || 0; out.minM = row ? (parseInt(row.minBid) || parseInt(a.minBid) || 0) : 0;
     return out;
 }
 function myrMissedChecklist(a, R, my, tx, row) {
@@ -16975,13 +16982,13 @@ function myrStoryHtml(a, R, my, vd, bidWon, row) {
 /* 2026-11-30 후보 판정용 내 권리분석 단계만(🟢 green / 🟡 yellow / 🔴 red, 자료 없으면 null) - 상세 창(myrPanelHtml)과 같은 입력 */
 function rightsLevelFor(row) {
     var a = row && row.a, R = a && a.rights; if (!R || (!(R.registry || []).length && !(R.tenants || []).length)) return null;
-    var minWon = (parseInt(row.minBid) || parseInt(a.minBid) || 0) * 10000, recWon = row.recBid ? Math.round(row.recBid * 10000) : 0, bidWon = recWon || minWon, opts = { addr: a.addr, extraPriorWon: (parseInt(a.assumedPrior) || 0) * 10000 + (R.extraPriorWon || 0) };
+    var minWon = (parseInt(row.minBid) || parseInt(a.minBid) || 0) * 10000, recWon = recShown(row) ? Math.round(recShown(row) * 10000) : 0, bidWon = recWon || minWon, opts = { addr: a.addr, extraPriorWon: (parseInt(a.assumedPrior) || 0) * 10000 + (R.extraPriorWon || 0) };
     var my = myrAnalyze(a, R, bidWon, opts), cmp = myrCompare(a, R, my, minWon || bidWon, opts), vd = myrVerdict(a, R, my, cmp, bidWon, opts, row);
     return vd && vd.level || null;
 }
 function myrPanelHtml(row) {
     var a = row.a, R = a.rights; if (!R || (!(R.registry || []).length && !(R.tenants || []).length)) return '';
-    var minWon = (parseInt(row.minBid) || parseInt(a.minBid) || 0) * 10000, recWon = row.recBid ? Math.round(row.recBid * 10000) : 0, bidWon = recWon || minWon, opts = { addr: a.addr, extraPriorWon: (parseInt(a.assumedPrior) || 0) * 10000 + (R.extraPriorWon || 0) };
+    var minWon = (parseInt(row.minBid) || parseInt(a.minBid) || 0) * 10000, recWon = recShown(row) ? Math.round(recShown(row) * 10000) : 0, bidWon = recWon || minWon, opts = { addr: a.addr, extraPriorWon: (parseInt(a.assumedPrior) || 0) * 10000 + (R.extraPriorWon || 0) };
     var my, cmp, vd, man = function(v) { return toEok(String(Math.round(v / 10000))); };
     try { my = myrAnalyze(a, R, bidWon, opts); cmp = myrCompare(a, R, my, minWon || bidWon, opts); vd = myrVerdict(a, R, my, cmp, bidWon, opts, row); } catch (e) { return '<div class="dr-sec"><h4>🧭 내 권리분석</h4><div class="dr-warn">계산 중 오류: ' + bbEsc(String(e.message || e)) + '</div></div>'; }
     var pill = { green: ['🟢 입찰 가능', '#dcfce7', '#166534'], yellow: ['🟡 조건부 - 확인 후 입찰', '#fef9c3', '#854d0e'], red: ['🔴 패스', '#fee2e2', '#991b1b'] }[vd.level];
@@ -17136,7 +17143,7 @@ function rightsPanelHtmlBase(row) {
         return h + '<div class="dr-sub" style="margin:4px 0;line-height:1.6;">📲 <b>경매정보 모으기</b>는 맥의 크롬 확장프로그램(탱크옥션 상세 → "📤 보내기")으로 해요. 보내면 이 화면(아이패드 포함)에 자동으로 나타나요. 아이패드에서는 크롬 확장을 쓸 수 없어서, 탱크옥션 상세 화면을 <b>전체 선택·복사</b>해 아래에 붙여넣으면 본문(임차인·등기) 기준으로만 분석해요(사건내역·문건/송달·명세서·세대열람은 맥 확장으로 보내야 읽혀요).</div><textarea id="rights-paste" rows="4" style="width:100%;box-sizing:border-box;font-size:12px;" placeholder="탱크옥션 물건 상세 페이지 전체(임차인 현황·건물등기 포함)를 복사해 붙여넣기"></textarea>'
             + '<button class="modal-btn btn-gray" style="margin-top:4px;" onclick="rightsApplyPaste(\'' + id + '\')">⚖️ 분석하기</button></div>';
     }
-    var minWon = (parseInt(row.minBid) || parseInt(a.minBid) || 0) * 10000, recWon = row.recBid ? Math.round(row.recBid * 10000) : 0, opts = { addr: a.addr, extraPriorWon: (parseInt(a.assumedPrior) || 0) * 10000 + (R.extraPriorWon || 0) };
+    var minWon = (parseInt(row.minBid) || parseInt(a.minBid) || 0) * 10000, recWon = recShown(row) ? Math.round(recShown(row) * 10000) : 0, opts = { addr: a.addr, extraPriorWon: (parseInt(a.assumedPrior) || 0) * 10000 + (R.extraPriorWon || 0) };
     var wMin = minWon ? rightsWaterfall(R, minWon, opts) : null, wRec = recWon ? rightsWaterfall(R, recWon, opts) : null, w0 = wRec || wMin;
     h += '<div class="dr-sub">말소기준일 ' + (R.baseDate || '-') + ' · 배당요구종기 ' + (R.distDeadline || '-') + (w0 && w0.startDate ? ' · 경매개시 ' + w0.startDate : '') + (R.pastedAt ? ' · ' + new Date(R.pastedAt).toISOString().slice(0, 10) + ' 붙여넣음' : '') + '</div>';
     if (R.unpaidMgmt) h += '<div class="dr-sub">미납 관리비(탱크옥션 체납내역) ' + eok(R.unpaidMgmt.won) + (R.unpaidMgmt.date ? ' · 조사 ' + R.unpaidMgmt.date : '') + (R.unpaidMgmt.note ? ' · ' + bbEsc(R.unpaidMgmt.note) : '') + ' → ' + ((parseInt(a.unpaidMgmtFee) || 0) === Math.ceil(R.unpaidMgmt.won / 10000) ? '비용에 반영됨' : '이미 입력한 미납 관리비 ' + eok((parseInt(a.unpaidMgmtFee) || 0) * 10000) + ' 사용 중') + ' (낙찰자는 공용부분만 인수하므로 전기·수도 등이 섞였으면 실제 부담은 더 적을 수 있어요)</div>';
@@ -22098,7 +22105,7 @@ function winRangeForRow(r, compact) {   // 아파트 행
     try {
         if (!r || !r.winbid || !r.winbid.price) return '';
         var rg = winbidRangeFor(r.winbid, r), est = r.winbid.est || r.sale;
-        return winRangeHtml({ type: 'apt', price: r.winbid.price, lo: rg ? (rg.wide ? rg.lo90 : rg.p25) : null, hi: rg ? (rg.wide ? rg.hi90 : rg.p75) : null, wide: !!(rg && rg.wide), rec: r.recBid, fails: r.fails, ratio: est > 0 && r.minBid ? r.minBid / est : null, compact: compact });
+        return winRangeHtml({ type: 'apt', price: r.winbid.price, lo: rg ? (rg.wide ? rg.lo90 : rg.p25) : null, hi: rg ? (rg.wide ? rg.hi90 : rg.p75) : null, wide: !!(rg && rg.wide), rec: recShown(r), fails: r.fails, ratio: est > 0 && r.minBid ? r.minBid / est : null, compact: compact });
     } catch (e) { return ''; }
 }
 function winRangeForVilla(r, ev, compact) {   // 빌라 행
@@ -24149,7 +24156,7 @@ var BID_BOARD_COLS = [
     { key: 'pop', label: '거래량 순위', val: function(r, popRankOf) { var v = popRankOf(r); return v >= 9999 ? null : v; } },
     { key: 'minBid', label: '최저가', right: true, val: function(r) { return r.minBid || null; } },
     { key: 'sale', label: '예상매도가', right: true, val: function(r) { return r.sale || null; } },
-    { key: 'rec', label: '추천 입찰가', right: true, val: function(r) { return r.recBid || null; } },
+    { key: 'rec', label: '추천 입찰가', right: true, val: function(r) { return recShown(r); } },
     { key: 'room', label: '최저가 대비', right: true, val: function(r) { return r.roomPct; } },
     { key: 'risk', label: '지역 위험', val: function(r) { return r.risk ? (r.risk.level === '높음' ? 1 : 0) : null; } },
     { key: 'catchup', label: '대장 따라잡기', right: true, val: function(r) { return r.catchup; } }
@@ -24171,7 +24178,7 @@ function renderBidBoardRow(r) {
     var sbd = r.pending ? null : saleBandFor(r);
     if (sbd) saleCell += '<div class="bb-band" title="낙찰 후 6개월 안에 실제 팔린 가격이 예상매도가의 이 범위(10~90%)에 들었어요. 같은 단지 같은 평형 거래가 ' + sbd.n + '건이라 이 폭이에요">범위 ' + toEok(String(sbd.lo)) + ' ~ ' + toEok(String(sbd.hi)) + '</div>';
     var issuePill = r.issueSuspect ? '<div style="margin-top:3px;"><span class="bb-pill" style="background:' + (r.issueSuspect.level === 'high' ? '#fee2e2;color:#b91c1c' : '#ffedd5;color:#c2410c') + ';" title="' + bbEsc(r.issueSuspect.why.join(' · ')) + ' - 보증금 등 인수할 권리가 있을 가능성이 높아요. 매각물건명세서 확인 필요">🚩 이슈 ' + (r.issueSuspect.level === 'high' ? '강한 의심' : '의심') + '</span></div>' : '';
-    var recCell = r.recBid ? '<b>' + toEok(String(r.recBid)) + '</b>' + (r.recAggr ? '<div class="bb-sub" style="color:#7c3aed;" title="2등과 아깝게 지는 경우까지만 잡는 가격(추천가 +3% 한도, 마진 1,000만 이상 유지). 과거 기회·버팀 물건에서 실제 낙찰이 약 2배(22→42건)">적극 ' + toEok(String(r.recAggr)) + '</div>' : '') + (r.safetyExtra ? '<div class="bb-sub" style="color:#e65100;">손해 주의 여유: ' + toEok(String(r.safetyExtra)) + ' 더 낮춤 (원래 ' + toEok(String(r.recBidRaw)) + ')</div>' : '') + (r.resaleVat ? '<div class="bb-sub" style="color:#c2410c;">부가세 ' + toEok(String(r.resaleVat)) + (r.vatEstimated ? '(추정)' : '') + ' 반영</div>' : '') + '<div class="bb-sub">마진 ' + toEok(String(r.margin)) + (r.marginUser ? '(내가 정함)' : '(추천' + (r.popEff && r.popEff.tier === '하위40%' ? ', 거래 드묾 +2%' : '') + ')') + '</div>' + winbidLineHtml(r.winbid, true) : '<span class="bb-sub">-</span>';
+    var recCell = recShown(r) ? '<b>' + toEok(String(recShown(r))) + '</b>' + (r.recAggr ? '<div class="bb-sub" style="color:#7c3aed;" title="2등과 아깝게 지는 경우까지만 잡는 가격(추천가 +3% 한도, 마진 1,000만 이상 유지). 과거 기회·버팀 물건에서 실제 낙찰이 약 2배(22→42건)">적극 ' + toEok(String(r.recAggr)) + '</div>' : '') + (r.safetyExtra ? '<div class="bb-sub" style="color:#e65100;">손해 주의 여유: ' + toEok(String(r.safetyExtra)) + ' 더 낮춤 (원래 ' + toEok(String(r.recBidRaw)) + ')</div>' : '') + (r.resaleVat ? '<div class="bb-sub" style="color:#c2410c;">부가세 ' + toEok(String(r.resaleVat)) + (r.vatEstimated ? '(추정)' : '') + ' 반영</div>' : '') + '<div class="bb-sub">마진 ' + toEok(String(r.margin)) + (r.marginUser ? '(내가 정함)' : '(추천' + (r.popEff && r.popEff.tier === '하위40%' ? ', 거래 드묾 +2%' : '') + ')') + '</div>' + winbidLineHtml(r.winbid, true) : '<span class="bb-sub">-</span>';
     var roomCell = r.roomPct == null ? '<span class="bb-sub">-</span>'
         : '<b style="color:' + (r.roomPct >= 0 ? '#2e7d32' : '#c62828') + ';">' + (r.roomPct >= 0 ? r.roomPct + '% 여유' : Math.abs(r.roomPct) + '% 부족') + '</b>'
           + '<div class="bb-sub">' + (r.roomPct >= 0 ? '최저가보다 ' + toEok(String(r.recBid - r.minBid)) + ' 더 써도 됨' : '한 번 더 떨어지면 다시 보기') + '</div>';
@@ -24350,6 +24357,13 @@ function canonCost(row) {
     } catch (e) { return null; }
 }
 /* 추천가 계산값(pe)에서 순이익·세전만 공통 계산값으로 바꾼 복사본 - 화면 표시용 */
+/* 화면에 보여 주는 추천 입찰가는 한 곳에서(2026-12-13 전수검사: 목록은 '추천가 없음'인데 상세 요약엔 최저가보다 낮은 금액 1,046건).
+   row.recBid는 최저가 아래여도 채워 두는 계산용 값 → 아파트는 목록과 같은 추천가 고르기 결과만, 최저가보다 낮으면 표시 안 함 */
+function recShown(r) {
+    if (!r) return null;
+    var b = r.type === 'apt' && !r.saleFromListing ? (r.pick && r.pick.ev && r.pick.ev.bid) : r.recBid;
+    return b > 0 && !(r.minBid && b < r.minBid) ? b : null;
+}
 function shownPe(row, pe) {
     if (!pe || !(pe.bid > 0)) return pe;
     var c = canonCost(row); if (!c || c.bid !== pe.bid) return pe;
@@ -24539,7 +24553,7 @@ function repairScenarios(row) {
             r3 = Object.assign({}, row, { a: Object.assign({}, a, { repair: lv[1] }), notes: (row.notes || []).slice(), warns: (row.warns || []).slice() });
             finalizeBidBoardRow(r3, true); pl = bidPlanFor(r3, false);
         } catch (e) { r3 = null; try { r3 = computeBidBoardRow(Object.assign({}, a, { repair: lv[1] })); pl = bidPlanFor(r3, false); } catch (e2) {} }
-        return { label: lv[0], rep: lv[1], rec: r3 && r3.recBid, max: pl && pl.max ? pl.max.bid : null, p: r3 && r3.winbid ? r3.winbid.probRec : null };
+        return { label: lv[0], rep: lv[1], rec: recShown(r3), max: pl && pl.max ? pl.max.bid : null, p: r3 && r3.winbid ? r3.winbid.probRec : null };
     });
     row._repSc = { sig: sig, list: list };
     return list;
@@ -24715,7 +24729,7 @@ async function renderBidDrawer() {
         + '<div style="margin-top:6px;"><span class="bb-verdict" style="color:' + v.color + ';background:' + v.bg + ';">' + v.label + '</span>'
         + (row.sweet ? ' <span class="bb-pill" style="background:#e8f5e9;color:#2e7d32;">👍 입찰 추천 구간</span>' : '') + (row.overshoot ? ' <span class="bb-pill" style="background:#fff3e0;color:#e65100;">⚠️ 손해 주의</span>' : '') + (row.bulk ? ' <span class="bb-pill" style="background:#fee2e2;color:#b91c1c;">🏢 대량 경매 ' + row.bulkN + '건</span>' : '')
         + (row.niche ? ' <span class="bb-pill" style="background:#e0f2f1;color:#00695c;">🧭 틈새</span>' : '') + (row.sturdy ? ' <span class="bb-pill" style="background:#ecfeff;color:#0e7490;">🛡️ 버팀 ' + Math.round(row.ownStats.jeonse.ratio * 100) + '%</span>' : '') + (row.hardHold ? ' <span class="bb-pill" style="background:#fffbeb;color:#92400e;">⏳ 버티기 어려움 ' + Math.round(row.ownStats.jeonse.ratio * 100) + '%</span>' : '') + (row.opportunity ? ' <span class="bb-pill" style="background:#fff8e1;color:#e65100;">🎯 기회</span>' : '') + '</div>'
-        + (bidBoardState.lite && row.type === 'apt' ? '' : '<div class="dr-big"><div><span>예상매도가</span><b>' + fmt(row.sale) + '</b></div><div><span>추천 입찰가</span><b style="color:#16a34a;">' + fmt(row.recBid) + '</b>' + (row.recAggr ? '<span style="color:#7c3aed;margin-top:2px;">적극 ' + fmt(row.recAggr) + '</span>' : '') + '</div><div><span>최저가</span><b>' + fmt(row.minBid) + '</b></div></div>');
+        + (bidBoardState.lite && row.type === 'apt' ? '' : '<div class="dr-big"><div><span>예상매도가</span><b>' + fmt(row.sale) + '</b></div><div><span>추천 입찰가</span><b style="color:#16a34a;">' + fmt(recShown(row)) + '</b>' + (row.recAggr ? '<span style="color:#7c3aed;margin-top:2px;">적극 ' + fmt(row.recAggr) + '</span>' : '') + '</div><div><span>최저가</span><b>' + fmt(row.minBid) + '</b></div></div>');
     var issueHtml = '';
     if (row.issueSuspect) {
         issueHtml = '<div class="dr-issue ' + row.issueSuspect.level + '"><b>🚩 이슈 ' + (row.issueSuspect.level === 'high' ? '강한 의심' : '의심') + '</b> - ' + bbEsc(row.issueSuspect.why.join(' · '))
@@ -25880,7 +25894,7 @@ function auctionQueueTargets() {
         if (!r.a.bidDate || r.a.bidDate < tom) return;
         var k = String(r.a.caseNo).replace(/타경/g, '-').replace(/\s+/g, ''); if (seen[k]) return; seen[k] = 1;
         var pm = false; try { pm = !!permitFor(r.a); } catch (e) {}
-        out.push({ caseNo: k, name: r.a.name || r.a.addr || '', sale: r.a.bidDate || '', rec: r.recBid || 0, id: r.a.id, permit: pm });
+        out.push({ caseNo: k, name: r.a.name || r.a.addr || '', sale: r.a.bidDate || '', rec: recShown(r) || 0, id: r.a.id, permit: pm });
     });
     out.sort(function(x, y) { return (x.permit - y.permit) || ((x.sale || '9999') < (y.sale || '9999') ? -1 : ((x.sale || '9999') > (y.sale || '9999') ? 1 : (y.rec - x.rec))); });  // 비규제(허가구역 밖) 먼저, 그다음 매각일 순
     return out;
@@ -33005,18 +33019,18 @@ async function wrDetailRecalc(caseNo, region) {
             return { label: lv[0], rep: lv[1], row: r3, pl: pl, net: net };
         });
         h += '<div class="wr-sec"><b>오늘 앱이 다시 계산한 값</b> <span class="pn-muted">(성적 아님 · 입찰일을 내일로 가정, 전체 수리, 오늘 자료·모델)</span>'
-            + '<table class="pn-table"><tbody><tr><td>예상매도가</td><td class="r">' + f(rowD.sale) + '</td></tr><tr><td>추천 입찰가</td><td class="r">' + f(rowD.recBid) + '</td></tr><tr><td>예상 낙찰가</td><td class="r">' + f(rowD.winbid && rowD.winbid.price) + '</td></tr>'
-            + '<tr><td>낙찰 가능성(보정 후)</td><td class="r">' + (rowD.winbid && rowD.winbid.probRec != null ? (Math.round(rowD.winbid.probRec * 1000) / 10).toFixed(1) + '%' : '-') + '</td></tr><tr><td>최저가</td><td class="r">' + f(rowD.minBid) + '</td></tr></tbody></table></div>';
+            + '<table class="pn-table"><tbody><tr><td>예상매도가</td><td class="r">' + f(rowD.sale) + '</td></tr><tr><td>추천 입찰가</td><td class="r">' + f(recShown(rowD)) + '</td></tr><tr><td>예상 낙찰가</td><td class="r">' + f(rowD.winbid && rowD.winbid.price) + '</td></tr>'
+            + '<tr><td>낙찰 가능성(보정 후)</td><td class="r">' + (recShown(rowD) && rowD.winbid && rowD.winbid.probRec != null ? (Math.round(rowD.winbid.probRec * 1000) / 10).toFixed(1) + '%' : '-') + '</td></tr><tr><td>최저가</td><td class="r">' + f(rowD.minBid) + '</td></tr></tbody></table></div>';
         // 수리비 3가지
         h += '<div class="wr-sec"><b>수리비 가정 3가지에 따른 입찰 가이드</b><div class="pn-muted">같은 물건·같은 예상매도가인데 수리를 얼마나 하느냐에 따라 입찰 상한이 달라져요. <b>마진 확보 상한</b>은 그 수리 가정에서 최소 순이익(기본 500만 · 1층 600만 · 지방은 거래가 적으면 더 높음)이 남는 가장 높은 입찰가(수리비가 적을수록 올라가요)이고, <b>마지막 칸</b>은 상한이 아니라 <b>실제 낙찰가(' + f(it.actual) + ')로 샀다면</b> 남았을 순이익이에요. 상한보다 낙찰가가 낮으면 최소 순이익보다 많이 남고, 높으면 적게 남아요.</div>'
             + '<table class="pn-table"><thead><tr><th>수리 가정</th><th class="r">수리비</th><th class="r">예상매도가</th><th class="r">마진 확보 상한<br><span class="pn-muted">괄호 = 남는 순이익</span></th><th class="r">낙찰가와 상한의 차이</th><th class="r">추천 입찰가</th><th class="r">낙찰 가능성</th><th class="r">실제 낙찰가로 샀다면 순이익</th></tr></thead><tbody>'
             + rows3.map(function(r) {
-                return '<tr><td>' + esc(r.label) + '</td><td class="r">' + f(r.rep) + '</td><td class="r">' + f(r.row.sale) + '</td><td class="r">' + (r.pl && r.pl.max ? '<b>' + f(r.pl.max.bid) + '</b>' + (r.pl.max.net != null ? ' <span class="pn-muted">(' + f(r.pl.max.net) + ')</span>' : '') : '-') + '</td><td class="r" style="color:#6b7280;">' + (r.pl && r.pl.max && it.actual ? (it.actual <= r.pl.max.bid ? '낙찰가가 ' + f(r.pl.max.bid - it.actual) + ' 낮음' : '낙찰가가 ' + f(it.actual - r.pl.max.bid) + ' 높음') : '-') + '</td><td class="r"><b>' + f(r.row.recBid) + '</b></td><td class="r">' + (r.row.winbid && r.row.winbid.probRec != null ? Math.round(r.row.winbid.probRec * 100) + '%' : '-') + '</td><td class="r" style="color:' + (r.net != null && r.net < 1000 ? '#b91c1c' : '#15803d') + ';"><b>' + (r.net != null ? f(r.net) : '-') + '</b></td></tr>';
+                return '<tr><td>' + esc(r.label) + '</td><td class="r">' + f(r.rep) + '</td><td class="r">' + f(r.row.sale) + '</td><td class="r">' + (r.pl && r.pl.max ? '<b>' + f(r.pl.max.bid) + '</b>' + (r.pl.max.net != null ? ' <span class="pn-muted">(' + f(r.pl.max.net) + ')</span>' : '') : '-') + '</td><td class="r" style="color:#6b7280;">' + (r.pl && r.pl.max && it.actual ? (it.actual <= r.pl.max.bid ? '낙찰가가 ' + f(r.pl.max.bid - it.actual) + ' 낮음' : '낙찰가가 ' + f(it.actual - r.pl.max.bid) + ' 높음') : '-') + '</td><td class="r"><b>' + f(recShown(r.row)) + '</b></td><td class="r">' + (recShown(r.row) && r.row.winbid && r.row.winbid.probRec != null ? Math.round(r.row.winbid.probRec * 100) + '%' : '-') + '</td><td class="r" style="color:' + (r.net != null && r.net < 1000 ? '#b91c1c' : '#15803d') + ';"><b>' + (r.net != null ? f(r.net) : '-') + '</b></td></tr>';
             }).join('') + '</tbody></table></div>';
         // 입찰가 고르기 + 비용 구성
         try { h += '<div class="wr-sec">' + bidPlanHtml(rowD, function(x) { return x ? toEok(String(Math.round(x))) : '-'; }) + '</div>'; } catch (e) {}
         var cl = null; try { cl = bidCostLines(rowD); } catch (e) {}
-        if (cl) h += '<div class="wr-sec"><b>비용 구성</b> <span class="pn-muted">(추천가 ' + f(rowD.recBid) + ' · 전체 수리 기준)</span><table class="pn-table"><tbody>' + cl.lines.map(function(x) { return '<tr><td>' + esc(x[0]) + '</td><td class="r">' + f(x[1]) + '</td></tr>'; }).join('') + '<tr><td><b>비용 합계</b></td><td class="r"><b>' + f(cl.cost) + '</b></td></tr><tr><td>세전 이익 (매도가 − 입찰가 − 비용)</td><td class="r">' + f(cl.pre) + '</td></tr><tr><td>세금</td><td class="r">' + f(cl.tax) + '</td></tr><tr><td><b>순이익(세후)</b></td><td class="r"><b>' + f(cl.net) + '</b></td></tr></tbody></table></div>';
+        if (cl) h += '<div class="wr-sec"><b>비용 구성</b> <span class="pn-muted">(' + (recShown(rowD) ? '추천가 ' + f(recShown(rowD)) : '최저가 ' + f(rowD.minBid)) + ' · 전체 수리 기준)</span><table class="pn-table"><tbody>' + cl.lines.map(function(x) { return '<tr><td>' + esc(x[0]) + '</td><td class="r">' + f(x[1]) + '</td></tr>'; }).join('') + '<tr><td><b>비용 합계</b></td><td class="r"><b>' + f(cl.cost) + '</b></td></tr><tr><td>세전 이익 (매도가 − 입찰가 − 비용)</td><td class="r">' + f(cl.pre) + '</td></tr><tr><td>세금</td><td class="r">' + f(cl.tax) + '</td></tr><tr><td><b>순이익(세후)</b></td><td class="r"><b>' + f(cl.net) + '</b></td></tr></tbody></table></div>';
         // 시세 근거: 같은 평형 거래(층 표시)
         var os = rowD.ownStats || {}, trs = drawerTrades(rowD);
         h += '<div class="wr-sec"><b>예상매도가 근거: 같은 단지·같은 평형 최근 거래</b> <span class="pn-muted">(이 물건은 ' + (a.floor ? a.floor + '층' : '층 미상') + ' · 층 ±3 거래에 ★)</span>'
@@ -35166,10 +35180,10 @@ function renderAuctionSummaryCard(a) {
         + '<div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;"><b style="font-size:14px;">입찰 판단</b>'
         + '<span class="bb-verdict" style="color:' + v.color + ';background:' + v.bg + ';font-weight:700;border-radius:10px;padding:1px 8px;font-size:12px;">' + (r.opportunity ? '🎯 ' : '') + (r.assumedFail ? '유찰되면 ' : '') + v.label + '</span>'
         + (r.dday ? '<span class="pn-muted" style="margin-left:auto;">' + r.dday.label + '</span>' : '') + '</div>'
-        + buildPriceLadderSvg(r.minBid, r.recBid, r.sale)
+        + buildPriceLadderSvg(r.minBid, recShown(r), r.sale)
         + '<div class="pn-stats">'
         + st('예상매도가', r.sale ? pnFmtEok(r.sale) : '-', r.saleFromListing ? '호가·매물 반영' : (r.salePresale ? '분양권 ' + r.salePresale.n + '건' : (r.own ? '같은 단지 ' + r.own + '건' : '')) + (r.ownStats && r.ownStats.recent ? '<br>최근 ' + r.ownStats.recent.date.slice(2, 7).replace('-', '.') + ' ' + r.ownStats.recent.floor + '층 ' + pnFmtEok(r.ownStats.recent.price) + (r.ownStats.recent.similarFloor ? '' : '(다른 층)') : ''))
-        + st('추천 입찰가', r.recBid ? pnFmtEok(r.recBid) : '-', r.margin ? '마진 ' + pnFmtEok(r.margin) : '')
+        + st('추천 입찰가', recShown(r) ? pnFmtEok(recShown(r)) : '-', recShown(r) && r.margin ? '마진 ' + pnFmtEok(r.margin) : '')
         + st('최저가 대비', room, r.minBid ? '최저 ' + pnFmtEok(r.minBid) : '')
         + st('생활권 거래량', r.liv && r.liv.rank ? r.liv.rank + '위/' + r.liv.of : '-', r.liv ? (r.liv.radius / 1000) + 'km' : '')
         + st('동 거래량', r.pop && !r.pop.noRecent ? r.pop.rankInDong + '위/' + r.pop.complexesInDong : (r.lf && r.lf.isLeader ? (r.lf.only ? '단독' : '대장') : '-'), r.popular ? '🔥 인기' : '')
@@ -35506,7 +35520,7 @@ function uxCardHtml(row) {
     });
     var prob = prob0 != null ? Math.round(prob0 * 1000) / 10 + '%' : '-';
     return '<div class="ux-card ' + (go ? 'go' : '') + '"><div class="ux-top">' + verdictText(go, watch, true) + '<span>' + bbEsc((row.a && row.a.bidDate) || '') + ' 입찰</span></div>' + (isV ? villaWarnHtml(row.a, true) : '') + (line ? '<div class="ux-why">' + bbEsc(line) + '</div>' : '') + '<div class="ux-tiles">'
-        + tile('추천 입찰가', f(pe ? pe.bid : (isV ? null : row.recBid)), 'main') + tile('예상 낙찰가', f(wbP)) + tile('예상매도가', f(sale))
+        + tile('추천 입찰가', f(pe ? pe.bid : null), 'main') + tile('예상 낙찰가', f(wbP)) + tile('예상매도가', f(sale))
         + tile('예상 순이익(세후)', pe ? f(pe.net) : '-', '', pe ? (pe.net >= 0 ? 'up' : 'dn') : '', gi.net && gi.net.sub ? gi.net.sub : '') + tile('낙찰 가능성', prob) + tile('필요 현금', cl ? f(cl.cash) : '-')
         + (gi.appr ? tile('감정가', gi.appr.v) : '') + (gi.cur ? tile('현재가(유찰 반영 최저가)', gi.cur.v, '', '', gi.cur.sub) : '')
         + (gi.rec ? tile('최근거래가', gi.rec.v, 'wide', '', (gi.rec.cond ? '(' + gi.rec.cond + ')<br>' : '') + gi.rec.sub) : '')
