@@ -159,6 +159,10 @@ def main():
         age = dc - d[lo:hi][m]; w = np.exp(-age / (wt or 365.0)) * np.exp(-np.abs(s[m] - r.size) / 10.0)
         return pp[lo:hi][m], w, age, yy[lo:hi][m], ee[lo:hi][m], ff[lo:hi][m]
 
+    FT = None
+    if os.environ.get("FLOOR_TEST") == "1":   # 2026-12-13 층 정보 입력 시험(측정 전용) - 평소 계산에는 영향 없음
+        FT = load("ft", "exp-villa-floorfeat.py"); FT.add_attrs(df, avm)
+
     def featurize(T):
         """T: df와 같은 열(day,size,floor,by2,elv,grnd,hh,bld,dk,region,build_year,price)을 가진 행들 → 특성표(기준 추정 base·단계 포함)"""
         E = bv.estimate(df, T); E = E[(E["tadj"] == 0) & (E["q"] == 0.5)].set_index("i")
@@ -211,6 +215,7 @@ def main():
             dy = (EPOCH + pd.Timedelta(days=int(r.day))).year
             x.update({"size": r.size, "floor": r.floor if np.isfinite(r.floor) else 3.0, "age": dy - r.by2 if np.isfinite(r.by2) else np.nan, "elv": r.elv, "grnd": r.grnd, "hh": r.hh,
                       "sido": 0 if str(r.region).startswith("서울") else (1 if str(r.region).startswith("인천") else 2), "reg_code": regmap.get(r.region, -1)})
+            if FT is not None: x.update(FT.feats(r))
             rows.append(x)
         D = pd.DataFrame(rows).set_index("i")
         for k in ("e_bld", "e_dong", "e_dongw", "e_reg", "e_rad300", "e_rad700", "e_rad1500"): D["r_" + k] = np.log(D[k] / D["base"])
@@ -356,6 +361,9 @@ def main():
 
     if FLOWTEST:   # 최근 12개월 거래를 시험(학습은 그 전 거래만) - 저장 없음
         Te = D3[D3["_dd"] >= cutoff]
+        if FT is not None:
+            Te = Te.copy(); Te["_bld"] = df.loc[Te.index, "bld"].values
+            return FT.compare(D, Te, COLS_USE, P, PB_EDGES, PB_LABELS, cutoff)
         pred = np.clip(pt.predict(Te[COLS_USE]), -0.4, 0.4)
         R = pd.DataFrame({"i": Te.index, "dd": Te["_dd"].values, "r": np.exp(Te["y"].values - pred), "drift": [DRIFT.get(i, np.nan) for i in Te.index],
                           "region": df.loc[Te.index, "region"].values, "price": df.loc[Te.index, "price"].values,
