@@ -94,9 +94,9 @@ def run(df, LIV, featurize, build_pool, augment, T3, D, Te, COLS, P, MONO, cutof
     E = pd.DataFrame({"법정동(지금)": E0, "생활권": E1, "기준값만 법정동": base0, "기준값만 생활권": base1}).dropna()
     print(f"\n시험 거래: 지금 {len(E0):,} · 생활권 {len(E1):,} · 둘 다 {len(E):,}건 (학습 {cutoff} 이전 {len(D):,}/{len(DA):,}건, 표본 추출 없음)")
     S = T3.loc[E.index]; XY = xy_of(T3); ok = np.where(np.isfinite(XY).all(1))[0]; tree = cKDTree(XY[ok]); day = T3["day"].values
-    q = xy_of(S); act = np.zeros(len(E), int); near = tree.query_ball_point(q, 500)
-    for j, (i_, t) in enumerate(zip(near, S["day"].values - 30)):
-        d = day[ok[np.asarray(i_, dtype=int)]]; act[j] = int(((d <= t) & (d >= t - 365)).sum())
+    q = xy_of(S); act = np.full(len(E), -1); td = S["day"].values - 30   # 좌표 없는 거래는 -1(활발도 칸에서만 빠짐)
+    for j in np.where(np.isfinite(q).all(1))[0]:
+        d = day[ok[np.asarray(tree.query_ball_point(q[j], 500), dtype=int)]]; act[j] = int(((d <= td[j]) & (d >= td[j] - 365)).sum())
     E["act"] = act; E["dt"] = pd.to_datetime(S["deal_date"].astype(int).astype(str), format="%Y%m%d").values
     E["floor"] = S["floor"].values; E["elv"] = S["elv"].values
     today = pd.Timestamp.now(tz="Asia/Seoul").tz_localize(None).normalize()
@@ -107,7 +107,7 @@ def run(df, LIV, featurize, build_pool, augment, T3, D, Te, COLS, P, MONO, cutof
     for mon in (3, 6, 9, 12):
         W = E[E["dt"] >= today - pd.DateOffset(months=mon)]
         f, e, a = W["floor"], W["elv"], W["act"]
-        for gn, m in (("전체", a >= 0), ("활발도 9건 이하", a <= 9), ("활발도 10~29건", a.between(10, 29)), ("활발도 30~99건", a.between(30, 99)), ("활발도 100건 이상", a >= 100),
+        for gn, m in (("전체", a >= -1), ("활발도 9건 이하", a.between(0, 9)), ("활발도 10~29건", a.between(10, 29)), ("활발도 30~99건", a.between(30, 99)), ("활발도 100건 이상", a >= 100),
                       ("서울", S.loc[W.index, "region"].astype(str).str.startswith("서울")), ("인천·경기", ~S.loc[W.index, "region"].astype(str).str.startswith("서울")),
                       ("승강기X 5층 이상", (e == 0) & (f >= 5))):
             G = W[m]
