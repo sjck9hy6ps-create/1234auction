@@ -4428,6 +4428,18 @@ function villaLivEntries(a) {
     return L.map(function(i) { var x = villaLiv.t[i], d = x[4]; return { elv: x[5], trades: [{ amount: x[0], area: x[1], floor: x[2], build_year: x[3], year: Math.floor(d / 10000), month: Math.floor(d / 100) % 100, day: d % 100 }] }; });
 }
 function villaLvlName(l) { return String(l == null ? '' : l).replace('동', '생활권'); }   // 화면 표시용(저장·표 열쇠는 그대로)
+/* 빌라 경고(2026-12-13 사용자 요청: 표기는 '경고', 이유는 쉬운 말로 짧게) - 주간 계산이 생활권 비교 거래로 판정해 저장한 것을 보여 주기만 함(값·마진·판정은 그대로) */
+var VILLA_WARN = { few: ['거래부족', '주변에 비슷한 거래가 3건 미만이에요'], mix: ['가격흩어짐', '주변 비슷한 집의 거래 가격 차이가 커요'] };
+function villaWarnRow(a) { var s = villaStack && villaStack.rows && a && a.id != null ? villaStack.rows[String(a.id)] : null; return s && VILLA_WARN[s.w] ? s : null; }
+function villaWarnChip(a) { var s = villaWarnRow(a); return s ? { t: '⚠️ 경고 · ' + VILLA_WARN[s.w][0], cls: 'r' } : null; }
+function villaWarnPill(a) { var s = villaWarnRow(a); return s ? ' <span class="bb-pill" style="background:#fef2f2;color:#b91c1c;border:1px solid #fca5a5;" title="' + VILLA_WARN[s.w][1] + '">⚠️ 경고 · ' + VILLA_WARN[s.w][0] + '</span>' : ''; }
+function villaWarnHtml(a, short) {
+    var s = villaWarnRow(a); if (!s) return '';
+    if (short) return '<div class="dr-warn" style="margin:6px 0;">⚠️ <b>경고 · ' + VILLA_WARN[s.w][0] + '</b> - ' + VILLA_WARN[s.w][1] + '</div>';
+    var p = s.wp || [], mw = function(v) { return Math.round(v).toLocaleString() + '만'; };
+    var more = s.w === 'mix' && p.length === 4 ? ' · ㎡당 최저 ' + mw(p[1]) + ' / 중간 ' + mw(p[2]) + ' / 최고 ' + mw(p[3]) + ' (' + p[0] + '건)' : (s.w === 'few' && p.length ? ' (' + p[0] + '건)' : '');
+    return '<div class="dr-warn">⚠️ <b>경고 · ' + VILLA_WARN[s.w][0] + '</b> - ' + VILLA_WARN[s.w][1] + more + '. 비교 거래를 직접 확인하세요.</div>';
+}
 function villaElvLoad() {
     if (!villaElvP) villaElvP = fetch('/api/data-coverage?mode=villaElv').then(function(r) { return r.json(); }).then(function(d) { if (d && d.m) villaElvMap = d.m; }).catch(function() {});
     return villaElvP;
@@ -4587,7 +4599,7 @@ function villaMarginPlan(row, ve, title) {
 /* 🏘️ 빌라 종합 평가(2026-11-07, 사용자: 기준·상수 대신 여러 조건을 종합해 가장 좋은 값) - 서버(compute-villa-stack.py)가 물건별로 계산한 예상매도가·하위 10/25% 값.
    수도권 빌라 교차 시간 검증 3구간: 점 오차 12.9→11.1%, ±10% 이내 41→46%, 같은 포함률에서 하위 25% 여유폭 10.4→9.4%. 지하·반지하는 제외(앱 계산 그대로). 10일 넘은 값은 쓰지 않음. 건물 거래가 많은 물건에도 값이 들어옴(2026-12-12 확인: 건물5+ 37건 포함) - 처음엔 건물 3건 미만만 보냈으나 지금은 전체. */
 var villaStack = null;
-(function() { fetch('/api/data-coverage?mode=villaStack').then(function(r) { return r.json(); }).then(function(d) { if (d && d.rows && d.generatedAt && Date.now() - Date.parse(d.generatedAt) < 10 * 86400000) villaStack = d; }).catch(function() {}); })();
+(function() { fetch('/api/data-coverage?mode=villaStack').then(function(r) { return r.json(); }).then(function(d) { if (d && d.rows && d.generatedAt && Date.now() - Date.parse(d.generatedAt) < 10 * 86400000) { villaStack = d; try { if (document.getElementById('bid-board').style.display !== 'none') renderBidBoard(); } catch (e) {} } }).catch(function() {}); })();   // 늦게 도착해도 경고 표시가 보이게 다시 그림
 var villaWinModel = null, villaWbAdj = null;
 (function() { Promise.all([fetch('/villa-winbid.json').then(function(r) { return r.json(); }), loadWinbidCorr(), fetch('/villa-wb-adj.json').then(function(r) { return r.ok ? r.json() : null; }).catch(function() { return null; })]).then(function(pair) { var d = pair[0]; if (d && d.eff && d.resQ) { d.corrTable = pair[1].villa; villaWbAdj = pair[2] && pair[2].trees ? pair[2] : null; villaWinModel = d; } }).catch(function() {}); })();
 /* 🧮 빌라 예상 낙찰가 물건별 보정(2026-12-03, 사용자 승인): 낙찰사례 5,619건으로 학습한 작은 나무 모델이 '실제 낙찰가 ÷ 지금 예상 낙찰가'를 물건 조건(유찰·최저가/시세·예상가/시세·시세·하위10%·면적·준공·층·시도·월)으로 맞춰 곱함.
@@ -4823,7 +4835,7 @@ function nvVillaCard(r, ev) {
         rec: pe ? vm(pe.bid) : '', recPct: pe && ve ? Math.round(pe.bid / ve.est * 100) : null,
         spec: bbEsc(r.region) + (r.pyung ? ' · 빌라 ' + r.pyung + '평(' + Math.round(r.pyung * 3.305785) + '㎡)' : '') + (r.floor ? ' · ' + r.floor + '층' : '') + (mp && mp.age != null ? ' · ' + mp.age + '년차' : ''),
         sum: '<span class="nv-i">예상매도가 <b>' + vm(ve && ve.est) + '</b>' + (ve ? ' <small>±' + ve.errPct + '%</small>' : '') + '</span><span class="nv-i">최저가 ' + vm(r.minBid) + '</span>' + (ev.wb && ev.wb.price ? '<span class="nv-i">예상 낙찰가 <b>' + vm(ev.wb.price) + '</b></span><span class="nv-i nv-wrg">' + winRangeForVilla(r, ev, true) + '</span>' : '') + (mp ? '<span class="nv-i">필요 마진 ' + vm(mp.margin) + '</span>' : ''),
-        chips: [r.visit.go ? noVisitPill(r) : null, vqChip(r.a), adjOf(r.a) ? { t: '🔶 규제지역', cls: 'r' } : null, permitFor(r) ? { t: '🚧 허가구역', cls: 'r' } : null, pe ? { t: '낙찰 ' + (Math.round(pe.p * 1000) / 10).toFixed(1) + '%', cls: pe.p >= 0.6 ? 'g' : (pe.p >= 0.35 ? 'o' : 'r') } : null, pe ? { t: '순이익 ' + vm(pe.net) } : null,
+        chips: [r.visit.go ? noVisitPill(r) : null, villaWarnChip(r.a), vqChip(r.a), adjOf(r.a) ? { t: '🔶 규제지역', cls: 'r' } : null, permitFor(r) ? { t: '🚧 허가구역', cls: 'r' } : null, pe ? { t: '낙찰 ' + (Math.round(pe.p * 1000) / 10).toFixed(1) + '%', cls: pe.p >= 0.6 ? 'g' : (pe.p >= 0.35 ? 'o' : 'r') } : null, pe ? { t: '순이익 ' + vm(pe.net) } : null,
             ev.liq ? { t: '생활권 6개월 ' + ev.liq.r500.a6 + '건', cls: (ev.liq.r500.a6 + ev.liq.r500.a12) <= 1 ? 'r' : '' } : null, (function(lb, g) { return lb ? { t: lb.t + ' ' + Math.round(g.s) + '점', cls: lb.cls } : null; })(villaGoodLabel(ev.liq && ev.liq.gd), ev.liq && ev.liq.gd), (function(c) { return c ? { t: '💰 월세 ' + (c.cf >= 0 ? '+' : '') + Math.round(c.cf) + '만/월', cls: c.ok ? 'g' : (c.cf >= 0 ? 'o' : 'r') } : null; })(villaRentCash(r, ev)), l.st === 'yes' ? { t: '📋 매물 ' + l.n + '건', cls: 'g' } : (l.st === 'none' ? { t: '📋 매물 없음' } : null),
             hv === 'ok' ? { t: '🏠 도시민박 검토 가능', cls: 'g' } : null, ev.issue ? { t: '🚩 이슈 의심', cls: 'r' } : null, ((ev.visit.warns || []).length ? { t: '<span title="' + bbEsc(ev.visit.warns.join(' / ')) + '">⚠️ ' + '유찰 3회' + (ev.visit.warns.length > 1 ? ' 외 ' + (ev.visit.warns.length - 1) : '') + '</span>', cls: 'r' } : null), rightsNeeded(r, ev.visit.go) ? { t: '⚖️ 권리분석 필요', cls: 'o' } : null, (hsBld[r.id] && hsBld[r.id].info && bldUseWarn(hsBld[r.id].info.title)) ? { t: '⚠️ 비주택 용도', cls: 'r' } : null], note: r.a.fav ? r.a.favNote : '' });
 }
@@ -5393,7 +5405,7 @@ function villaSaveCalcSoon() {
 var villaVeCache = {}, villaLoadBusy = false, villaLiqSrv = {};
 /* 2026-11-10: 식별값에 서버 시세 '계산 시각' 대신 이 물건의 서버 시세 값만 넣음 - 서버 시세가 매일 새로 계산돼 계산 시각이 바뀌면 사전 계산(주 1회) 저장본이 하루 만에 전부 무효가 돼
    빌라 탭을 열 때마다 다시 계산하던 문제. 이제는 그 물건의 값이 실제로 바뀐 때만 다시 계산 */
-function villaStackSig(a) { var sk = villaStack && villaStack.rows && a.id != null ? villaStack.rows[String(a.id)] : null; return sk ? [sk.est, sk.l10, sk.nr == null ? '' : sk.nr].join(':') : 'n'; }
+function villaStackSig(a) { var sk = villaStack && villaStack.rows && a.id != null ? villaStack.rows[String(a.id)] : null; return sk && sk.est > 0 ? [sk.est, sk.l10, sk.nr == null ? '' : sk.nr].join(':') : 'n'; }
 /* 서버 시세 저장분이 지금 입력과 맞는지(2026-12-06): 식별값 맨 끝 칸(건축물대장 연식)은 서버 계산 땐 비어 있고 앱이 나중에 대장 조회로 채우는 값이라, 그 칸만 다르면(서버 쪽이 빈 칸) 같은 것으로 보고
    저장분을 그대로 씀 - 대장 반영은 다음 새벽 계산에서(모든 계산은 새벽에). 사전 계산(window.__forceLiq)에선 엄격하게 비교 */
 function villaVeOk(c, a) {
@@ -5617,7 +5629,7 @@ function renderVillaLite(body) {
         h += '<tr data-rid="' + bbEsc(r.id) + '" class="bb2-row ' + (ev.visit.go ? 'go' : 'pass') + '" onclick="openBidDrawer(\'' + idJs + '\')">'
             + '<td data-l="판정">' + (ev.visit.go ? '<span class="bb2-go">🚶 임장</span>' : (ev.visit.watch ? '<span class="bb2-pass" style="color:#92400e;">🤝 양보</span>' : '<span class="bb2-pass">패스</span>')) + (ev.visit.why ? '<div class="bb-sub"' + (ev.issue ? ' style="color:#b91c1c;"' : '') + '>' + bbEsc(ev.visit.why) + '</div>' : '') + ((ev.visit.warns || []).map(function(w) { return '<div class="bb-sub" style="color:#b45309;">' + bbEsc(w) + '</div>'; }).join('')) + '</td>'
             + '<td data-l="입찰일">' + (r.dday ? '<span class="bb-dday' + (r.dday.diffDays >= 0 && r.dday.diffDays <= 3 ? ' soon' : '') + '">' + bbEsc(r.dday.label) + '</span>' : '-') + '<div class="bb-sub">' + bbEsc(r.a.bidDate || '') + '</div>' + bidResultChip(r) + '</td>'
-            + '<td class="bb2-name">' + favStar(r.a, idJs) + '<b>' + bbEsc(villaNameFor(r)) + '</b>' + top10Badge(r) + '<div class="bb-sub">' + bbEsc(r.region) + (r.pyung ? ' · ' + r.pyung + '평' : '') + (r.floor ? ' · ' + r.floor + '층' : '') + '</div><div>' + permitPill(r) + (rightsNeeded(r, ev.visit.go) ? ' ' + rightsNeedPill() : '') + (bldUseWarn(st.info && st.info.title) ? ' <span class="bb-pill" style="background:#fef2f2;color:#b91c1c;border:1px solid #fca5a5;" title="' + bbEsc(bldUseWarn(st.info.title)) + '">⚠️ 비주택 용도</span>' : '') + '</div><div>' + listingPillHtml(r.a) + '</div></td>'
+            + '<td class="bb2-name">' + favStar(r.a, idJs) + '<b>' + bbEsc(villaNameFor(r)) + '</b>' + top10Badge(r) + '<div class="bb-sub">' + bbEsc(r.region) + (r.pyung ? ' · ' + r.pyung + '평' : '') + (r.floor ? ' · ' + r.floor + '층' : '') + '</div><div>' + villaWarnPill(r.a) + permitPill(r) + (rightsNeeded(r, ev.visit.go) ? ' ' + rightsNeedPill() : '') + (bldUseWarn(st.info && st.info.title) ? ' <span class="bb-pill" style="background:#fef2f2;color:#b91c1c;border:1px solid #fca5a5;" title="' + bbEsc(bldUseWarn(st.info.title)) + '">⚠️ 비주택 용도</span>' : '') + '</div><div>' + listingPillHtml(r.a) + '</div></td>'
             + '<td class="r" data-l="최저가">' + money(r.minBid) + '</td><td class="r" data-l="감정가">' + money(r.appraisal) + '</td>'
             + '<td class="r" data-l="예상매도가">' + estCell + '</td><td class="r" data-l="필요 마진 · 입찰 상한">' + marCell + '</td><td class="r" data-l="예상 낙찰가 · 추천가">' + winCell + '</td><td class="r" data-l="생활권 거래(반경 500m)">' + villaLiqHtml(ev.liq) + '</td><td class="r" data-l="월세 현금흐름">' + villaCashCell(villaRentCash(r, ev)) + '</td>'
             + '<td data-l="건물(대장)">' + (t ? bbEsc(t.mainPurps || '') + '<div class="bb-sub">' + (t.grndFlrCnt || '-') + '층 · ' + (t.useAprDay ? String(t.useAprDay).slice(0, 4) + '년' : '-') + ' · 승강기 ' + (elv ? elv + '대' : '없음') + '</div>' : (st.quota ? '<span class="bb-sub" title="연식·승강기·층수를 아직 못 가져왔어요">⏸ 한도 초과(내일 자동 조회)</span>' : (st.loading ? '<span class="bb-sub">조회 중…</span>' : '<span class="bb-sub">대장 없음</span>'))) + '</td>'
@@ -5633,7 +5645,7 @@ function buildingDetailHtml(row, st) {
         var info = st.info, t = info && info.title, chk = st.chk, f = function(v, u) { return v == null || v === '' ? '-' : v + (u || ''); };
         var h = (!t ? '<div class="dr-warn" style="margin-bottom:6px;">건축물대장을 못 찾았어요. 도로명 주소(예: 문학길 102-2)를 넣으면 찾아 연식·승강기를 채워요 <input id="bld-road-input" style="width:60%;font-size:12px;" placeholder="인천 미추홀구 문학길 102-2"> <button id="bld-road-btn" class="modal-btn btn-gray" onclick="bldgFindByRoad(\'' + String(row.id).replace(/'/g, "\\'") + '\')">찾기</button></div>' : '') + (a.bldgMethod ? '<div class="dr-sub">대장 찾은 방법: ' + ({ 'road-lot': '도로명 → 대표 지번', 'near-lot': '같은 본번의 인접 부번', 'road-scan': '법정동 전체 도로명 검색(최후 수단)' }[a.bldgMethod] || a.bldgMethod) + '</div>' : '') + (bldUseWarn(t) ? '<div class="dr-warn" style="margin-bottom:6px;">⚠️ ' + bbEsc(bldUseWarn(t)) + (a.bldgBunji ? '' : '') + '</div>' : '') + (a.bldgBunji ? '<div class="dr-sub">대장 번지: ' + bbEsc(a.bldgBunji) + ' (경매 주소 번지 ' + bbEsc(a.bunji || '') + ' → 도로명 주소로 찾은 대표 번지)</div>' : '') + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' + hsPill(chk.verdict, st.quota) + '<span class="bb-sub">' + bbEsc(a.addr || '') + (a.floor ? ' · ' + a.floor + '층' : '') + (a.pyung ? ' · ' + a.pyung + '평' : '') + '</span></div>';
         var ve = null, vc0 = villaVeCache[row.id]; if (vc0 && vc0.ve) ve = vc0.ve; else if (deviceCalcOn()) { try { ve = villaSaleEst(a); } catch (e) {} } // 저장된 계산 우선(지역 자료가 내려가 있어도 바로)
-        if (ve) h += '<div style="margin-top:8px;background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:6px 10px;"><b>예상매도가(참고)</b> ' + toEok(String(ve.est)) + ' <span class="bb-sub" style="display:inline;">실제 10~90% 범위 ' + toEok(String(ve.lo)) + ' ~ ' + toEok(String(ve.hi)) + '</span><div class="bb-sub">근거: ' + villaLvlName(ve.lvl) + '(' + (ve.n1 || ve.n2) + '건) · 같은 방식 백테스트 보통 오차 약 ' + ve.errPct + '% (아파트는 4~5%) - 빌라는 호별 차이가 커서 현장 확인 값으로 다시 판단하세요</div></div>';
+        if (ve) h += villaWarnHtml(a) + '<div style="margin-top:8px;background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:6px 10px;"><b>예상매도가(참고)</b> ' + toEok(String(ve.est)) + ' <span class="bb-sub" style="display:inline;">실제 10~90% 범위 ' + toEok(String(ve.lo)) + ' ~ ' + toEok(String(ve.hi)) + '</span><div class="bb-sub">근거: ' + villaLvlName(ve.lvl) + '(' + (ve.n1 || ve.n2) + '건) · 같은 방식 백테스트 보통 오차 약 ' + ve.errPct + '% (아파트는 4~5%) - 빌라는 호별 차이가 커서 현장 확인 값으로 다시 판단하세요</div></div>';
         if (ve) { var vp = villaMarginPlan(row, ve, t); if (vp) h += '<div style="margin-top:6px;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:8px;padding:6px 10px;"><b>필요 마진 ' + toEok(String(vp.margin)) + '</b>' + (vp.floorMin ? ' (빌라 최소 2,000만)' : ' (예상매도가의 ' + vp.buf + '%)') + (vp.bid ? ' → <b style="color:' + (vp.feasible ? '#15803d' : '#b91c1c') + ';">' + (vp.feasible ? '입찰 상한 ' + toEok(String(vp.bid)) : '최저가로도 마진 부족') + '</b>' : '') + '<div class="bb-sub">' + (vp.age != null ? '연식 ' + vp.age + '년(구축일수록 여유를 더 둠)' : '연식을 몰라 20~30년으로 가정') + (vp.elv != null ? ' · 승강기 ' + (vp.elv > 0 ? '있음(오차 작음)' : '없음(오차 큼)') : '') + ' · 근거 ' + villaLvlName(ve.lvl) + (ve.stack ? '. 🧮 종합 평가 적용: 건물·생활권·시군구 시세와 층·연식·승강기·거래 흩어짐을 함께 보고 계산한 값이에요(기존 방식 ' + toEok(String(ve.estApp)) + '). 여유는 이 물건이 크게 빗나갈 경우(하위 10%)의 절반.' : '. 빌라는 예상 오차가 아파트의 약 3배라 마진 기준을 높였어요.') + '</div></div>'; }
 
         h += villaListingHtml(row);
@@ -25438,6 +25450,7 @@ async function renderVillaDrawer(d, row) {
     if (ve) {
         var r2 = function(v) { return fmt(v); };
         h += '<div class="dr-sec"><h4>예상매도가</h4><div><b>' + fmt(ve.est) + '</b> <span class="dr-sub" style="display:inline;">보통 오차 ±' + ve.errPct + '% · ' + bbEsc(villaLvlName(ve.lvl)) + ' · 같은 건물·생활권 거래 ' + (ve.n1 || ve.n2) + '건' + (ve.stack && ve.stack.nr != null ? ' · 종합 근거 ' + ve.stack.nr + '건' : '') + '</span></div>'
+            + villaWarnHtml(row.a)
             + (ve.bs ? '<div class="dr-warn">🕳️ 지하층 물건이라 비교 거래를 지하 기준(일반층의 약 62%)으로 맞춰 계산했어요 - 층 정보가 실제와 다르면 "층" 값을 확인하세요</div>' : '')
             + (ve.src === 'stack'
                 ? '<div class="dr-sub">종합 평가: 같은 건물·같은 동·반경 생활권의 최근 2년 거래를 층·연식·승강기·공시가격과 함께 모델이 종합한 값(단계 표시는 같은 건물·동 거래 수 기준). 이 값보다 낮게 팔릴 가능성이 약 10%인 지점은 ' + r2(ve.lo) + '(과거 시험 기준).'
@@ -35474,7 +35487,7 @@ function uxCardHtml(row) {
         if (s && chk.indexOf(s) < 0) chk.push(s);
     });
     var prob = prob0 != null ? Math.round(prob0 * 1000) / 10 + '%' : '-';
-    return '<div class="ux-card ' + (go ? 'go' : '') + '"><div class="ux-top">' + (go ? '🚶 임장 추천' : '패스') + '<span>' + bbEsc((row.a && row.a.bidDate) || '') + ' 입찰</span></div><div class="ux-tiles">'
+    return '<div class="ux-card ' + (go ? 'go' : '') + '"><div class="ux-top">' + (go ? '🚶 임장 추천' : '패스') + '<span>' + bbEsc((row.a && row.a.bidDate) || '') + ' 입찰</span></div>' + (isV ? villaWarnHtml(row.a, true) : '') + '<div class="ux-tiles">'
         + tile('추천 입찰가', f(pe ? pe.bid : (isV ? null : row.recBid)), 'main') + tile('예상 낙찰가', f(wbP)) + tile('예상매도가', f(sale))
         + tile('예상 순이익(세후)', pe ? f(pe.net) : '-', '', pe ? (pe.net >= 0 ? 'up' : 'dn') : '', gi.net && gi.net.sub ? gi.net.sub : '') + tile('낙찰 가능성', prob) + tile('필요 현금', cl ? f(cl.cash) : '-')
         + (gi.appr ? tile('감정가', gi.appr.v) : '') + (gi.cur ? tile('현재가(유찰 반영 최저가)', gi.cur.v, '', '', gi.cur.sub) : '')

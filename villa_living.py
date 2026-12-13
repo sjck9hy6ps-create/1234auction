@@ -62,6 +62,17 @@ class Area:
         ix = p[0]; f = self.fl[ix]; fc = np.where(np.isnan(f), 1, np.where(f <= 0, 0, np.where(f <= 1, 2, np.where(f >= 4, 3, 1))))
         return (self.day[ix], self.size[ix], self.ppm[ix], self.by2[ix], self.elv[ix], fc)
 
+    def warn(self, r):
+        """화면 경고(표시 전용, 2026-12-13 사용자 승인) - 지하 거래를 뺀 생활권 비교 거래로: 3건 미만 '거래부족', ㎡당 가격 흩어짐((상위25%−하위25%)÷중앙) 50% 이상 '가격흩어짐'.
+        시험(최근 12개월 5.9만 건): 10% 넘게 높게 봄 23%→31~34%, 30% 넘게 6%→13~15% (3·6·9개월도 같음). 좌표가 없으면 판정하지 않음."""
+        if not (np.isfinite(getattr(r, "lat", np.nan)) and np.isfinite(getattr(r, "lon", np.nan))): return {}
+        p = self.pick(r, r.day, 365, 8, self.by2, r.by2, 8)
+        ix = p[1][~(self.fl[p[1]] <= 0)] if p is not None else []
+        if len(ix) < 3: return {"w": "few", "wp": [int(len(ix))]}
+        v = np.sort(self.ppm[ix]); q = lambda f: float(v[min(int(f * len(v)), len(v) - 1)])
+        if (q(.75) - q(.25)) / q(.5) < 0.5: return {}
+        return {"w": "mix", "wp": [int(len(v)), round(float(v[0])), round(q(.5)), round(float(v[-1]))]}
+
     def export(self, Lr):
         """앱 보조 계산식이 '같은 동' 자리에 쓸 비교 거래(최근 1년·면적 ±8㎡·준공 ±8년). {"t": [[가격, 면적, 층, 준공, 계약일, 승강기]], "m": {물건 id: [t 번호]}}"""
         seen, trades, m = {}, [], {}

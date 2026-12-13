@@ -403,8 +403,6 @@ def main():
 
     if FLOWTEST:   # 최근 12개월 거래를 시험(학습은 그 전 거래만) - 저장 없음
         Te = D3[D3["_dd"] >= cutoff]
-        if os.environ.get("WARN_TEST") == "1":
-            return load("wt", "exp-villa-warn.py").run(living, T3, D, Te, COLS_USE, P, MONO, cutoff)
         pred = np.clip(pt.predict(Te[COLS_USE]), -0.4, 0.4)
         R = pd.DataFrame({"i": Te.index, "dd": Te["_dd"].values, "r": np.exp(Te["y"].values - pred), "drift": [DRIFT.get(i, np.nan) for i in Te.index],
                           "region": df.loc[Te.index, "region"].values, "price": df.loc[Te.index, "price"].values,
@@ -481,7 +479,12 @@ def main():
         out[id_] = {"est": round(est), "l25": round(l25), "l10": round(l10), "base": round(base_), "lvl": f["lvl"], "n": int(f["n_bld"]), "nd": int(f["n_dong"]),
                   "nr": int(f["n_rad700"]), "rd": (round(float(f["rad_disp"]), 3) if np.isfinite(f["rad_disp"]) else None)}   # 생활권(반경 700m) 비슷한 면적 거래 수·흩어짐(2026-11-09: 거래 2건 이하면 오차 21.8%·하위10% -58.7%)
     now = datetime.now(timezone.utc).isoformat()
-    payload = {"generatedAt": now, "ver": 1, "trainN": int(len(D)), "rows": out, "물건수": int(len(Lr)), "적용수": len(out), "inputs": "pair+pool+conformal" if not SPECIAL else "base"}
+    n_applied = len(out); W = {"few": 0, "mix": 0}
+    for r in Lr.itertuples():   # 화면 경고(거래부족·가격흩어짐) - 값은 바꾸지 않음
+        w = living.warn(r)
+        if w: out.setdefault(r.id, {}).update(w); W[w["w"]] += 1
+    print(f"경고: 거래부족 {W['few']:,}건 · 가격흩어짐 {W['mix']:,}건 / {len(Lr):,}건")
+    payload = {"generatedAt": now, "ver": 1, "trainN": int(len(D)), "rows": out, "물건수": int(len(Lr)), "적용수": n_applied, "inputs": "pair+pool+conformal" if not SPECIAL else "base"}
     payload["adj"] = app_adj_coef(df)
     print(json.dumps({k: v for k, v in payload.items() if k != "rows"}, ensure_ascii=False)); print(list(out.items())[:3])
     json.dump(payload, open("villa-stack.json", "w", encoding="utf-8"), ensure_ascii=False)
