@@ -15,7 +15,7 @@ from sklearn.ensemble import HistGradientBoostingRegressor
 HERE = os.path.dirname(os.path.abspath(__file__))
 def load(name, fn):
     s = importlib.util.spec_from_file_location(name, os.path.join(HERE, fn)); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
-bv = load("bv", "backtest-villa.py"); vf = load("vf", "analyze-villa-factors.py"); cyc = load("cyc", "analyze-cycle.py")
+vl = load("vl", "villa_living.py"); bv = load("bv", "backtest-villa.py"); vf = load("vf", "analyze-villa-factors.py"); cyc = load("cyc", "analyze-cycle.py")
 avm = bv.avm
 SITE = os.environ.get("SITE_URL", "https://1234auction.vercel.app")
 N_TRAIN = int(os.environ.get("N_TRAIN", "1000000000"))   # 2026-11-11: 학습 표본 상한 5만→30만(실제로는 직전 24개월 거래 전부가 들어가 상한에 걸리지 않음)
@@ -186,10 +186,11 @@ def main():
     G = {"bld": mk("bld"), "dk": mk("dk"), "region": mk("region")}
     regcat = pd.Categorical(df["region"]); regmap = {k: i for i, k in enumerate(regcat.categories)}
 
-    LIV = {"fn": None}   # 생활권 시험(exp-villa-living-stack.py)에서만 채움 - 법정동 묶음 대신 생활권 거래
+    area = vl.Area(df)   # 2026-12-13: 비교 거래의 '같은 동' 자리는 생활권(반경)이 먼저, 법정동은 좌표·반경 거래가 없을 때만
 
     def comp(kc, key, r, days, stol, yb_hard=None, wt=None):
-        t = G[kc].get(key) if not (kc == "dk" and LIV["fn"]) else LIV["fn"].grp(r, r.day - 30, days, stol, yb_hard)
+        t = area.grp(r, r.day - 30, days, stol, yb_hard) if kc == "dk" else None
+        if t is None: t = G[kc].get(key)
         if t is None: return None
         d, sz, pp, yy, ee, ff = t; dc = r.day - 30
         hi = np.searchsorted(d, dc, side="right"); lo = np.searchsorted(d, dc - days, side="left")
@@ -202,7 +203,7 @@ def main():
 
     def featurize(T):
         """T: df와 같은 열(day,size,floor,by2,elv,grnd,hh,bld,dk,region,build_year,price)을 가진 행들 → 특성표(기준 추정 base·단계 포함)"""
-        E = bv.estimate(df, T, dkget=LIV["fn"].base if LIV["fn"] else None); E = E[(E["tadj"] == 0) & (E["q"] == 0.5)].set_index("i")
+        E = bv.estimate(df, T, dkget=area.base); E = E[(E["tadj"] == 0) & (E["q"] == 0.5)].set_index("i")
         rows = []
         for r in T.itertuples():
             if r.Index not in E.index: continue
@@ -311,6 +312,7 @@ def main():
             for k, G in Y.groupby(key):
                 o = np.argsort(G["day"].values); pool[key][k] = (G["day"].values[o], G["y"].values[o])
         pool["K"] = {"dk": icc_k(Y, "dk"), "region": icc_k(Y, "region")}
+        pool["geo"] = (df.loc[Y.index, ["lat", "lon", "day"]], Y["y"].values)
         print(f"  잔차 부분 공유 k(동 {pool['K']['dk']:.1f}, 시군구 {pool['K']['region']:.1f}), 자료 {len(Y):,}행")
         return pool
 
@@ -349,7 +351,9 @@ def main():
                 lo = np.searchsorted(t[0], cut - win, side="left"); hi = np.searchsorted(t[0], cut, side="right")
                 if hi > lo: outn[j] = hi - lo; outm[j] = t[1][lo:hi].sum() / ((hi - lo) + pool["K"][key])
         F = F.copy(); F["r_pair"] = np.log(est_p / F["base"].values); F["n_pair"] = n_p; F["age_pair"] = age_p
-        F["dres"] = dres; F["dres_n"] = dn; F["rres"] = rres; F["rres_n"] = rn
+        lm, ln = vl.pool_dres(pool["geo"][0], pool["geo"][1], Tx.reindex(columns=["lat", "lon", "day"]), pool["K"]["dk"])   # 동별 오차 보정 → 반경 500m(좌표 없으면 법정동 값 그대로)
+        has = np.isfinite(pd.to_numeric(Tx.reindex(columns=["lat"])["lat"], errors="coerce").values)
+        F["dres"] = np.where(has, lm, dres); F["dres_n"] = np.where(has, ln, dn); F["rres"] = rres; F["rres_n"] = rn
         if OP: F = gong_feats(F, Tx, OP)
         return F
 
@@ -399,8 +403,6 @@ def main():
 
     if FLOWTEST:   # 최근 12개월 거래를 시험(학습은 그 전 거래만) - 저장 없음
         Te = D3[D3["_dd"] >= cutoff]
-        if os.environ.get("LIVING_TEST") == "1":
-            return load("ls", "exp-villa-living-stack.py").run(df, LIV, featurize, build_pool, augment, T3, D, Te, COLS_USE, P, MONO, cutoff)
         pred = np.clip(pt.predict(Te[COLS_USE]), -0.4, 0.4)
         R = pd.DataFrame({"i": Te.index, "dd": Te["_dd"].values, "r": np.exp(Te["y"].values - pred), "drift": [DRIFT.get(i, np.nan) for i in Te.index],
                           "region": df.loc[Te.index, "region"].values, "price": df.loc[Te.index, "price"].values,
@@ -452,6 +454,8 @@ def main():
     byb = Lr["bld"].map(bl["byy"]) if len(bl) else np.nan
     Lr["by2"] = Lr["build_year"].where(Lr["build_year"].between(1960, 2026), byb)
     Lr["price"] = 0.0
+    xy_b = df.dropna(subset=["lat", "lon"]).groupby("bld")[["lat", "lon"]].median()   # 좌표 없는 물건은 같은 건물 거래의 좌표(생활권 비교용)
+    for c in ("lat", "lon"): Lr[c] = Lr[c].where(Lr[c].notna(), Lr["bld"].map(xy_b[c]))
     if OP:   # 공시 연결: 같은 건물(번지) 거래에 붙은 법정동·번지 코드로 PNU 구성(거래가 없던 건물은 빈칸)
         cb = df.dropna(subset=["sg", "bj", "bun"]).drop_duplicates("bld", keep="last").set_index("bld")[["sg", "bj", "bun", "ji"]]
         for c in ("sg", "bj", "bun", "ji"): Lr[c] = Lr["bld"].map(cb[c])
@@ -479,10 +483,15 @@ def main():
     payload["adj"] = app_adj_coef(df)
     print(json.dumps({k: v for k, v in payload.items() if k != "rows"}, ensure_ascii=False)); print(list(out.items())[:3])
     json.dump(payload, open("villa-stack.json", "w", encoding="utf-8"), ensure_ascii=False)
+    liv = dict(area.export(Lr), generatedAt=now)
+    json.dump(liv, open("villa-liv.json", "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
+    nn = sorted(len(v) for v in liv["m"].values())
+    print(f"생활권 비교 거래: 물건 {len(nn):,}/{len(Lr):,}건, 거래 {len(liv['t']):,}건, 물건당 중앙 {nn[len(nn) // 2] if nn else 0}건, {os.path.getsize('villa-liv.json') // 1024:,}KB")
     elv_map = {"generatedAt": now, "m": building_elv_map(df)}
     json.dump(elv_map, open("villa-elv.json", "w", encoding="utf-8"), ensure_ascii=False)
     print(f"승강기 목록: 법정동 {len(elv_map['m']):,}곳, {os.path.getsize('villa-elv.json') // 1024:,}KB")
     if os.environ.get("DRY_RUN") == "1": print("시험 실행: 서버에 저장하지 않음"); return
+    cyc.upsert_rows([{"id": "signal|__villa_liv__", "payload": cyc.clean_json(liv), "fetched_at": now}]); print("서버 저장: villa_liv")
     cyc.upsert_rows([{"id": "signal|__villa_elv__", "payload": cyc.clean_json(elv_map), "fetched_at": now}]); print("서버 저장: villa_elv")
     cyc.upsert_rows([{"id": "signal|__villa_stack__", "payload": cyc.clean_json(payload), "fetched_at": now}]); print("서버 저장: villa_stack")
 
