@@ -186,8 +186,10 @@ def main():
     G = {"bld": mk("bld"), "dk": mk("dk"), "region": mk("region")}
     regcat = pd.Categorical(df["region"]); regmap = {k: i for i, k in enumerate(regcat.categories)}
 
+    LIV = {"fn": None}   # 생활권 시험(exp-villa-living-stack.py)에서만 채움 - 법정동 묶음 대신 생활권 거래
+
     def comp(kc, key, r, days, stol, yb_hard=None, wt=None):
-        t = G[kc].get(key)
+        t = G[kc].get(key) if not (kc == "dk" and LIV["fn"]) else LIV["fn"].grp(r, r.day - 30, days, stol, yb_hard)
         if t is None: return None
         d, sz, pp, yy, ee, ff = t; dc = r.day - 30
         hi = np.searchsorted(d, dc, side="right"); lo = np.searchsorted(d, dc - days, side="left")
@@ -200,7 +202,7 @@ def main():
 
     def featurize(T):
         """T: df와 같은 열(day,size,floor,by2,elv,grnd,hh,bld,dk,region,build_year,price)을 가진 행들 → 특성표(기준 추정 base·단계 포함)"""
-        E = bv.estimate(df, T); E = E[(E["tadj"] == 0) & (E["q"] == 0.5)].set_index("i")
+        E = bv.estimate(df, T, dkget=LIV["fn"].base if LIV["fn"] else None); E = E[(E["tadj"] == 0) & (E["q"] == 0.5)].set_index("i")
         rows = []
         for r in T.itertuples():
             if r.Index not in E.index: continue
@@ -397,6 +399,8 @@ def main():
 
     if FLOWTEST:   # 최근 12개월 거래를 시험(학습은 그 전 거래만) - 저장 없음
         Te = D3[D3["_dd"] >= cutoff]
+        if os.environ.get("LIVING_TEST") == "1":
+            return load("ls", "exp-villa-living-stack.py").run(df, LIV, featurize, build_pool, augment, T3, D, Te, COLS_USE, P, MONO, cutoff)
         pred = np.clip(pt.predict(Te[COLS_USE]), -0.4, 0.4)
         R = pd.DataFrame({"i": Te.index, "dd": Te["_dd"].values, "r": np.exp(Te["y"].values - pred), "drift": [DRIFT.get(i, np.nan) for i in Te.index],
                           "region": df.loc[Te.index, "region"].values, "price": df.loc[Te.index, "price"].values,

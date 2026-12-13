@@ -42,7 +42,7 @@ def prep(raw):
     return df
 
 
-def estimate(df, T, floor_adj=None):
+def estimate(df, T, floor_adj=None, dkget=None):   # dkget: 시험용 - 법정동 묶음 대신 이 거래의 생활권 거래 묶음을 줌
     """T의 각 거래를 '그 거래 30일 전까지의 자료만'으로 예측 → [{idx(df 행 번호), tadj, q, lvl, est, actual}]"""
     mi = df.groupby(["region", "ym"])["ppm"].median().apply(np.log).unstack("ym")
     mi = mi.T.sort_index().rolling(3, min_periods=1).mean().T
@@ -69,8 +69,8 @@ def estimate(df, T, floor_adj=None):
         f = np.where(np.isnan(f), 3, f)
         return np.where(f <= 0, 0.616, np.where(f == 1, 0.942, np.where(f <= 4, 1.005, 1.162)))
 
-    def cands(key_col, key, day_c, days, size, tol, by=None, byy=None, reg=None, ym_c=None, tadj=True, tfl=None):
-        t = groups[key_col].get(key)
+    def cands(key_col, key, day_c, days, size, tol, by=None, byy=None, reg=None, ym_c=None, tadj=True, tfl=None, t=None):
+        if t is None: t = groups[key_col].get(key)
         if t is None: return None
         d, sz, pp, yb, ym, fl, ec = t
         hi = np.searchsorted(d, day_c, side="right"); lo = np.searchsorted(d, day_c - days, side="left")
@@ -95,7 +95,7 @@ def estimate(df, T, floor_adj=None):
         for tadj in (False, True):
             tfl = r.floor if np.isfinite(r.floor) else 3.0
             c1 = cands("bld", r.bld, day_c, 730, r.size, 6, reg=r.region, ym_c=ym_c, tadj=tadj, tfl=tfl)
-            c2 = cands("dk", r.dk, day_c, 365, r.size, 8, by, 5, reg=r.region, ym_c=ym_c, tadj=tadj, tfl=tfl)
+            c2 = cands("dk", r.dk, day_c, 365, r.size, 8, by, 5, reg=r.region, ym_c=ym_c, tadj=tadj, tfl=tfl, t=dkget(r, day_c, 365, 8, by, 5) if dkget else None)
             c3 = cands("region", r.region, day_c, 365, r.size, 8, reg=r.region, ym_c=ym_c, tadj=tadj, tfl=tfl)
             n1 = 0 if c1 is None else len(c1[0]); n2 = 0 if c2 is None else len(c2[0])
             for q in (0.4, 0.5):
