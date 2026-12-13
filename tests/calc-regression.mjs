@@ -166,6 +166,7 @@ const results = await page.evaluate(async () => {
   ok('화면에 recBid를 직접 내보내지 않음', ![uxCardHtml, renderBidDrawer].some((fn) => /(fmt|toEok|pnFmtEok|f)\((String\()?(row|r|rowD)\.recBid/.test(String(fn))));
   // 주거 분류(2026-12-13): 빌라 = 다세대·연립·도시형생활주택, 다가구·단독은 제외
   [['다세대주택', 'villa'], ['연립주택', 'villa'], ['도시형생활주택', 'villa'], ['다가구주택', 'other'], ['단독주택', 'other'], ['단독다가구', 'other'], ['아파트', 'apt'], ['오피스텔(주거)', 'officetel'], ['근린상가', 'other']].forEach(([k, e]) => ok('물건 분류 ' + k, bidTargetPropTypeFromText(k) === e, bidTargetPropTypeFromText(k)));
+  [['다세대주택', 'villa'], ['연립주택', 'villa'], ['도시형생활주택', 'villa'], ['다가구주택', null], ['단독주택', null], ['아파트', 'apt'], ['상가주택', null]].forEach(([k, e]) => ok('낙찰사례 분류 ' + k, backtestBuildingType({ propertyType: k }) === e, String(backtestBuildingType({ propertyType: k }))));
   { const a0 = { propType: 'other', caseNo: 'x' }, u = applyBidTargetUpdate(a0, { propertyType: '도시형생활주택' }, { kind: 'reschedule' }); ok('CSV 다시 올려도 저장된 물건유형은 그대로, 원래 종별만 채움', u.propType === 'other' && u.srcKind === '도시형생활주택', J([u.propType, u.srcKind])); }
   ledger.items = []; myAssets.items = [];
   return R;
