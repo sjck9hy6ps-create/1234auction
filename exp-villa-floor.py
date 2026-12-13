@@ -143,7 +143,7 @@ def show(title, rows, cols):
     for r in rows: print("| " + " | ".join("-" if r.get(c) is None else str(r.get(c)) for c in cols) + " |")
 
 
-KINDS2 = {"1층주거": "1층 주거", "필로티(주차)": "필로티", "필로티(주차+상가)": "필로티", "1층기록없음": "필로티추정(1층 기록 없음)"}
+KINDS2 = {"1층주거": "1층 주거", "필로티(주차)": "필로티", "필로티(주차+상가)": "필로티", "1층집없음(기타)": "1층 집 없음(주차 표기 없음)"}
 
 
 def within_building(D, since):
@@ -218,11 +218,10 @@ def regression(D, since):
     return rows, contrast
 
 
-def official_check(df):
-    """호별 공시가격의 최저 지상층으로 1층 구조 판정을 확인"""
-    path = os.path.join(HERE, "official-price.jsonl.gz")
-    if not os.path.exists(path): print("공시가격 파일 없음 - 교차 확인 생략"); return
-    low = {}
+def official_low():
+    """건물(PNU) → 호별 공시가격에 있는 가장 낮은 지상층(공동주택 공시는 사람이 사는 호에만 붙음)"""
+    path = os.path.join(HERE, "official-price.jsonl.gz"); low = {}
+    if not os.path.exists(path): raise RuntimeError("공시가격 파일 없음 - 필로티 판정을 할 수 없어 중단")
     with gzip.open(path, "rt", encoding="utf-8") as fh:
         for ln in fh:
             r = json.loads(ln)
@@ -230,9 +229,27 @@ def official_check(df):
                 try: f = int(str(u[1]).strip())
                 except Exception: continue
                 if f >= 1: low[r["pnu"]] = min(f, low.get(r["pnu"], 99))
+    return low
+
+
+def pnu_of(D):
+    return D["sg"].astype(str) + D["bj"].astype(str) + "1" + D["bun"].astype(str).str.zfill(4) + D["ji"].fillna("0").astype(str).str.zfill(4)
+
+
+def reclassify(df):
+    """대장 층별개요만으로는 필로티 건물의 1층(계단실)이 '다세대주택'으로 적혀 주거로 잡힘 → 공시의 1층 호 유무를 기준으로 다시 판정"""
+    low = official_low(); k = df["kind"]; lw = pnu_of(df).map(low).where(df["sg"].notna() & df["bun"].notna())
+    park = k.isin(["필로티(주차)", "필로티(주차+상가)", "1층일부주거+주차"])
+    new = np.select([lw == 1, (lw >= 2) & park, (lw >= 2) & (k == "1층상가"), lw >= 2, k.isin(["필로티(주차)", "필로티(주차+상가)"])],
+                    ["1층주거", "필로티(주차)", "1층상가", "1층집없음(기타)", "필로티(주차)"], default="공시없음·불명")
+    return pd.Series(new, index=df.index)
+
+
+def official_check(df):
+    """호별 공시가격의 최저 지상층으로 1층 구조 판정을 확인"""
+    low = official_low()
     D = df.dropna(subset=["sg", "bj", "bun"]).drop_duplicates("bld")
-    pnu = D["sg"].astype(str) + D["bj"].astype(str) + "1" + D["bun"].astype(str).str.zfill(4) + D["ji"].fillna("0").astype(str).str.zfill(4)
-    D = D.assign(low=pnu.map(low)).dropna(subset=["low"])
+    D = D.assign(low=pnu_of(D).map(low)).dropna(subset=["low"])
     show("대장 판정 × 호별 공시 최저층(1층 호가 있으면 1층에 주거가 있는 것)", [
         {"대장 판정": k, "건물 수": len(G), "공시에 1층 호 있음%": round(float((G["low"] == 1).mean()) * 100, 1)} for k, G in D.groupby("kind") if len(G) >= 30], ["대장 판정", "건물 수", "공시에 1층 호 있음%"])
 
@@ -262,13 +279,15 @@ def estimate_bias(df):
 
 def main():
     df = build_df()
+    official_check(df)   # 대장만으로 판정한 결과와 공시 1층 호의 일치 정도(고치기 전)
+    df["kind"] = reclassify(df)
     df["type"] = df["kind"].map(KINDS2).fillna("기타·불명"); df["pos"] = pos_of(df)
     print(f"\n거래 {len(df):,}건 ({df['deal_date'].min()}~{df['deal_date'].max()}, 직거래·해제 제외)")
     print("1층 구조 판정(거래 기준):", json.dumps(df["kind"].value_counts().to_dict(), ensure_ascii=False))
     link = df[df["elvAny"].notna()]
     print(f"승강기 확인 {len(link):,}건 · 6층 이상 건물인데 승강기 0대 {((link['grnd'] >= 6) & (link['elvAny'] == 0)).mean() * 100:.2f}% (대장 누락 점검)")
     print("필로티 판정 건물의 1층 거래 비율:", round(float((df[df["type"] == "필로티"]["floor"] == 1).mean()) * 100, 2), "% / 1층 주거 건물:", round(float((df[df["type"] == "1층 주거"]["floor"] == 1).mean()) * 100, 2), "%")
-    official_check(df)
+    print("다시 판정한 1층 구조(거래 기준):", json.dumps(df["kind"].value_counts().to_dict(), ensure_ascii=False))
     D = df[df["elvAny"].notna() & df["type"].isin(["1층 주거", "필로티"])].copy()
     today = (pd.Timestamp.now(tz="Asia/Seoul").tz_localize(None).normalize() - pd.Timestamp("2020-01-01")).days
     for label, days in (("최근 3년", 1096), ("전체(2021~)", 4000)):
