@@ -4444,13 +4444,15 @@ function villaWarnHtml(a, short) {
 function verdictText(go, watch, full) { return go ? '🚶 임장' + (full ? ' 추천' : '') : (watch ? '🤝 양보' : '패스'); }
 function verdictCls(go, watch) { return go ? 'go' : (watch ? 'watch' : 'pass'); }
 /* 빌라 유찰 횟수(2026-12-13): 예전엔 20% 저감 비율 구간으로만 추정해 30% 저감 법원의 2회가 3회가 됐음 → 아파트와 같은 방식(법원 저감 단계 → 등록 자료 → 비율 구간).
-   낙찰가 모델 입력(villaFailsFromRatio)은 학습 때와 같은 식이라 그대로 둠 */
+   낙찰가 모델 입력은 villaFailsKey(같은 저감 단계), 물건별 보정(villa-wb-adj.json)만 학습 때의 비율 구간을 씀 */
 function villaFails(minBid, appraisal, a) {
     var r = appraisal && minBid ? minBid / appraisal : null; if (r == null) return NaN;
     if (r >= 0.995) return 0;
     var n = matchReductionStep(r).n; if (n != null) return n;
     var f = a ? parseInt(a.failCount, 10) : NaN; return isNaN(f) ? parseInt(villaFailsFromRatio(minBid, appraisal), 10) : f;
 }
+/* 낙찰가 모델 입력(2026-12-13 다시 학습): 학습(compute-villa-stack.py fails_stage)과 같게 법원 저감 단계, 단계에 안 맞으면 비율 구간 */
+function villaFailsKey(minBid, appraisal) { var n = villaFails(minBid, appraisal, null); return isNaN(n) ? '?' : String(Math.min(4, n)); }
 function villaElvLoad() {
     if (!villaElvP) villaElvP = fetch('/api/data-coverage?mode=villaElv').then(function(r) { return r.json(); }).then(function(d) { if (d && d.m) villaElvMap = d.m; }).catch(function() {});
     return villaElvP;
@@ -4640,7 +4642,7 @@ function villaWinbid(row, ve, title) {
        시험(빌라 낙찰 6,702건, 3·6·9·12개월): lb 포함 오차 8.1~8.9% vs 실거래·생활권 흐름만 11.6~13.9%(물건 정보만 13.1~14.5%). 예상매도가·후보 판정·경고에는 최저가·감정가를 쓰지 않음 */
     var keys = {  // 2026-11-04: 시세 대비 최저가(lb)는 입찰자 수를 정하는 큰 요소라 유지(감정가는 쓰지 않음)
         lb: String(Math.max(-24, Math.min(9, Math.floor(Math.log(row.minBid / ve.est) / 0.05)))),
-        fails: villaFailsFromRatio(row.minBid, parseFloat(a.appraisal) || 0),
+        fails: villaFailsKey(row.minBid, parseFloat(a.appraisal) || 0),
         region: villaRegionLabel(a.addr) || '?',
         size: area < 40 ? '40↓' : (area < 60 ? '40~60' : (area < 85 ? '60~85' : '85↑')),
         floor: isNaN(f) ? '2~3층' : (f <= 0 ? '지하' : (f === 1 ? '1층' : (f <= 3 ? '2~3층' : '4층+'))),
@@ -5491,7 +5493,7 @@ function villaEval(row) {
     var st = hsBld[row.id] || {}, t = st.info && st.info.title, lawd = bidBoardLawdOf(row.a);
     var vc = villaVeCache[row.id], vcOk = villaVeOk(vc, row.a);
     var lq = villaLiqFinal ? villaLiqCache[row.id] : null;
-    var sig = ['m12', vcOk ? 1 : 0, lq ? 1 + lq.r500.a6 : 0, lq && lq.sp != null ? (lq.sp >= VILLA_SPREAD_MAX ? 2 : 1) : 0, t ? 1 : 0, villaWinModel ? 1 : 0, row.minBid, row.a.floor, row.a.pyung, row.a.buildYear || '', row.a.bidDate || '', row.a.appraisal || '', st.loading ? 1 : 0, (row.a.listingParse && row.a.listingParse.at) || '', (row.a.listingParse && row.a.listingParse.n) || 0, row.a.repair || '', row.a.assumedDeposit || '', row.a.assumedFixed || '', row.a.assumedPrior || '', row.a.rights ? (row.a.rights.pastedAt || 1) + ':' + (row.a.rights.editedAt || 0) : '', row.a.unpaidMgmtFee || '', row.a.etc || '', 'fx3wa', villaStack ? villaStack.generatedAt : ''].join('|');
+    var sig = ['m13', vcOk ? 1 : 0, lq ? 1 + lq.r500.a6 : 0, lq && lq.sp != null ? (lq.sp >= VILLA_SPREAD_MAX ? 2 : 1) : 0, t ? 1 : 0, villaWinModel ? 1 : 0, row.minBid, row.a.floor, row.a.pyung, row.a.buildYear || '', row.a.bidDate || '', row.a.appraisal || '', st.loading ? 1 : 0, (row.a.listingParse && row.a.listingParse.at) || '', (row.a.listingParse && row.a.listingParse.n) || 0, row.a.repair || '', row.a.assumedDeposit || '', row.a.assumedFixed || '', row.a.assumedPrior || '', row.a.rights ? (row.a.rights.pastedAt || 1) + ':' + (row.a.rights.editedAt || 0) : '', row.a.unpaidMgmtFee || '', row.a.etc || '', 'fx3wa', villaStack ? villaStack.generatedAt : ''].join('|');
     if (!deviceCalcOn()) {   // 화면: 저장 판정 그대로, 없거나 입력값이 다르면 새벽 대기
         if (villaRestoreState < 2) return { sig: 'pending', pending: true, t: t, liq: lq, ve: null, mp: null, wb: null, pn: null, visit: { go: false, why: '저장 계산 불러오는 중' } };
         var cu = villaEvInput(sig), lqs = villaLiqCache[row.id] || null, sv = villaEvPend[row.id] || (row._vev && row._vev.fromSrv ? row._vev.src : null);

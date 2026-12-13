@@ -616,6 +616,18 @@ def fails_from_ratio(minb, appr):
     return 6
 
 
+def fails_stage(minb, appr):
+    """낙찰가 모델의 유찰 횟수(2026-12-13): 법원 저감 단계(앱 matchReductionStep 과 같은 r20·r30·r30_20)로 세고, 단계에 안 맞으면 비율 구간. 예전엔 비율 구간만 써서 30% 법원 2회가 3회가 됐음"""
+    if not appr or not minb or appr <= 0: return None
+    r = minb / appr
+    if r >= 0.995: return 0
+    n = None
+    for first, q in ((0.8, 0.8), (0.7, 0.7), (0.7, 0.8)):
+        for k in range(1, 8):
+            if abs(r - first * q ** (k - 1)) < 0.004: n = k; break
+    return fails_from_ratio(minb, appr) if n is None else n
+
+
 def fit_additive(X, y, factors, iters=6):
     base = float(np.median(y)); eff = {f: {} for f, _ in factors}; pred = np.full(len(y), base)
     for _ in range(iters):
@@ -671,7 +683,7 @@ def eval_winbid(df, pt, featurize, pt_all=None, mq=None, newin=None):
     D = c2.join(F[["base", "stack", "lvl", "sido"]]); D["by"] = T["build_year"].reindex(D.index)
     D = D[(D["base"] > 0) & (D["stack"] > 0)]
     D = D[(D["actual"] / D["base"]).between(0.25, 1.8) & (D["actual"] / D["stack"]).between(0.25, 1.8)].copy()
-    D["fails"] = [fails_from_ratio(m_, a_) for m_, a_ in zip(D["minbid"], D["appr"])]
+    D["fails"] = [fails_stage(m_, a_) for m_, a_ in zip(D["minbid"], D["appr"])]
     FAC = [("lb", 10), ("fails", 120), ("region", 120), ("size", 30), ("floor", 30), ("age", 60), ("lvl", 60), ("season", 300)]
     def mkX(est):
         X = pd.DataFrame(index=D.index)

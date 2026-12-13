@@ -157,6 +157,8 @@ const results = await page.evaluate(async () => {
   ok('화면 판정 표기는 한 곳에서', !/\? '🚶 임장 추천' : '패스'/.test(document.documentElement.innerHTML), '임장 추천 : 패스 직접 표기 남음');
   [[10000, 17100, null], [8379, 17100, 2], [7000, 10000, 1], [4900, 10000, 2], [3430, 10000, 3], [8000, 10000, 1], [6400, 10000, 2], [5120, 10000, 3], [10000, 10000, 0]].forEach(([m, a, e]) => { if (e == null) return; ok('빌라 유찰 횟수 ' + m + '/' + a, villaFails(m, a, {}) === e, villaFails(m, a, {})); });
   ok('저감 단계에 안 맞으면 등록 자료 값', villaFails(6650, 10000, { failCount: 1 }) === 1, villaFails(6650, 10000, { failCount: 1 }));
+  // 낙찰가 모델 입력은 학습 코드(fails_stage)와 같은 저감 단계(2026-12-13)
+  [[4900, 10000, '2'], [5600, 10000, '2'], [3430, 10000, '3'], [1680, 10000, '4'], [6650, 10000, '2'], [10000, 10000, '0'], [5000, 0, '?']].forEach(([m, a2, e]) => ok('낙찰가 모델 유찰 입력 ' + m + '/' + a2, villaFailsKey(m, a2) === e, villaFailsKey(m, a2)));
   ledger.items = []; myAssets.items = [];
   return R;
 });
