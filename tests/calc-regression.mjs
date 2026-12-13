@@ -182,6 +182,16 @@ const results = await page.evaluate(async () => {
     window.villaNearComps = orig; bidCaseList = cases0;
   }
   { const a0 = { propType: 'other', caseNo: 'x' }, u = applyBidTargetUpdate(a0, { propertyType: '도시형생활주택' }, { kind: 'reschedule' }); ok('CSV 다시 올려도 저장된 물건유형은 그대로, 원래 종별만 채움', u.propType === 'other' && u.srcKind === '도시형생활주택', J([u.propType, u.srcKind])); }
+  // 건축물대장 먼저(2026-12-14)
+  {
+    const T = (o) => ({ bldgTitle: Object.assign({ useAprDay: '20150301', grndFlrCnt: 7, rideElvtCnt: 1, emgenElvtCnt: 0 }, o) });
+    ok('대장 먼저: 연식', subjBuildYear(Object.assign({ buildYear: 2001 }, T())) === 2015 && subjBuildYear({ buildYear: 2001 }) === 2001 && subjBuildYear(T({ useAprDay: '' })) === null);
+    ok('대장 먼저: 승강기', subjElvCnt(T()) === 1 && subjElvCnt(Object.assign({ elevatorCnt: 1 }, T({ rideElvtCnt: 0 }))) === 0 && subjElvCnt({ elevatorCnt: 0 }) === 0 && subjElvCnt({}) === null);
+    ok('대장 먼저: 아파트 총괄표제부의 승강기 0은 모름', subjElvCnt(Object.assign({ propType: 'apt', elevatorCnt: 2 }, T({ rideElvtCnt: 0, grndFlrCnt: 20 }))) === 2);
+    ok('대장 먼저: 내 건물 지상층수', villaSubjTall({ floor: 3, a: T() }) === true && villaSubjTall({ floor: 3, a: Object.assign({ dong: '시험동', bunji: '1' }, T({ grndFlrCnt: 5 })) }) === false);
+    ok('대장 먼저: 비교 건물 층수', villaBldTall({ buildingInfo: { title: { grndFlrCnt: 5 } }, trades: [{ floor: 6 }] }) === false && villaBldTall({ trades: [{ floor: 6 }] }) === true);
+    ok('연식·승강기를 저장값에서 직접 읽지 않음', ![villaSaleEst, villaRecentPick, villaSubjTall].some((fn) => /a\.(buildYear|estBuildYear|elevatorCnt)\b/.test(String(fn))));
+  }
   ledger.items = []; myAssets.items = [];
   return R;
 });

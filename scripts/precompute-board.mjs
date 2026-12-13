@@ -124,6 +124,20 @@ const cache = await page.evaluate(async () => await listIdbOp('readonly', functi
 let villa = null;
 try {
   await page.evaluate(() => { setLiteVisit('villa'); setVillaVisit('all'); });
+  // 2026-12-14(건축물대장 먼저): 판정 전에 내 건물 대장을 전부 읽고, 대장 덕에 연식·승강기가 새로 채워지는 물건은 저장된 계산을 버리고 다시 계산
+  await page.waitForFunction(() => villaRestoreState === 2, null, { timeout: 5 * 60 * 1000 }).catch(() => {});
+  const reg = await page.evaluate(async () => {
+    const rows = villaMetroRows(true); hsFillDone = {}; await hsFillFromCache(rows);
+    let has = 0, redo = 0;
+    rows.forEach((r) => {
+      const a = r.a; if (!regTitleOf(a)) return; has++;
+      const noElv = (a.elevatorCnt == null || a.elevatorCnt === '') && subjElvCnt(a) != null, noBy = !a.buildYear && regYearOf(regTitleOf(a));
+      if (noElv || noBy) { delete villaVeCache[r.id]; delete villaEvPend[r.id]; delete r._vev; redo++; }
+    });
+    renderBidBoard();
+    return { rows: rows.length, has, redo };
+  });
+  console.log(`빌라 건축물대장 ${reg.has}/${reg.rows}건 · 대장 값으로 다시 계산 ${reg.redo}건`);
   const tv = Date.now();
   for (;;) {
     await page.waitForTimeout(15000);

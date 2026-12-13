@@ -4395,6 +4395,17 @@ var VILLA_EST_RANGE = { '건물5+': [-18.4, 8.0, 6.2], '건물1~2+동': [-22.9, 
    수도권 빌라 15,000건 백테스트: 지하 물건 중앙 오차 43.1%(예상이 40% 높게 쏠림) → 22.5%, 전체 12.66 → 12.12%, ±20% 67.2 → 69.0%, 과대 상위10% +35 → +31%(1층·2층+도 같이 좋아짐 - 지하 거래가 섞이지 않아서).
    보정은 지하 ↔ 일반층만(1층·저층 보정은 효과 없어 안 씀). 비교 거래의 층이 0 이하면 지하로 봄. */
 function villaIsBasement(a) { var s = String(a.addr || '') + ' ' + String(a.unit || '') + ' ' + String(a.name || ''); if (/지하\s*층|지하\s*\d|반지하|(^|\s)지층|(^|\s)B\d/.test(s)) return true; var f = parseInt(a.floor, 10); return !isNaN(f) && f <= 0; }
+/* 🏛️ 건축물대장 먼저(2026-12-14 사용자 결정): 연식·승강기·지상층수는 대장에 있으면 대장 값을 쓰고, 없을 때만 저장된 값(CSV·직접 입력)·실거래를 씀.
+   저장된 물건 자료는 바꾸지 않고 읽을 때만 고름. 새로 이 값이 필요한 곳은 a.buildYear·a.elevatorCnt를 직접 읽지 말고 아래 함수를 거칠 것(회귀시험이 확인) */
+function regTitleOf(a) { if (!a) return null; var h = typeof hsBld !== 'undefined' && hsBld ? hsBld[a.id] : null, p = typeof villaHsPend !== 'undefined' && villaHsPend ? villaHsPend[a.id] : null; return (h && h.info && h.info.title) || (p && p.title) || a.bldgTitle || null; }
+function regYearOf(t) { var y = t && t.useAprDay ? parseInt(String(t.useAprDay).slice(0, 4), 10) : null; return y > 1950 && y <= new Date().getFullYear() ? y : null; }
+function subjBuildYear(a) { return regYearOf(regTitleOf(a)) || parseInt(a && (a.buildYear || a.estBuildYear), 10) || null; }
+/* 승강기 대수(모르면 null). 아파트 총괄표제부는 6층 이상 단지에도 0으로 오므로 그때는 '모름'으로 보고 저장된 값을 씀 */
+function subjElvCnt(a) {
+    var t = regTitleOf(a), s = a && a.elevatorCnt != null && a.elevatorCnt !== '' ? parseInt(a.elevatorCnt, 10) : null;
+    if (t && parseInt(t.grndFlrCnt, 10) > 0 && (t.rideElvtCnt != null || t.emgenElvtCnt != null)) { var n = (+t.rideElvtCnt || 0) + (+t.emgenElvtCnt || 0); if (n > 0 || !(a.propType === 'apt' && parseInt(t.grndFlrCnt, 10) >= 6)) return n; }
+    return isNaN(s) ? null : s;
+}
 function villaHsYear(a) { try { var h = hsBld[a.id], t = (h && h.info && h.info.title) || (villaHsPend[a.id] && villaHsPend[a.id].title), y = t && t.useAprDay ? parseInt(String(t.useAprDay).slice(0, 4), 10) : null; return y > 1950 && y <= new Date().getFullYear() ? y : null; } catch (e) { return null; } }
 /* 🏗️ 빌라 신축 기준(2026-10-14, 사용자: 시장은 3년 이내를 신축으로 보지만 나는 4년 이내 - 신축은 입찰하지 않고, 비교 거래에 섞이면 가격 오차가 쌓인다)
    시험(수도권 빌라 2025~ 거래 8천 건, 신축 아닌 물건 기준): 같은 건물 거래는 연식이 같고 같은 동은 이미 '준공 ±5년'으로 걸러져 신축 거래를 더 빼도 오차 12.4%→12.5%로 거의 같음.
@@ -4483,7 +4494,7 @@ function villaSaleEst(a, ref) {
        앞으로 입찰이 아직 안 지난 물건은 지금까지의 최근 거래를 다 씀. 지난 입찰(사례 되짚기)·기준일을 직접 준 시험은 예전 그대로(입찰 30일 전) */
     if (a.bidDate) { var bdT = new Date(a.bidDate + 'T00:00:00').getTime(), bd = bdT - 30 * 86400000; if (bd < ref && (explicitRef || bdT <= Date.now())) ref = bd; }
     var bsT = villaIsBasement(a);
-    var by = parseInt(a.buildYear || a.estBuildYear, 10) || villaHsYear(a) || null; // 2026-10-11: 건축물대장 사용승인연도도 씀(안 넘기면 '준공 ±5년' 비교가 꺼진 채 신축 거래가 섞였음 - 노량진 사례)
+    var by = subjBuildYear(a); // 2026-10-11: 건축물대장 사용승인연도도 씀(안 넘기면 '준공 ±5년' 비교가 꺼진 채 신축 거래가 섞였음 - 노량진 사례)
     var subjFl = bsT ? 0 : parseInt(a.floor, 10), refYr = new Date(ref).getFullYear(), subjAge = by ? refYr - by : null;
     var coll = function(entries, days, tol, byTol, noNew) {
         var out = [], lo = ref - days * 86400000;
@@ -4514,7 +4525,7 @@ function villaSaleEst(a, ref) {
         return arr[arr.length - 1].v;
     };
     var own = ownComplexEntries(a, bunjiFull, 'villa');
-    var ownSet = new Set(own), subjElv = a.elevatorCnt == null || a.elevatorCnt === '' ? null : (+a.elevatorCnt > 0 ? 1 : 0);
+    var ownSet = new Set(own), subjElv = subjElvCnt(a) == null ? null : (subjElvCnt(a) > 0 ? 1 : 0);
     if (subjElv == null) own.some(function(ap) { var e = villaElvOf(ap); if (e != null) subjElv = e; return e != null; });
     var c1 = coll(own, 730, 6, 0);
     var dongEnt = villaLivEntries(a) || (aptIndexByDong.get(dongKey(a.dong)) || []).filter(function(ap) { return (ap.buildingType || 'apt') === 'villa'; });   // 생활권 먼저
@@ -4704,7 +4715,7 @@ function crowdFor(r) {
         var m = crowdModel, b = r.wbBase, os = r.ownStats, a = r.a;
         if (b && b.est > 0 && r.minBid > 0 && os && a) {
             var lm = Math.log(r.minBid / b.est), fl = parseInt(a.floor), area = (parseFloat(r.pyung) || 0) * 3.305785;
-            var by = parseInt(a.buildYear || r.estBuildYear) || 0, yr = a.bidDate ? parseInt(String(a.bidDate).slice(0, 4), 10) : new Date().getFullYear(), age = by ? yr - by : null;
+            var by = subjBuildYear(a) || parseInt(r.estBuildYear) || 0, yr = a.bidDate ? parseInt(String(a.bidDate).slice(0, 4), 10) : new Date().getFullYear(), age = by ? yr - by : null;
             var cx = (os.v6 || 0) + (os.vPrev6 || 0), mb = r.minBid;
             var minb = mb < 5000 ? '<0.5억' : (mb < 10000 ? '0.5-1억' : (mb < 15000 ? '1-1.5억' : (mb < 20000 ? '1.5-2억' : (mb < 30000 ? '2-3억' : (mb < 40000 ? '3-4억' : '4억+')))));
             var ageb = age == null ? '?' : (age <= 5 ? '0-5' : (age <= 10 ? '6-10' : (age <= 15 ? '11-15' : (age <= 20 ? '16-20' : (age <= 25 ? '21-25' : (age <= 30 ? '26-30' : '31+'))))));
@@ -13393,7 +13404,7 @@ function openNaverForRow(id) {
     var row = bidBoardRows.filter(function(r) { return String(r.id) === String(id); })[0]; if (!row) return;
     var direct = row.type === 'apt' ? lbNaverUrl(row) : null; if (direct) { openLinkWindow(direct, 'win-naver'); return; }   // 한 번 호가를 보낸 단지는 네이버 단지 번호를 알아 지도 대신 단지 화면으로 바로(2026-11-19)
     var a = row.a, st = hsBld[row.id], title = st && st.info && st.info.title, m = null; try { m = findMatchedApt(a); } catch (e) {}
-    var by = a.buildYear || row.estBuildYear || (title && title.useAprDay ? parseInt(String(title.useAprDay).slice(0, 4), 10) : null) || (m && m.latest && m.latest.build_year) || null;
+    var by = (title && title.useAprDay ? parseInt(String(title.useAprDay).slice(0, 4), 10) : null) || subjBuildYear(a) || row.estBuildYear || (m && m.latest && m.latest.build_year) || null;
     var r = naverLandUrl({ propType: row.type || a.propType, title: title, buildingType: m && m.buildingType, name: cleanBldgName(a.name) || row.name, addr: a.addr, dong: a.dong, pyung: row.pyung || a.pyung, buildYear: by, lat: a.lat, lon: a.lon });
     if (!r) { alert('주소가 없어 네이버부동산을 열 수 없어요.'); return; }
     openLinkWindow(r.url, 'win-naver');
@@ -21667,7 +21678,7 @@ function aptOwnTradeStats(a, bunjiFull, pyung) {
                 var ref = allPpm.filter(function(u) { return !inB(u.f) && Math.abs(u.td - t.td) <= 180 * 86400000; }).map(function(u) { return u.ppm; });
                 if (ref.length >= 3) rs.push(t.ppm / med(ref));
             });
-            var elv = a.elevatorCnt != null && a.elevatorCnt !== '' ? parseInt(a.elevatorCnt) : null;
+            var elv = subjElvCnt(a);
             if (elv === 0 && maxF >= 6) elv = null; // 2026-10-11: 단지 총괄표제부는 승강기 수가 0으로 오므로(원주 에듀파크 20층 단지가 '승강기 없음'으로 잡혀 1층 감액이 1.7%뿐이었음) 6층 이상 단지의 0은 '모름'으로 봄
             var cls = elv === 0 ? 'noE' : (elv > 0 ? (maxF <= 10 ? 'mid' : 'tall') : (maxF <= 5 ? 'noE' : (maxF <= 10 ? 'mid' : 'tall')));
             // 2026-10-10 층별 실거래 실측(같은 단지·평형·분기 중층 대비, 수도권·지방 2025년~): 6~10층 단지 1층 −6.1%(283건)·2~3층 −3.0%/−0.7% → 중간 규모 기본값 1층 0.98→0.94, 저층 0.98→0.975. 11층+ 단지는 1층 −8.6~−9.7%·2층 −5~−7%·3층 −3~−5%로 기존 값(0.915/0.94)과 일치(낙찰 후 되판 877건: 1층 되판÷보정전 0.919 vs 적용 0.915)해서 그대로
@@ -21736,7 +21747,7 @@ function aptSaleCapInfo(a, bunjiFull, pyung, st) {
 function basicRepairFee(pyung) { return Math.max(200, Math.round((parseFloat(pyung) || 0) * 15)); }
 function effRepairFee(a, type, pyung, buildYear) {
     if (!parseInt(a.repair) && MY_COST.repairPerPy > 0 && parseFloat(pyung) > 0) return Math.round(parseFloat(pyung) * MY_COST.repairPerPy);   // 내 실측 적용 시(장부 3단계) - 물건에 직접 넣은 수리비가 있으면 그 값이 우선
-    var v = parseInt(a.repair) || calcRepairFee(type, pyung || 0, buildYear) || 0;
+    var v = parseInt(a.repair) || calcRepairFee(type, pyung || 0, regYearOf(regTitleOf(a)) || buildYear) || 0;
     return Math.max(v, basicRepairFee(pyung));
 }
 // 낙찰 후 이 집을 어느 수준으로 고쳐서 파나 → 비교할 매물의 수리 상태. 임장 문답 "집 내부 상태"가 양호·도배장판이면 기본 수리, 그 외(연식 기준 수리비 포함)는 올수리
@@ -22956,7 +22967,7 @@ function finalizeBidBoardRow(row, whatIf) {
     row.marginUser = !isNaN(userMargin) && parseInt(a.target) > 0;
     row.margin = row.marginUser ? userMargin : (rm ? rm.margin : null);
     if (row.sale && row.margin != null) {
-        var buildYear = a.buildYear || row.estBuildYear || null;
+        var buildYear = subjBuildYear(a) || row.estBuildYear || null;
         var rec = solveAuctionBidFromRecord(Object.assign({}, a, {
             target: row.sale, compTargetMargin: row.margin, holdAuto: row.holdAuto,
             repair: effRepairFee(a, type, pyung, buildYear)
@@ -24394,7 +24405,7 @@ function bidCostLines(row, opt) {   // opt(2026-11-10): 빌라 상세처럼 행�
     var rank = myHouseRankFor(a), adj = adjOf(a), cheap = effLocalCheap(a, sale);
     var loan = calcRegionAwareLoan('dealer', addr, bid, appraisal, sale);
     var holdM = parseInt(a.holdMonths) || row.holdAuto || DEFAULT_INTEREST_HOLD_MONTHS;
-    var repairAuto = calcRepairFee(type, pyung, opt.buildYear || a.buildYear || row.estBuildYear || null) || 0;
+    var repairAuto = calcRepairFee(type, pyung, opt.buildYear || subjBuildYear(a) || row.estBuildYear || null) || 0;
     // 보유 중 재산세·종부세(6/1 소유 판정) - 입찰가 고르기 계산(solveAuctionBidFromRecord)과 같은 값
     var offWon = parseInt(a.officialPriceWon) || 0, holdM0 = parseInt(a.holdMonths) || 0, htpL = holdTaxPlan(a.bidDate, !!a.holdsJune1, holdM), holdTaxYears = htpL.holds ? htpL.years : 0;
     var holdPropTax = calcPropertyTax(offWon, rank, htpL.holds, holdM0, htpL.years), holdCompTax = calcCompTax(parseInt(a.totalOfficialPriceManwon) || myTotalOfficialWith(offWon), offWon, rank, htpL.holds, holdM0, htpL.years);
@@ -24546,7 +24557,7 @@ function repairScenarios(row) {
     if (!deviceCalcOn()) return row._repSc ? row._repSc.list : null;   // 화면: 서버가 계산해 둔 비교
     var a = row.a, sig = repairSig(row);
     if (row._repSc && row._repSc.sig === sig) return row._repSc.list;
-    var by = a.buildYear || row.estBuildYear || null;
+    var by = subjBuildYear(a) || row.estBuildYear || null;
     var full = effRepairFee(a, 'apt', row.pyung, by), basic = basicRepairFee(row.pyung), half = Math.round((full + basic) / 2);
     var userRep = !!parseInt(a.repair);
     var levels = [['전체 수리' + (userRep ? ' (직접 입력)' : ' (앱 기본)'), full], ['중간 수리', half], ['도배·장판만', basic]];
@@ -25075,7 +25086,7 @@ function visitItems(row) {
     V.push({ k: 'repair', t: '🔧 수리 상태·수리비', app: '앱 수리비 가정 ' + fm((function() { try { return parseInt(a.repair) || effRepairFee(a, row.type, row.pyung, a.buildYear || row.estBuildYear || null) || 0; } catch (e) { return parseInt(a.repair) || 0; } })()) + (a.repairFromField ? ' (집 상태 답변 기준)' : (parseInt(a.repair) ? ' (직접 입력)' : ' (연식 기준)')) + '<br><span class="dr-sub">참고: 11/14 호가 분석에서 수리 표시 호가의 프리미엄은 약 +3%(61건, 표본 적음) - 수리비만큼 가격으로 안 돌아올 수 있어요</span>', ask: '현장에서 본 수리 범위로 견적하면 얼마인지(도배·장판·누수·곰팡이)' });
     var l = typeof listingStatus === 'function' ? listingStatus(a) : null;
     V.push({ k: 'price', t: '💰 시세·수리 후 가격', app: '앱 예상매도가 <b>' + fm(row.sale) + '</b>' + (l && l.st === 'yes' ? ' · 네이버 매물 ' + l.n + '건' : (l && l.st === 'none' ? ' · 네이버 매물 없음' : ' · 호가 미확인')) + (!isV && row.ownStats ? ' · 이 단지 1년 거래 ' + (row.ownStats.n12 || 0) + '건' : '') + (a.fieldCheck && a.fieldCheck.ask ? ' · 입력된 최저 호가 ' + fm(parseInt(a.fieldCheck.ask)) : ''), ask: '중개사 2곳이 말한 같은 평형 호가·수리 후 가격(적어 두면 앱 값과 비교돼요)' });
-    var elv = a.elevatorCnt != null && a.elevatorCnt !== '' ? parseInt(a.elevatorCnt) : null;
+    var elv = subjElvCnt(a);
     V.push({ k: 'bld', t: '🏢 건물 정보', app: [a.buildYear ? '연식 ' + a.buildYear + '년' : '연식 미확인', a.floor ? a.floor + '층' : '', elv != null ? (elv > 0 ? '승강기 ' + elv + '대' : '승강기 없음') : '승강기 미확인'].filter(Boolean).join(' · ') + ' <span class="dr-sub">(건축물대장)</span>', ask: '현장에서 본 연식·층·승강기·주차가 대장과 같은지' });
     if (isV) { var rc = typeof villaRcCache !== 'undefined' ? villaRcCache[row.id] : null; V.push({ k: 'rent', t: '🏠 월세 가능성', app: rc && rc.m ? '앱 월세 ' + rc.m + '만 (보증금 ' + fm(rc.d) + ')' : '앱 월세 자료 없음', ask: '동네 중개사가 말한 월세 시세·세입자 수요가 같은지' }); }
     V.push({ k: 'sale', t: '📅 입찰 당일 사건 상태', app: '입찰일 ' + E(a.bidDate || '?') + (R && R.tankSaleDate ? ' · 탱크옥션 ' + E(R.tankSaleDate) : ''), ask: '입찰 당일 아침 법원·탱크옥션에서 취하·정지·변경이 없는지(최신 등기도 재확인)' });
@@ -25145,7 +25156,7 @@ function compCompareHtml(row, B) {
     var candStat = { n: 0, bad: 0 }; B.forEach(function(x) { if (st[x.k] && st[x.k].s) { candStat.n++; if (st[x.k].s === 'bad') candStat.bad++; } });
     var h = '<div class="dr-sec"><h4>🆚 후보 vs 임장한 비교 건물 <span class="dr-sub" style="display:inline;">(⚠️ 칸에 손가락을 대면 메모)</span></h4><div style="overflow-x:auto;"><table class="vc-tbl"><tr><th>항목</th><th class="r">후보</th>'
         + keys.slice(0, 6).map(function(k, i) { var r = comps[k]; return '<th class="r">' + E(cvs[k].n || (r ? ((r.name || '') + ' ' + r.bunji) : k.split('|')[1])).slice(0, 12) + '</th>'; }).join('') + '</tr>';
-    h += '<tr><td class="dr-sub">최근 거래가·준공</td><td class="r dr-sub">' + (row.sale ? '예상 ' + fmt(row.sale) : '-') + '<br>' + (a.buildYear || '?') + '</td>' + keys.slice(0, 6).map(function(k) { var r = comps[k]; return '<td class="r dr-sub">' + (r ? fmt(r.price) + '<br>' + (r.by || '?') + ' · ' + r.dist + 'm' : '-') + '</td>'; }).join('') + '</tr>';
+    h += '<tr><td class="dr-sub">최근 거래가·준공</td><td class="r dr-sub">' + (row.sale ? '예상 ' + fmt(row.sale) : '-') + '<br>' + (subjBuildYear(a) || '?') + '</td>' + keys.slice(0, 6).map(function(k) { var r = comps[k]; return '<td class="r dr-sub">' + (r ? fmt(r.price) + '<br>' + (r.by || '?') + ' · ' + r.dist + 'm' : '-') + '</td>'; }).join('') + '</tr>';
     B.forEach(function(x) { h += '<tr><td>' + E(x.t.replace(/^[^\s]+\s/, '')) + '</td><td class="r">' + cell(st[x.k] && st[x.k].s, st[x.k] && st[x.k].v) + '</td>' + keys.slice(0, 6).map(function(k) { var it = (cvs[k].items || {})[x.k]; return '<td class="r">' + cell(it && it.s, it && it.v) + '</td>'; }).join('') + '</tr>'; });
     var vd = function(n, bad) { var v = compVerdict(n, bad); return '⚠️ ' + bad + '건' + (v ? '<br><b>' + v + '</b>' : '<br><span class="dr-sub">확인 ' + n + '/' + B.length + '</span>'); };
     h += '<tr><td><b>요약</b></td><td class="r">' + vd(candStat.n, candStat.bad) + '</td>' + keys.slice(0, 6).map(function(k) { var s2 = compStat(a, k, B); return '<td class="r">' + vd(s2.n, s2.bad) + '</td>'; }).join('') + '</tr></table></div>';
@@ -25202,7 +25213,7 @@ function villaCompsHtml(row) {
     if (c.loading) return h + '<div class="dr-sub">지역 실거래를 불러오는 중이에요…</div></div>';
     if (c.err) return h + '<div class="dr-sub">' + E(c.err) + '</div></div>';
     var rows = c.rows, now = Date.now(), D = 86400000, yr = new Date().getFullYear(), isNew = function(r) { return r.by && r.by >= yr - 4; };
-    var subjBy = parseInt(row.a.buildYear) || null, subjFl = parseInt(row.a.floor);
+    var subjBy = subjBuildYear(row.a), subjFl = parseInt(row.a.floor);
     var norm = rows.filter(function(r) { return !r.direct && !isNew(r); });   // 중앙값은 직거래·신축(준공 4년 이내, 앱이 거품으로 보고 제외하는 대상) 뺀 거래로
     var medOf = function(a) { var x = a.map(function(r) { return r.ppm; }).sort(function(m, n) { return m - n; }); return x.length ? x[x.length >> 1] : null; };
     var nearAge = subjBy ? norm.filter(function(r) { return r.by && Math.abs(r.by - subjBy) <= 8; }) : [];
@@ -25390,16 +25401,16 @@ function villaDosiHas(dong, bunji, lat, lon) {
 }
 function villaBldTall(ap) {
     if (!ap) return false;
-    var t = ap.buildingInfo && ap.buildingInfo.title;
-    if (t && parseInt(t.grndFlrCnt, 10) >= 6) return true;
+    var t = ap.buildingInfo && ap.buildingInfo.title, g = t ? parseInt(t.grndFlrCnt, 10) : 0;
+    if (g > 0) return g >= 6;   // 대장에 지상층수가 있으면 그 값
     return (ap.trades || []).some(function(x) { return parseInt(x.floor, 10) >= 6; });
 }
-/* 이 물건의 건물이 6층 이상인지: 물건 층 → 건축물대장 지상층수 → 같은 번지 거래의 최고층 */
+/* 이 물건의 건물이 6층 이상인지: 건축물대장 지상층수 → (대장에 없으면) 물건 층·같은 번지 거래의 최고층 */
 function villaSubjTall(row) {
     var a = row.a, fl = parseInt(row.floor != null ? row.floor : a.floor, 10);
+    var t = regTitleOf(a), g = t ? parseInt(t.grndFlrCnt, 10) : 0;
+    if (g > 0) return g >= 6 || fl >= 6;
     if (fl >= 6) return true;
-    var h = (typeof hsBld !== 'undefined' && hsBld[a.id]) || null, t = h && h.info && h.info.title;
-    if (t && parseInt(t.grndFlrCnt, 10) >= 6) return true;
     var key = villaBldKey(a.dong, a.bunji), list = dataCache[row.lawd || bidBoardLawdOf(a)];
     return !!key && !!list && list.some(function(ap) { var l = ap.latest || {}; return (ap.buildingType || 'apt') === 'villa' && villaBldKey(l.dong, l.bunji) === key && villaBldTall(ap); });
 }
@@ -25410,13 +25421,13 @@ function villaRecentPick(row) {
     // 그 외(1~3층·승강기 있는 건물)는 지하와 '승강기 없는 4층 이상' 거래를 뺀 거래 중 가장 최근 1건. 같은 조건 거래가 없으면 다른 층으로 대신하지 않고 '없음'
     var vFl = parseInt(row.floor != null ? row.floor : a.floor);
     var elvOf = function(ap) { var t = ap && ap.buildingInfo && ap.buildingInfo.title; return t ? ((t.rideElvtCnt || 0) + (t.emgenElvtCnt || 0)) > 0 : null; };
-    var myElv = a.elevatorCnt != null && a.elevatorCnt !== '' ? parseInt(a.elevatorCnt) > 0 : null;
+    var myElv = subjElvCnt(a) == null ? null : subjElvCnt(a) > 0;
     // 구분: B 지하 / NE4 승강기 없는 4층 이상 / U4 4층 이상인데 승강기 정보 없음 / N 그 밖(보정 필요 없는 층)
     var vKind = function(f, elv) { if (isNaN(f)) return 'N'; if (f <= 0) return 'B'; if (f >= 4) return elv === false ? 'NE4' : (elv === null ? 'U4' : 'N'); return 'N'; };
     var myKind = (typeof villaIsBasement === 'function' && villaIsBasement(a)) ? 'B' : vKind(vFl, myElv), kindLabel = { B: '지하 거래끼리', NE4: '승강기 없는 4층 이상 거래끼리', U4: '4층 이상 거래(이 물건 승강기 정보 없음)', N: '지하·승강기 없는 4층 이상을 뺀 거래끼리' }[myKind];
     // 연식 조건(2026-11-15 사용자: 가장 기본인 연식 필터 누락 → 기본 ±3년): 비교 건물 준공연도가 이 물건 ±3년 안. 비교 건물 연식은 거래 자료의 준공연도, 없으면 건축물대장 사용승인연도. 이 물건 연식을 모르면 연식 조건 없이 비교
-    var subjBy = parseInt(a.buildYear || a.estBuildYear, 10) || (typeof villaHsYear === 'function' ? villaHsYear(a) : null) || null;
-    var compBy = function(r) { var y = r.by; if (!y) { var t = r.ap && r.ap.buildingInfo && r.ap.buildingInfo.title, d = t && t.useAprDay; y = d ? parseInt(String(d).slice(0, 4), 10) : null; } return y || null; };
+    var subjBy = subjBuildYear(a);
+    var compBy = function(r) { return regYearOf(r.ap && r.ap.buildingInfo && r.ap.buildingInfo.title) || r.by || null; };
     var byOk = function(r) { if (!subjBy) return true; var y = compBy(r); return !!y && Math.abs(y - subjBy) <= 3; };   // 기본 ±3년(2026-11-15 사용자)
     var okFor = function(r) { if (!byOk(r)) return false; var k = vKind(parseInt(r.floor), elvOf(r.ap)); if (myKind === 'B') return k === 'B'; if (myKind === 'NE4') return k === 'NE4'; if (myKind === 'U4') return parseInt(r.floor) >= 4; return k === 'N'; };
     // 비슷한 거래 1건 찾는 순서(2026-11-15 사용자): ① 반경 500m·면적 ±10% → ② 반경 500m·면적 ±15% → ③ 거리는 마지막에 100m씩 늘려 1,000m까지(면적 ±15% 유지).
@@ -25467,6 +25478,7 @@ function villaPriceGridHtml(row, ev, fmt) {
     var item = function(label, value, sub, color) {
         return '<div class="indicator-item"><div class="indicator-label">' + label + '</div><div class="indicator-value"' + (color ? ' style="color:' + color + ';"' : '') + '>' + value + '</div>' + (sub ? '<div class="indicator-label" style="margin:2px 0 0;">' + sub + '</div>' : '') + '</div>';
     };
+    if (!regTitleOf(a) && !row._regAsked && !hsFillBusy && hsItemOf(row)) { row._regAsked = true; hsFillDone[row.id] = false; hsFillFromCache([row]).then(function() { if (regTitleOf(a) && bidDrawerId === row.id) renderBidDrawer(); }); }
     var rp = villaRecentPick(row), c = rp.c, near = rp.near, tier = rp.tier, kindLabel = rp.kindLabel, subjBy = rp.subjBy, myElv = rp.myElv, nearAll = rp.nearAll, elvPending = rp.pend, compBy = rp.compBy;
     // 지역 실거래를 아직 못 받았으면 서버가 미리 계산해 둔 최근거래가 1건을 씀(2026-11-15, 사용자: 변동 작은 값은 바로 불러오기) - 지역 자료가 도착하면 위 실시간 계산으로 바뀜
     var sv = null;
@@ -25770,7 +25782,7 @@ function fieldCheckEval(a, sale) {
 function applyFieldCheckToRecord(a, row) {
     var ev = fieldCheckEval(a, row && row.sale);
     if (ev.repairFactor != null && (!a.repair || a.repairFromField)) {
-        var auto = calcRepairFee(row ? row.type : a.propType, parseFloat(a.pyung) || 0, a.buildYear || (row && row.estBuildYear) || null) || 0;
+        var auto = calcRepairFee(row ? row.type : a.propType, parseFloat(a.pyung) || 0, subjBuildYear(a) || (row && row.estBuildYear) || null) || 0;
         a.repair = String(Math.round(auto * ev.repairFactor)); a.repairFromField = true;
     }
     if (!a.etc || a.etcFromField) { a.etc = ev.extra ? String(ev.extra) : ''; a.etcFromField = !!ev.extra; }
@@ -35210,7 +35222,7 @@ function renderAuctionSummaryCard(a) {
         try {
             var rm = riskMarginFor(modalSale, r.own, r.risk, r.popEff);
             var rec = solveAuctionBidFromRecord(Object.assign({}, a, { target: modalSale, compTargetMargin: rm ? rm.margin : 2000,
-                repair: parseInt(a.repair) || calcRepairFee('villa', parseFloat(a.pyung) || 0, a.buildYear || null) || 0 }));
+                repair: parseInt(a.repair) || calcRepairFee('villa', parseFloat(a.pyung) || 0, subjBuildYear(a)) || 0 }));
             r = Object.assign({}, r, { sale: modalSale, margin: rm ? rm.margin : null, recBid: rec ? rec.bid : null, saleFromListing: true });
             r.roomPct = r.recBid && r.minBid ? Math.round((r.recBid - r.minBid) / r.minBid * 1000) / 10 : null;
             if (r.verdict !== 'nodata' && r.recBid && r.minBid) r.verdict = r.recBid < r.minBid ? 'no' : (r.verdict === 'no' ? 'check' : r.verdict);

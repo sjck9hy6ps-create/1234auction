@@ -444,7 +444,9 @@ def main():
         except Exception: by = np.nan
         try: la_ = float(a.get("lat")); lo2 = float(a.get("lon"))
         except Exception: la_ = lo2 = np.nan
-        L.append({"id": str(a["id"]), "region": reg, "dong": a["dong"], "bunji": bunji, "size": area, "floor": fl, "build_year": by, "day": int((ref - EPOCH).days), "lat": la_, "lon": lo2})
+        bc = str(a.get("bCode") or "")
+        own = vf.bunji_to_bunji(bunji) if len(bc) >= 10 else None
+        L.append({"sg_a": bc[:5] if own else None, "bj_a": bc[5:10] if own else None, "bun_a": own[0] if own else None, "ji_a": own[1] if own else None, "id": str(a["id"]), "region": reg, "dong": a["dong"], "bunji": bunji, "size": area, "floor": fl, "build_year": by, "day": int((ref - EPOCH).days), "lat": la_, "lon": lo2})
     Lr = pd.DataFrame(L)
     print(f"입찰 예정 수도권 빌라 {len(Lr):,}건")
     Lr["bld"] = Lr["region"] + "|" + Lr["dong"].astype(str) + "|" + Lr["bunji"]; Lr["dk"] = Lr["region"] + "|" + Lr["dong"].astype(str)
@@ -452,7 +454,13 @@ def main():
     bl = df.dropna(subset=["elv"]).groupby("bld").agg(elv=("elv", "last"), grnd=("grnd", "last"), hh=("hh", "last"), apr=("apr", "last"), byy=("by2", "last"))
     for c in ("elv", "grnd", "hh"): Lr[c] = Lr["bld"].map(bl[c]) if len(bl) else np.nan
     byb = Lr["bld"].map(bl["byy"]) if len(bl) else np.nan
-    Lr["by2"] = Lr["build_year"].where(Lr["build_year"].between(1960, 2026), byb)
+    # 2026-12-14(사용자: 건축물대장을 먼저): 물건 자신의 지번(법정동 코드+번지)으로 대장을 먼저 찾고, 없을 때만 거래에 붙은 값·저장된 연식을 씀
+    OW = Lr[["sg_a", "bj_a", "bun_a", "ji_a"]].merge(Bg, how="left", left_on=["sg_a", "bj_a", "bun_a", "ji_a"], right_on=["sigungu_cd", "bjdong_cd", "bun", "ji"])
+    OW.index = Lr.index
+    print(f"물건 지번으로 대장을 찾은 예정 빌라 {int(OW['elv'].notna().sum()):,}/{len(Lr):,}건 · 거래 연결로는 승강기를 몰랐던 {int((OW['elv'].notna() & Lr['elv'].isna()).sum()):,}건을 채움", flush=True)
+    for c in ("elv", "grnd", "hh"): Lr[c] = OW[c].where(OW[c].notna(), Lr[c])
+    apr_own = OW["apr"].where(OW["apr"].between(1960, 2026))
+    Lr["by2"] = apr_own.where(apr_own.notna(), Lr["build_year"].where(Lr["build_year"].between(1960, 2026), byb))
     Lr["price"] = 0.0
     xy_b = df.dropna(subset=["lat", "lon"]).groupby("bld")[["lat", "lon"]].median()   # 좌표 없는 물건은 같은 건물 거래의 좌표(생활권 비교용)
     for c in ("lat", "lon"): Lr[c] = Lr[c].where(Lr[c].notna(), Lr["bld"].map(xy_b[c]))

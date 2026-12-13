@@ -1,0 +1,53 @@
+name: 주간 계산 정시 시작
+
+# 2026-12-14: GitHub 예약 실행은 3~8시간씩 늦게 시작함(12-07은 07:13, 그 전 주들도 02:31~03:58). 그래서 미리(일요일 15:07 KST) 깨워 두고
+# 월요일 0시(KST)까지 기다렸다가 주간 파이프라인을 시작함. 두 번째 예약은 첫 번째가 누락될 때의 예비 - 이미 시작됐으면 아무것도 안 함.
+on:
+  schedule:
+    - cron: '7 6 * * 0'    # 일요일 15:07 KST
+    - cron: '37 9 * * 0'   # 일요일 18:37 KST (예비)
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: weekly-start
+  cancel-in-progress: false
+
+jobs:
+  wait:
+    name: 월요일 0시까지 대기 (1)
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    outputs:
+      target: ${{ steps.t.outputs.target }}
+    steps:
+      - id: t
+        run: |
+          # 지금과 가장 가까운 '일요일 15:00 UTC'(= 월요일 00:00 KST)
+          now=$(date -u +%s); base=$(date -u -d 'last sunday 15:00' +%s); next=$((base + 604800))
+          if [ $((next - now)) -lt $((now - base)) ]; then target=$next; else target=$base; fi
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          left=$((target - now)); [ $left -gt 20700 ] && left=20700
+          echo "목표 $(TZ=Asia/Seoul date -d @$target '+%m-%d %H:%M') KST · 이번 단계 대기 ${left}초"
+          [ $left -gt 0 ] && sleep $left || true
+  start:
+    name: 대기 (2) 후 주간 파이프라인 시작
+    needs: wait
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ needs.wait.outputs.target }}
+          REPO: ${{ github.repository }}
+        run: |
+          left=$((TARGET - $(date -u +%s))); [ $left -gt 20700 ] && left=20700
+          [ $left -gt 0 ] && sleep $left || true
+          since=$(date -u -d @$((TARGET - 3600)) '+%Y-%m-%dT%H:%M:%SZ')
+          n=$(gh run list -R "$REPO" --workflow weekly-pipeline.yml --created ">=$since" --json databaseId --jq 'length')
+          if [ "$n" != "0" ]; then echo "이번 주 계산은 이미 시작됨($n건) - 건너뜀"; exit 0; fi
+          gh workflow run weekly-pipeline.yml -R "$REPO" --ref main
+          echo "주간 파이프라인 시작 $(TZ=Asia/Seoul date '+%m-%d %H:%M') KST"
