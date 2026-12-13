@@ -44,6 +44,7 @@ def main():
     tr = D[D["deal_date"] < TEST_FROM]; tr = tr[tr.groupby("g")["lp"].transform("size") >= 5].copy()
     print(f"\n학습 {len(tr):,}건(~{TEST_FROM})")
     C = {n: fit(tr, c) for n, c in SPECS.items()}
+    print("계수:", {n: {k: round(float(v), 4) for k, v in c.items()} for n, c in C.items()}, flush=True)
     keys = ["f_b", "f_1", "f_5", "elv", "noelv_4", "noelv_5", "elv_4", "elv_5"]
     show("② 층·승강기 효과(%, 같은 동·분기·면적·연식 안)", [dict({"항목": NAMES[k]}, **{n: (round((np.exp(c[k]) - 1) * 100, 1) if k in c else None) for n, c in C.items()}) for k in keys], ["항목"] + list(C))
     age = lambda c, y: round((np.exp(c["age"] * y + c["age2"] * y * y / 40) - 1) * 100, 1)

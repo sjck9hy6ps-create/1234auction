@@ -373,7 +373,11 @@ def main():
     if EVAL:
         return eval_app(df, D, pt, mq, featurize)
     if EVALW:
-        return eval_winbid(df, pt, featurize)
+        pt2 = None
+        if FT is not None:
+            hc = COLS + FT.HI_COLS
+            pt2 = HistGradientBoostingRegressor(loss="absolute_error", monotonic_cst=[-1 if c == "noelv_hi" else (1 if c == "elv" else 0) for c in hc], **P).fit(D[hc], D["y"])
+        return eval_winbid(df, pt, featurize, pt2=(pt2, FT) if pt2 is not None else None)
     if FITW:   # 낙찰가 모델 다시 학습(2026-11-07): 검증용(2026-06 이전 거래로 학습)과 최종(전체 거래로 학습) 점 보정을 둘 다 만들어 넘김
         T2 = df[(df["deal_date"] >= train_start(pd.Timestamp.now(tz="Asia/Seoul").tz_localize(None)))]
         if len(T2) > N_TRAIN: T2 = T2.sample(N_TRAIN, random_state=11)
@@ -437,6 +441,17 @@ def main():
         id_ = Lr.loc[i, "id"]
         out[id_] = {"est": round(est), "l25": round(l25), "l10": round(l10), "base": round(base_), "lvl": f["lvl"], "n": int(f["n_bld"]), "nd": int(f["n_dong"]),
                   "nr": int(f["n_rad700"]), "rd": (round(float(f["rad_disp"]), 3) if np.isfinite(f["rad_disp"]) else None)}   # 생활권(반경 700m) 비슷한 면적 거래 수·흩어짐(2026-11-09: 거래 2건 이하면 오차 21.8%·하위10% -58.7%)
+    if FT is not None:   # 2026-12-13 저장 없이 지금 값 / 새 입력 값 비교
+        hc = COLS_USE + FT.HI_COLS
+        kw = dict(monotonic_cst=[-1 if c == "noelv_hi" else (1 if c == "elv" else 0) for c in hc])
+        n_pt = HistGradientBoostingRegressor(loss="absolute_error", **P, **kw).fit(D[hc], D["y"])
+        pred = np.clip(n_pt.predict(F[hc]), -0.4, 0.4)
+        cmp_ = {}
+        for (i, f), pv in zip(F.iterrows(), pred):
+            id_ = Lr.loc[i, "id"]; e = Lr.loc[i, "elv"]; fl_ = Lr.loc[i, "floor"]
+            cmp_[id_] = {"before": out[id_]["est"], "after": round(float(f["base"]) * float(np.exp(pv))), "floor": None if pd.isna(fl_) else int(fl_), "elv": None if pd.isna(e) else int(e), "lvl": f["lvl"]}
+        json.dump(cmp_, open("villa-stack-compare.json", "w", encoding="utf-8"))
+        print(f"비교 {len(cmp_):,}건 저장(파일만, 서버 저장 없음)"); return
     now = datetime.now(timezone.utc).isoformat()
     payload = {"generatedAt": now, "ver": 1, "trainN": int(len(D)), "rows": out, "물건수": int(len(Lr)), "적용수": len(out), "inputs": "pair+pool+conformal" if not SPECIAL else "base"}
     print(json.dumps({k: v for k, v in payload.items() if k != "rows"}, ensure_ascii=False)); print(list(out.items())[:3])
@@ -576,7 +591,7 @@ def predict_additive(m, X, factors):
     return p
 
 
-def eval_winbid(df, pt, featurize, pt_all=None, mq=None, newin=None):
+def eval_winbid(df, pt, featurize, pt_all=None, mq=None, newin=None, pt2=None):
     """빌라 예상 낙찰가 채점(2026-11-07): 낙찰사례(수도권 빌라, 2024~)의 낙찰가를 ① 예전 예상매도가(시험용 기본 추정) 기준 모델 ② 같은 모델에 종합 예상매도가를 넣은 것(앱이 지금 하는 일) ③ 종합 값으로 다시 학습한 모델로 예측.
     학습 = 2026-06 이전 사례, 시험 = 2026-06~(학습에 안 쓴 구간). 종합 모델(점 보정)도 2026-06 이전 거래로만 학습해 시험 구간 정보가 새지 않게 함."""
     cases = pd.DataFrame(requests.get(f"{SITE}/api/auction?kind=bidCases", timeout=300).json())
@@ -644,6 +659,29 @@ def eval_winbid(df, pt, featurize, pt_all=None, mq=None, newin=None):
             rt.run("빌라 " + nm, Dr, yy, F_, lambda idx, XXr=XXr, yy=yy: fit_additive(XXr.iloc[idx], yy[idx], FAC), lambda m, idx, XXr=XXr: predict_additive(m, XXr.iloc[idx], FAC), groups, f3, min_tr=300, min_cal=100, min_te=20, start=20260701)
         return
     act = D["actual"].values
+    if pt2 is not None:   # 2026-12-13 저장 없이 비교: 층 항목을 승강기 유무로 나눔 / 새 시세 입력
+        m2, FT = pt2
+        D["stack2"] = F.loc[D.index, "base"] * np.exp(np.clip(m2.predict(F.loc[D.index, COLS + FT.HI_COLS]), -0.4, 0.4))
+        elv = T["elv"].reindex(D.index)
+        def mkX2(est):
+            X = mkX(est)
+            X["floor"] = [("지하" if f <= 0 else ("1층" if f == 1 else ("2~3층" if f <= 3 else ("4층+?" if pd.isna(e) else ("4층+ 승강기O" if e else ("4층 승강기X" if f == 4 else "5층+ 승강기X")))))) for f, e in zip(D["fl"], elv)]
+            return X
+        V = {"지금(시세·층 그대로)": ("stack", mkX), "층만 승강기로 나눔": ("stack", mkX2), "새 시세 + 층 승강기로 나눔": ("stack2", mkX2)}
+        PR = {}
+        for n, (col, mk) in V.items():
+            X = mk(D[col]); m = fit_additive(X[tr], np.log(act[tr] / D[col].values[tr]), FAC); PR[n] = D[col].values * np.exp(predict_additive(m, X, FAC))
+        f = D["fl"].values; e_ = elv.values; recent = (D["sale"] >= int((pd.Timestamp.now() - pd.DateOffset(months=3)).strftime("%Y%m%d"))).values
+        groups = [("전체", te), ("최근 3개월", te & recent), ("승강기X 4층", te & (e_ == 0) & (f == 4)), ("승강기X 5층+", te & (e_ == 0) & (f >= 5)), ("승강기X 2·3층", te & (e_ == 0) & ((f == 2) | (f == 3))), ("승강기O 4층+", te & (e_ == 1) & (f >= 4))]
+        print(f"\n### 낙찰가 채점(학습 {tr.sum():,}건 / 시험 {_cc}~ {te.sum():,}건) - 오차 중앙% / 쏠림%(+면 높게 예상) / ±10% 안%")
+        print("| 유형 | 건수 | " + " | ".join(V) + " |\n|" + "---|" * (len(V) + 2))
+        for gn, m in groups:
+            if m.sum() < 30: continue
+            cells_ = []
+            for n in V:
+                er = PR[n][m] / act[m] - 1; cells_.append(f"{np.median(np.abs(er)) * 100:.2f} / {np.median(er) * 100:+.1f} / {(np.abs(er) <= .1).mean() * 100:.1f}")
+            print(f"| {gn} | {int(m.sum())} | " + " | ".join(cells_) + " |")
+        return
     mA = fit_additive(Xb[tr], np.log(act[tr] / D["base"].values[tr]), FAC)
     mB = fit_additive(Xs[tr], np.log(act[tr] / D["stack"].values[tr]), FAC)
     if pt_all is not None and os.environ.get("EXPORT_CASES") == "1":
