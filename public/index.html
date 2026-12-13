@@ -2700,9 +2700,9 @@ body.tb-menu-open.ui2 #tb-menu.open { z-index:9301; }
                 <span class="modal-label">물건유형</span>
                 <select class="modal-select" id="a-prop-type" onchange="applyDefaultTargetMarginForType();autoCalcAgentSilent();autoCalcRepairSilent();calcCompValuation();calcMargin();autoCalcAuctionJeonseAnalysis();renderHoldMonthsHint();">
                     <option value="apt">아파트</option>
-                    <option value="villa">연립다세대·단독</option>
+                    <option value="villa">빌라(다세대·연립·도시형)</option>
                     <option value="officetel">오피스텔</option>
-                    <option value="other">그외(상가·토지 등)</option>
+                    <option value="other">그외(단독·다가구·상가·토지 등)</option>
                 </select>
             </div>
             <div class="modal-row">
@@ -10190,11 +10190,14 @@ function closeBidTargetPanel() {
 }
 // 검색결과 목록의 "물건종류" 줄(예: 아파트/오피스텔/연립주택/다세대(빌라)/단독주택 등) 텍스트를
 // 경매 모달의 물건유형 select 값(apt/villa/officetel/other)으로 매핑
+/* 주거 분류(2026-12-13 사용자 결정): 빌라 = 다세대·연립·도시형생활주택. 다가구·단독(다중 포함)은 빌라에서 제외('other').
+   전엔 도시형생활주택이 '기타'로 빠지고 다가구·단독이 빌라에 섞였음 */
 function bidTargetPropTypeFromText(propertyType) {
     var s = String(propertyType || '');
     if (s.indexOf('아파트') !== -1) return 'apt';
     if (s.indexOf('오피스텔') !== -1) return 'officetel';
-    if (s.indexOf('연립') !== -1 || s.indexOf('다세대') !== -1 || s.indexOf('단독') !== -1 || s.indexOf('다가구') !== -1) return 'villa';
+    if (/다가구|단독|다중/.test(s)) return 'other';
+    if (/연립|다세대|도시형|빌라/.test(s)) return 'villa';
     return 'other';
 }
 /* ════ 2026-10 일괄등록 + 평형별 인기 단지 (사용자: "입찰희망 물건을 일괄 등록할 때, 해당 평형에 맞는 인기단지를 찾으면
@@ -10578,6 +10581,7 @@ function classifyBidTargetUpdate(a, c) {
 function applyBidTargetUpdate(a, c, upd) {
     var b = Object.assign({}, a);
     b.court = c.court || b.court || null;
+    if (c.propertyType && !b.srcKind) b.srcKind = c.propertyType;   // 원래 종별만 채움 - 저장된 물건유형(직접 고친 값 포함)은 덮어쓰지 않음
     if (bidTargetAmountMismatch(a, c)) {  // 금액이 어긋난 기록: 감정가·최저가를 CSV 값으로(유찰 횟수·입찰일도 CSV 기준)
         b.appraisal = Math.round(c.appraisalPrice / 10000);
         if (c.minBidPrice) b.minBid = Math.round(c.minBidPrice / 10000);
@@ -10718,7 +10722,7 @@ async function saveSelectedBidTargets() {
         var data = {
             id: Date.now().toString() + '_bt_' + i,
             addr: addr, addrLabel: addr, name: c.buildingName || '',
-            propType: bidTargetPropTypeFromText(c.propertyType),
+            propType: bidTargetPropTypeFromText(c.propertyType), srcKind: c.propertyType || null,   // CSV 원래 종별 보관(다시 분류할 때 필요)
             aptDong: '', csvDong: c.aptDong || '', floor: c.floor || '', unitNo: c.unitNo || '',
             caseNo: c.caseNo || null, court: c.court || null, pyung: pyung, bidDate: c.saleDate || '',
             landM2: c.landM2 || null, landType: c.landType || null,
@@ -28098,9 +28102,9 @@ function mapAiPropertyTypeToSelect(text) {
     if (!text) return null;
     var t = String(text);
     if (t.indexOf('오피스텔') !== -1) return 'officetel';
-    // 드롭다운 자체가 "연립다세대·단독" 하나의 값(villa)으로 묶여 있으므로
-    // 연립/다세대/다가구/단독을 모두 villa로 매핑함.
-    if (/연립|다세대|다가구|단독/.test(t)) return 'villa';
+    // 빌라 = 다세대·연립·도시형생활주택, 다가구·단독은 그외(bidTargetPropTypeFromText와 같은 기준)
+    if (/다가구|단독|다중/.test(t)) return 'other';
+    if (/연립|다세대|도시형|빌라/.test(t)) return 'villa';
     if (t.indexOf('아파트') !== -1) return 'apt';
     if (/상가|토지|근린|공장|창고|숙박/.test(t)) return 'other';
     return null;
