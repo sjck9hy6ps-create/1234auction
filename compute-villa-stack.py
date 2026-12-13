@@ -161,7 +161,7 @@ def main():
 
     FT = None
     if os.environ.get("FLOOR_TEST") == "1":   # 2026-12-13 층 정보 입력 시험(측정 전용) - 평소 계산에는 영향 없음
-        FT = load("ft", "exp-villa-floorfeat.py"); FT.add_attrs(df, avm)
+        FT = load("ft", os.environ.get("FT_FILE", "exp-villa-floorfeat.py")); FT.add_attrs(df, avm)
 
     def featurize(T):
         """T: df와 같은 열(day,size,floor,by2,elv,grnd,hh,bld,dk,region,build_year,price)을 가진 행들 → 특성표(기준 추정 base·단계 포함)"""
@@ -362,7 +362,7 @@ def main():
     if FLOWTEST:   # 최근 12개월 거래를 시험(학습은 그 전 거래만) - 저장 없음
         Te = D3[D3["_dd"] >= cutoff]
         if FT is not None:
-            Te = Te.copy(); Te["_bld"] = df.loc[Te.index, "bld"].values
+            Te = Te.copy(); Te["_bld"] = df.loc[Te.index, "bld"].values; FT.DF = df
             return FT.compare(D, Te, COLS_USE, P, PB_EDGES, PB_LABELS, cutoff)
         pred = np.clip(pt.predict(Te[COLS_USE]), -0.4, 0.4)
         R = pd.DataFrame({"i": Te.index, "dd": Te["_dd"].values, "r": np.exp(Te["y"].values - pred), "drift": [DRIFT.get(i, np.nan) for i in Te.index],
