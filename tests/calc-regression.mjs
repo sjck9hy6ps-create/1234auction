@@ -167,6 +167,20 @@ const results = await page.evaluate(async () => {
   // 주거 분류(2026-12-13): 빌라 = 다세대·연립·도시형생활주택, 다가구·단독은 제외
   [['다세대주택', 'villa'], ['연립주택', 'villa'], ['도시형생활주택', 'villa'], ['다가구주택', 'other'], ['단독주택', 'other'], ['단독다가구', 'other'], ['아파트', 'apt'], ['오피스텔(주거)', 'officetel'], ['근린상가', 'other']].forEach(([k, e]) => ok('물건 분류 ' + k, bidTargetPropTypeFromText(k) === e, bidTargetPropTypeFromText(k)));
   [['다세대주택', 'villa'], ['연립주택', 'villa'], ['도시형생활주택', 'villa'], ['다가구주택', null], ['단독주택', null], ['아파트', 'apt'], ['상가주택', null]].forEach(([k, e]) => ok('낙찰사례 분류 ' + k, backtestBuildingType({ propertyType: k }) === e, String(backtestBuildingType({ propertyType: k }))));
+  // 최근거래가 비교 대상(2026-12-13): 도시형은 도시형 먼저, 아니면 같은 건물 층수대
+  {
+    const orig = window.villaNearComps, cases0 = bidCaseList;
+    const mk = (bunji, floor, price, grnd) => ({ ap: { latest: { dong: '시험동', bunji }, buildingInfo: { title: { grndFlrCnt: grnd, rideElvtCnt: 1 } }, trades: [{ floor }] }, dist: 100, area: 50, floor, price, p: price, by: 2015, dong: '시험동', bunji, direct: false });
+    const rows = [mk('1', 3, 30000, 10), mk('2', 3, 20000, 4), mk('3', 3, 25000, 5)];
+    window.villaNearComps = () => ({ rows, area: 50 }); bidCaseList = [{ propertyType: '도시형생활주택', dong: '시험동', bunji: '3' }];
+    const pick = (fl, kind) => villaRecentPick({ floor: fl, a: { dong: '시험동', bunji: '99', floor: fl, buildYear: 2015, elevatorCnt: 1, srcKind: kind, addr: '시험동 99' } });
+    ok('최근거래가: 5층 이하는 6층 이상 건물 거래 제외', pick(3, '다세대주택').near.price === 20000, J(pick(3, '다세대주택').near.price));
+    ok('최근거래가: 6층 이상은 6층 이상 건물끼리', pick(7, '다세대주택').near.price === 30000, J(pick(7, '다세대주택').near.price));
+    ok('최근거래가: 도시형은 도시형 먼저', pick(3, '도시형생활주택').near.price === 25000 && pick(3, '도시형생활주택').group === '도시형생활주택끼리', J(pick(3, '도시형생활주택').near.price));
+    bidCaseList = [];
+    ok('최근거래가: 도시형 거래가 없으면 같은 층수대', pick(3, '도시형생활주택').near.price === 20000 && pick(3, '도시형생활주택').group === '5층 이하 건물끼리', J(pick(3, '도시형생활주택').near.price));
+    window.villaNearComps = orig; bidCaseList = cases0;
+  }
   { const a0 = { propType: 'other', caseNo: 'x' }, u = applyBidTargetUpdate(a0, { propertyType: '도시형생활주택' }, { kind: 'reschedule' }); ok('CSV 다시 올려도 저장된 물건유형은 그대로, 원래 종별만 채움', u.propType === 'other' && u.srcKind === '도시형생활주택', J([u.propType, u.srcKind])); }
   ledger.items = []; myAssets.items = [];
   return R;

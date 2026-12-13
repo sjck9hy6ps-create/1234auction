@@ -25366,6 +25366,43 @@ async function villaCompElevatorLoad(row, rows, tol) {
         if (bidDrawerId === row.id) renderBidDrawer();   // 어느 탭(패스·즐겨찾기 포함)에서 열었든 다시 그림
     } catch (e) {}
 }
+/* 🏘️ 최근거래가 비교 대상 나누기(2026-12-13 사용자 승인, 앱 함수로 4가지 비교 시험 14,136건): 내 집이 도시형생활주택이면 도시형 거래를 먼저,
+   없거나 도시형이 아니면 같은 건물 층수대(6층 이상 건물 / 5층 이하 건물)끼리. 12개월 오차 13.64→13.28%, 6층↑ 12.50→11.76%, 도시형 11.68→9.95%.
+   건축물대장에는 도시형 표시가 없어 등록 물건·낙찰사례의 CSV 종별로 아는 건물만 도시형으로 봄 */
+var villaDosiMemo = null;
+function villaBldKey(dong, bunji) { var d = String(dong || '').trim().split(/\s+/).pop(), b = String(bunji || '').trim(); return d && b ? d + '|' + b : ''; }
+function villaDosiSet() {
+    var cases = typeof bidCaseList !== 'undefined' && bidCaseList ? bidCaseList : [], k = auctionList.length + '|' + cases.length;
+    if (villaDosiMemo && villaDosiMemo.k === k) return villaDosiMemo.m;
+    var m = new Map(), add = function(x, kind) {
+        if (String(kind || '').indexOf('도시형') === -1) return;
+        var key = villaBldKey(x.dong, x.bunji); if (!key) return;
+        var list = m.get(key); if (!list) m.set(key, list = []); list.push([parseFloat(x.lat) || 0, parseFloat(x.lon) || 0]);
+    };
+    cases.forEach(function(c) { add(c, c.propertyType); });
+    auctionList.forEach(function(a) { add(a, a.srcKind); });
+    villaDosiMemo = { k: k, m: m }; return m;
+}
+/* 같은 동·번지라도 다른 시·군의 건물일 수 있어 좌표가 있으면 3km 안만 인정 */
+function villaDosiHas(dong, bunji, lat, lon) {
+    var list = villaDosiSet().get(villaBldKey(dong, bunji)); if (!list) return false;
+    return list.some(function(c) { if (!c[0] || !lat) return true; var dy = (c[0] - lat) * 111000, dx = (c[1] - lon) * 88000; return Math.sqrt(dx * dx + dy * dy) <= 3000; });
+}
+function villaBldTall(ap) {
+    if (!ap) return false;
+    var t = ap.buildingInfo && ap.buildingInfo.title;
+    if (t && parseInt(t.grndFlrCnt, 10) >= 6) return true;
+    return (ap.trades || []).some(function(x) { return parseInt(x.floor, 10) >= 6; });
+}
+/* 이 물건의 건물이 6층 이상인지: 물건 층 → 건축물대장 지상층수 → 같은 번지 거래의 최고층 */
+function villaSubjTall(row) {
+    var a = row.a, fl = parseInt(row.floor != null ? row.floor : a.floor, 10);
+    if (fl >= 6) return true;
+    var h = (typeof hsBld !== 'undefined' && hsBld[a.id]) || null, t = h && h.info && h.info.title;
+    if (t && parseInt(t.grndFlrCnt, 10) >= 6) return true;
+    var key = villaBldKey(a.dong, a.bunji), list = dataCache[row.lawd || bidBoardLawdOf(a)];
+    return !!key && !!list && list.some(function(ap) { var l = ap.latest || {}; return (ap.buildingType || 'apt') === 'villa' && villaBldKey(l.dong, l.bunji) === key && villaBldTall(ap); });
+}
 /* 빌라 최근거래가 1건 고르기(2026-11-15 사용자 규칙) - 화면(villaPriceGridHtml)과 서버 사전 계산(precompute-board.mjs)이 같은 규칙을 쓰도록 따로 뺌 */
 function villaRecentPick(row) {
     var a = row.a;
@@ -25388,12 +25425,20 @@ function villaRecentPick(row) {
     var nearAll = cc && cc.rows ? cc.rows.filter(function(r) { return !r.direct; }) : [];   // 직거래 제외(2026-11-15 사용자)
     var steps = [[500, 0.10], [500, 0.15], [600, 0.15], [700, 0.15], [800, 0.15], [900, 0.15], [1000, 0.15]], tier = null, near = null;
     var devOf = function(r) { return cc && cc.area ? Math.abs(r.area - cc.area) / cc.area : 1; };
-    for (var si = 0; si < steps.length && !near; si++) {
-        var stp = steps[si], cand = nearAll.filter(function(r) { return devOf(r) <= stp[1] + 1e-9 && r.dist <= stp[0] && okFor(r); });
-        if (cand.length) { near = cand[0]; tier = stp; }
+    var find = function(groupOk) {
+        for (var si = 0; si < steps.length && !near; si++) {
+            var stp = steps[si], cand = nearAll.filter(function(r) { return devOf(r) <= stp[1] + 1e-9 && r.dist <= stp[0] && okFor(r) && groupOk(r); });
+            if (cand.length) { near = cand[0]; tier = stp; }
+        }
+    };
+    var subjDosi = String(a.srcKind || '').indexOf('도시형') !== -1 || villaDosiHas(a.dong, a.bunji, a.lat, a.lon), subjTall = villaSubjTall(row), group = subjTall ? '6층 이상 건물끼리' : '5층 이하 건물끼리';
+    if (subjDosi) {
+        find(function(r) { var l = (r.ap && r.ap.latest) || r; return villaDosiHas(l.dong, l.bunji, a.lat, a.lon); });
+        if (near) group = '도시형생활주택끼리';
     }
+    if (!near) find(function(r) { return villaBldTall(r.ap) === subjTall; });
     var pend = nearAll.length && nearAll.some(function(r) { return r.ap && r.ap.buildingInfo === undefined; });
-    return { c: cc, nearAll: nearAll, near: near, tier: tier, kindLabel: kindLabel, subjBy: subjBy, myElv: myElv, myKind: myKind, pend: pend, compBy: compBy };
+    return { c: cc, nearAll: nearAll, near: near, tier: tier, group: group, kindLabel: group + ' · ' + kindLabel, subjBy: subjBy, myElv: myElv, myKind: myKind, pend: pend, compBy: compBy };
 }
 /* 📊 빌라 예상 낙찰가 하한·상한 시세 그래프(2026-12-06, 사용자 요청: 아파트와 같은 그래프를 빌라에도, 상세 첫 화면) - 범위는 목록 막대와 같은 값(같은 신뢰도 과거 낙찰의 가운데 50%) */
 function villaRangeBounds(r, ev) {
@@ -25425,7 +25470,8 @@ function villaPriceGridHtml(row, ev, fmt) {
     var rp = villaRecentPick(row), c = rp.c, near = rp.near, tier = rp.tier, kindLabel = rp.kindLabel, subjBy = rp.subjBy, myElv = rp.myElv, nearAll = rp.nearAll, elvPending = rp.pend, compBy = rp.compBy;
     // 지역 실거래를 아직 못 받았으면 서버가 미리 계산해 둔 최근거래가 1건을 씀(2026-11-15, 사용자: 변동 작은 값은 바로 불러오기) - 지역 자료가 도착하면 위 실시간 계산으로 바뀜
     var sv = null;
-    if (!near && c && c.loading) { sv = chartPre.items[row.id + '#n'] || null; if (sv && sv.p) { near = { ts: sv.ts, floor: sv.fl, area: sv.ar, by: sv.by, dist: sv.di, name: sv.nm, direct: false, p: sv.p }; tier = sv.tier; } }
+    if (!bidCaseList.length && !row._dosiAsked) { row._dosiAsked = true; fetchBidCases().then(function() { if (bidCaseList.length && bidDrawerId === row.id) renderBidDrawer(); }); }   // 도시형 건물 표시는 낙찰사례 종별에서 옴
+    if (!near && c && c.loading) { sv = chartPre.items[row.id + '#n'] || null; if (sv && sv.g) kindLabel = sv.g; if (sv && sv.p) { near = { ts: sv.ts, floor: sv.fl, area: sv.ar, by: sv.by, dist: sv.di, name: sv.nm, direct: false, p: sv.p }; tier = sv.tier; } }
     row._compElvTried = row._compElvTried || {};
     if (nearAll.length && !row._compElvTried[0.15]) villaCompElevatorLoad(row, nearAll, 0.15);
     var elvTxt = myElv == null ? '' : (myElv ? '승강기 있음' : '승강기 없음');

@@ -212,6 +212,8 @@ if (!QUICK) try {
     return Object.keys(set);
   });
   console.log(`가격 그래프 계산 대상 지역 ${lawds.length}곳`);
+  // 최근거래가의 도시형 비교에 낙찰사례 종별이 필요(2026-12-13)
+  await page.evaluate(async () => { if (!bidCaseList.length) await fetchBidCases(); });
   const tStart = Date.now();
   let done = 0;
   for (const lawd of lawds) {
@@ -245,8 +247,8 @@ if (!QUICK) try {
               if (nearAll.length) await villaCompElevatorLoad(r, nearAll, 0.15);
               const rp = villaRecentPick(r);
               if (rp.pend) continue;
-              if (rp.near) out.charts[r.id + '#n'] = { p: rp.near.price || rp.near.p || rp.near.amount, ts: rp.near.ts, fl: rp.near.floor, ar: Math.round(rp.near.area * 10) / 10, by: rp.compBy(rp.near), di: rp.near.dist, nm: rp.near.name || '', tier: rp.tier };
-              else out.charts[r.id + '#n'] = { n: nearAll.length };
+              if (rp.near) out.charts[r.id + '#n'] = { p: rp.near.price || rp.near.p || rp.near.amount, ts: rp.near.ts, fl: rp.near.floor, ar: Math.round(rp.near.area * 10) / 10, by: rp.compBy(rp.near), di: rp.near.dist, nm: rp.near.name || '', tier: rp.tier, g: rp.kindLabel };
+              else out.charts[r.id + '#n'] = { n: nearAll.length, g: rp.kindLabel };
             } catch (e) {}
           }
         };
