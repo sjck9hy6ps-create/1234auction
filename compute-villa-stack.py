@@ -186,10 +186,10 @@ def main():
     G = {"bld": mk("bld"), "dk": mk("dk"), "region": mk("region")}
     regcat = pd.Categorical(df["region"]); regmap = {k: i for i, k in enumerate(regcat.categories)}
 
-    area = vl.Area(df)   # 2026-12-13: 비교 거래의 '같은 동' 자리는 생활권(반경)이 먼저, 법정동은 좌표·반경 거래가 없을 때만
+    living = vl.Area(df)   # 2026-12-13: 비교 거래의 '같은 동' 자리는 생활권(반경)이 먼저, 법정동은 좌표·반경 거래가 없을 때만
 
     def comp(kc, key, r, days, stol, yb_hard=None, wt=None):
-        t = area.grp(r, r.day - 30, days, stol, yb_hard) if kc == "dk" else None
+        t = living.grp(r, r.day - 30, days, stol, yb_hard) if kc == "dk" else None
         if t is None: t = G[kc].get(key)
         if t is None: return None
         d, sz, pp, yy, ee, ff = t; dc = r.day - 30
@@ -203,7 +203,7 @@ def main():
 
     def featurize(T):
         """T: df와 같은 열(day,size,floor,by2,elv,grnd,hh,bld,dk,region,build_year,price)을 가진 행들 → 특성표(기준 추정 base·단계 포함)"""
-        E = bv.estimate(df, T, dkget=area.base); E = E[(E["tadj"] == 0) & (E["q"] == 0.5)].set_index("i")
+        E = bv.estimate(df, T, dkget=living.base); E = E[(E["tadj"] == 0) & (E["q"] == 0.5)].set_index("i")
         rows = []
         for r in T.itertuples():
             if r.Index not in E.index: continue
@@ -483,7 +483,7 @@ def main():
     payload["adj"] = app_adj_coef(df)
     print(json.dumps({k: v for k, v in payload.items() if k != "rows"}, ensure_ascii=False)); print(list(out.items())[:3])
     json.dump(payload, open("villa-stack.json", "w", encoding="utf-8"), ensure_ascii=False)
-    liv = dict(area.export(Lr), generatedAt=now)
+    liv = dict(living.export(Lr), generatedAt=now)
     json.dump(liv, open("villa-liv.json", "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
     nn = sorted(len(v) for v in liv["m"].values())
     print(f"생활권 비교 거래: 물건 {len(nn):,}/{len(Lr):,}건, 거래 {len(liv['t']):,}건, 물건당 중앙 {nn[len(nn) // 2] if nn else 0}건, {os.path.getsize('villa-liv.json') // 1024:,}KB")
