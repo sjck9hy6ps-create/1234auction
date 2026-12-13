@@ -403,6 +403,8 @@ def main():
 
     if FLOWTEST:   # 최근 12개월 거래를 시험(학습은 그 전 거래만) - 저장 없음
         Te = D3[D3["_dd"] >= cutoff]
+        if os.environ.get("WARN_TEST") == "1":
+            return load("wt", "exp-villa-warn.py").run(living, T3, D, Te, COLS_USE, P, MONO, cutoff)
         pred = np.clip(pt.predict(Te[COLS_USE]), -0.4, 0.4)
         R = pd.DataFrame({"i": Te.index, "dd": Te["_dd"].values, "r": np.exp(Te["y"].values - pred), "drift": [DRIFT.get(i, np.nan) for i in Te.index],
                           "region": df.loc[Te.index, "region"].values, "price": df.loc[Te.index, "price"].values,
