@@ -49,41 +49,48 @@ def compare(D, Te, base_cols, P, pb_edges, pb_labels, cutoff):
         T[name] = T["lp"] + err
         print("채점 완료:", name, flush=True)
     COLS = [("실제 거래", "lp"), ("종합 지금", "s_now"), ("종합 고침", "s_new"), ("보조 지금", "adj_now"), ("보조 고침", "adj_new")]
-    T = T[T["elv"].notna() & T["floor"].notna()]
-    low = T[T["floor"].isin([2, 3])]; bybld = {k: g for k, g in low.groupby("bld")}
-    ev = T[T["elv"] == 1]; bydk = {k: g for k, g in ev.groupby("dk")}
-
-    rows = []
-    for r in T[(T["elv"] == 0) & (T["floor"] >= 4)].itertuples():
-        fk = "4층" if r.floor == 4 else "5층 이상"
-        g = bybld.get(r.bld)
-        if g is not None:
-            m = g[(g["size"] - r.size).abs() <= 5]
-            if len(m): rows.append(dict({"cmp": "① 같은 건물 2·3층", "fk": fk, "bld": r.bld, "dt": r.dt}, **{n: getattr(r, c) - float(m[c].median()) for n, c in COLS}))
-        g = bydk.get(r.dk)
-        if g is not None and np.isfinite(r.build_year):
-            m = g[((g["size"] - r.size).abs() <= 5) & ((g["build_year"] - r.build_year).abs() <= 2) & ((g["floor"] == 4) if r.floor == 4 else (g["floor"] >= 5)) & (g["bld"] != r.bld)]
-            if len(m): rows.append(dict({"cmp": "② 승강기 건물 같은 층", "fk": fk, "bld": r.bld, "dt": r.dt}, **{n: getattr(r, c) - float(m[c].median()) for n, c in COLS}))
-    R = pd.DataFrame(rows)
     today = pd.Timestamp.now(tz="Asia/Seoul").tz_localize(None).normalize()
-
-    def boot(v):
-        ix = RNG.integers(0, len(v), (500, len(v))); md = np.median(v[ix], axis=1)
-        return np.percentile(md, [2.5, 97.5])
     pc = lambda x: (np.exp(x) - 1) * 100
+
+    def pairs(S, cols):
+        """S(한 기간의 모든 거래) 안에서만 대상과 비교 상대를 짝지음 - 표본 추출 없음"""
+        S = S[S["elv"].notna() & S["floor"].notna()]
+        low = S[S["floor"].isin([2, 3])]; bybld = {k: g for k, g in low.groupby("bld")}
+        ev = S[S["elv"] == 1]; bydk = {k: g for k, g in ev.groupby("dk")}
+        rows = []
+        for r in S[(S["elv"] == 0) & (S["floor"] >= 4)].itertuples():
+            fk = "4층" if r.floor == 4 else "5층 이상"
+            g = bybld.get(r.bld)
+            if g is not None:
+                m = g[(g["size"] - r.size).abs() <= 5]
+                if len(m): rows.append(dict({"cmp": "① 같은 건물 2·3층", "fk": fk, "bld": r.bld}, **{n: getattr(r, c) - float(m[c].median()) for n, c in cols}))
+            g = bydk.get(r.dk)
+            if g is not None and np.isfinite(r.build_year):
+                m = g[((g["size"] - r.size).abs() <= 5) & ((g["build_year"] - r.build_year).abs() <= 2) & ((g["floor"] == 4) if r.floor == 4 else (g["floor"] >= 5)) & (g["bld"] != r.bld)]
+                if len(m): rows.append(dict({"cmp": "② 승강기 건물 같은 층", "fk": fk, "bld": r.bld}, **{n: getattr(r, c) - float(m[c].median()) for n, c in cols}))
+        return pd.DataFrame(rows, columns=["cmp", "fk", "bld"] + [n for n, _ in cols])
+
+    def table(title, src, cols):
+        print(f"\n### {title}")
+        print("| 기간 | 비교 | 대상 층 | 짝지은 거래 | 건물 | " + " | ".join(n for n, _ in cols) + " | 실제로 더 싼 건물% |\n|" + "---|" * (len(cols) + 6))
+        for mon in (3, 6, 9, 12):
+            S0 = src[src["dt"] >= today - pd.DateOffset(months=mon)]
+            R = pairs(S0, cols)
+            for cmp_ in ("① 같은 건물 2·3층", "② 승강기 건물 같은 층"):
+                for fk in ("4층", "5층 이상"):
+                    S = R[(R["cmp"] == cmp_) & (R["fk"] == fk)]
+                    if len(S) < 20: print(f"| {mon}개월 | {cmp_} | {fk} | {len(S)} | - |" + " - |" * (len(cols) + 1)); continue
+                    G = S.groupby("bld")[[n for n, _ in cols]].median()
+                    print(f"| {mon}개월 | {cmp_} | {fk} | {len(S):,} | {len(G):,} | " + " | ".join(f"{pc(np.median(G[n])):+.1f}" for n, _ in cols) + f" | {(G['실제 거래'] < 0).mean() * 100:.0f} |")
+
     print(f"\n시험 거래 {len(T):,}건 (모델 학습은 {cutoff} 이전만)")
-    print("\n### 가격 차이: 승강기 없는 높은 층이 비교 대상보다 몇 % 싼가(음수=더 쌈)")
-    print("| 기간 | 비교 | 대상 층 | 거래 | 건물 | " + " | ".join(n for n, _ in COLS) + " | 실제 95% 범위 | 실제로 더 싼 건물% |\n|" + "---|" * (len(COLS) + 7))
+    print("\n### 거래 수(표본 추출 없음: 기간의 모든 매매거래, 직거래·해제 제외)")
+    print("| 기간 | 전체 거래 | 승강기·층을 아는 거래 | 모델이 값을 낸 거래 |\n|---|---|---|---|")
     for mon in (3, 6, 9, 12):
-        W = R[R["dt"] >= today - pd.DateOffset(months=mon)]
-        for cmp_ in ("① 같은 건물 2·3층", "② 승강기 건물 같은 층"):
-            for fk in ("4층", "5층 이상"):
-                S = W[(W["cmp"] == cmp_) & (W["fk"] == fk)]
-                if len(S) < 20: print(f"| {mon}개월 | {cmp_} | {fk} | {len(S)} | - |" + " - |" * (len(COLS) + 2)); continue
-                G = S.groupby("bld")[[n for n, _ in COLS]].median()
-                lo, hi = boot(G["실제 거래"].values)
-                print(f"| {mon}개월 | {cmp_} | {fk} | {len(S):,} | {len(G):,} | " + " | ".join(f"{pc(np.median(G[n])):+.1f}" for n, _ in COLS)
-                      + f" | {pc(lo):+.1f}~{pc(hi):+.1f} | {(G['실제 거래'] < 0).mean() * 100:.0f} |")
+        S0 = A[A["dt"] >= today - pd.DateOffset(months=mon)]; k = S0["elv"].notna() & S0["floor"].notna()
+        print(f"| {mon}개월 | {len(S0):,} | {int(k.sum()):,} | {int((k & S0.index.isin(T.index)).sum()):,} |")
+    table("표 1. 실제 시장: 승강기 없는 높은 층이 몇 % 싼가(그 기간의 모든 거래, 음수=더 쌈)", A, [("실제 거래", "lp")])
+    table("표 2. 앱 계산이 그 차이를 얼마나 반영하나(모델이 값을 낸 거래, 모든 칸 같은 짝)", T, COLS)
 
     # 정확도: 같은 시험 거래. 보조식은 같은 동 직전 12개월(30일 전까지) 거래를 이 집 조건으로 환산
     B = {k: g.sort_values("dt") for k, g in A.groupby("dk")}
