@@ -325,6 +325,7 @@ async function geocodeComplex(row, buildingType) {
   // 2026-12-13: 지번·도로명이 안 되면 '이름만'으로 찾던 단계를 끔 - 다른 건물(빌라→같은 이름의 아파트 등) 좌표가 붙었음. 틀린 좌표보다 빈 좌표가 낫다.
   // 2026-12-12 보강 2: 신고 지번이 카카오 지번 목록에 없는 경우(합필·분필·신고 지번 오기 - 예: 대구 본리동 성당보성은 신고 300-1, 실제 300-5, 카카오는 300-3·300-4만 있음)
   // 같은 본번의 가까운 부번(±1~±6)·본번만을 차례로 찾아 같은 동 안의 가까운 필지 좌표를 씀(한 블록 안, 수십~백여 m 오차 - 생활권·법정동 판단에는 충분)
+  const toks = String(row.region || '').trim().split(/\s+/), dongN = (row.dong || '').trim();
   const bj = String(row.bunji || '').trim(), mm = bj.match(/^(\d+)(?:-(\d+))?$/);
   if (mm && dongN && toks.length >= 2) {
     const mainN = parseInt(mm[1], 10), subN = mm[2] ? parseInt(mm[2], 10) : 0, tried = new Set([bj]);
