@@ -358,7 +358,8 @@ def main():
         Te = D3[D3["_dd"] >= cutoff]
         pred = np.clip(pt.predict(Te[COLS_USE]), -0.4, 0.4)
         R = pd.DataFrame({"i": Te.index, "dd": Te["_dd"].values, "r": np.exp(Te["y"].values - pred), "drift": [DRIFT.get(i, np.nan) for i in Te.index],
-                          "region": df.loc[Te.index, "region"].values, "price": df.loc[Te.index, "price"].values})
+                          "region": df.loc[Te.index, "region"].values, "price": df.loc[Te.index, "price"].values,
+                          "dong": df.loc[Te.index, "dong"].values, "bunji": df.loc[Te.index, "bunji"].values, "floor": df.loc[Te.index, "floor"].values, "size": df.loc[Te.index, "size"].values})
         R.to_json(f"villaflow-{FLOW_MODE}.json", orient="records", force_ascii=False)
         print(FLOW_MODE, "시험", len(R), "오차 중앙", round(float(np.median(np.abs(R["r"] - 1))) * 100, 2)); return
     if EVAL:
