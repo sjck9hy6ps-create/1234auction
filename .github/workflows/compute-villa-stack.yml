@@ -5,6 +5,11 @@ on:
   push:
     paths: ['.github/triggers/compute-villa-stack.txt']
   workflow_dispatch:
+    inputs:
+      dry:
+        description: '시험 실행(서버에 저장하지 않고 결과 파일만 남김)'
+        type: boolean
+        default: false
 jobs:
   bt:
     runs-on: ubuntu-latest
@@ -27,4 +32,13 @@ jobs:
           COLLECT_PROXY_SECRET: ${{ secrets.COLLECT_PROXY_SECRET }}
           SITE_URL: https://1234auction.vercel.app
           PYTHONUNBUFFERED: '1'
+          DRY_RUN: ${{ inputs.dry && '1' || '' }}
         run: python compute-villa-stack.py
+      - uses: actions/upload-artifact@v4
+        if: ${{ inputs.dry }}
+        with:
+          name: villa-stack-dry
+          path: |
+            villa-stack.json
+            villa-elv.json
+          retention-days: 3

@@ -4403,12 +4403,36 @@ var VILLA_NEW_YEARS = 4;
 /* 종합 평가(서버) 값의 보통 오차 - 근거 단계별 실측(exp-villa-roll 15.1만 거래 롤링, 2026-11-13: 건물3+ 6.2 / 건물1~2+동 7.9 / 동5+ 10.5 / 동1~4 11.9 / 시군구 14.7). 예전엔 앱 계산 기준 표(VILLA_EST_RANGE)의 오차를 종합 값에 붙여 보였음(2026-12-12 점검) */
 /* 비교 거래 환산(2026-12-12, 사용자 승인: 연식 ±3년 + 환산) - 같은 동·같은 분기 안에서 연식·면적·층이 ㎡당 가격을 바꾸는 정도를 수도권 빌라 62.9만 건(2023~2025-06)으로 회귀한 계수(exp-villa-comp-rules.py).
    시간 순서 시험(2025-07~, 8.1만 건 중 4만): 같은 동 12개월 중앙값 오차 13.9%(±8㎡·±5년, 환산 없음) → 12.9%(±3년+환산), ±10% 이내 38.0 → 40.5%. 연식 0·3·5·8·10년 = 신축 대비 -0%·-12.8%·-19.7%·-28.0%·-32.4%. */
-var VILLA_ADJ = { age: -0.0487, age2: 0.038, ls: -0.8805, ls2: 0.0863, fb: -0.3663, f1: 0.001, f5: 0.0123 };
-function villaAdjLog(area, fl, age) {   // 그 조건의 ㎡당 가격(로그) 효과 - 두 거래의 값 차이를 빼서 한쪽 조건으로 환산
-    var ls = Math.log(area), v = VILLA_ADJ.ls * ls + VILLA_ADJ.ls2 * ls * ls;
-    if (age != null) { var a = Math.min(40, Math.max(0, age)); v += VILLA_ADJ.age * a + VILLA_ADJ.age2 * a * a / 40; }
-    if (!isNaN(fl)) { if (fl <= 0) v += VILLA_ADJ.fb; else if (fl === 1) v += VILLA_ADJ.f1; else if (fl >= 5) v += VILLA_ADJ.f5; }
+/* 2026-12-13(사용자: 승강기 없는 4층·5층 이상은 같은 건물 2·3층보다, 승강기 건물의 같은 층보다 싸다): 예전 계수는 승강기 항목이 없어 승강기 건물의 값이 '5층 이상 +1.1%'로 들어갔음.
+   계수는 주간 계산(compute-villa-stack.py app_adj_coef)이 최근 3년 거래로 다시 뽑아 villaStack.adj로 넘김. 아래 값은 그것을 못 받았을 때만 */
+var VILLA_ADJ = { age: -0.0449, age2: 0.032, ls: -0.8888, ls2: 0.0899, fb: -0.402, f1: -0.0093, elv: 0.0573, n4: -0.0353, n5: -0.0643, e4: 0.0253, e5: 0.0307 };
+function villaAdjCoef() { var c = villaStack && villaStack.adj; return c && Object.keys(VILLA_ADJ).every(function(k) { return isFinite(c[k]); }) ? c : VILLA_ADJ; }
+function villaAdjLog(area, fl, age, elv) {   // 그 조건의 ㎡당 가격(로그) 효과 - 두 거래의 값 차이를 빼서 한쪽 조건으로 환산. elv: 승강기 1/0, 모르면 null(승강기 항목 안 씀)
+    var C = villaAdjCoef(), ls = Math.log(area), v = C.ls * ls + C.ls2 * ls * ls;
+    if (age != null) { var a = Math.min(40, Math.max(0, age)); v += C.age * a + C.age2 * a * a / 40; }
+    if (!isNaN(fl)) { if (fl <= 0) v += C.fb; else if (fl === 1) v += C.f1; }
+    if (elv != null) { v += C.elv * elv; if (fl === 4) v += elv ? C.e4 : C.n4; else if (fl >= 5) v += elv ? C.e5 : C.n5; }
     return v;
+}
+/* 비교 건물의 승강기: 주간 계산이 건축물대장으로 만든 법정동별 번지 목록(값을 계산하는 곳에서만 받음 - 화면은 저장 결과를 보여 줌). 없으면 불러온 대장 값 */
+var villaElvMap = null, villaElvP = null, villaElvSets = {};
+function villaElvLoad() {
+    if (!villaElvP) villaElvP = fetch('/api/data-coverage?mode=villaElv').then(function(r) { return r.json(); }).then(function(d) { if (d && d.m) villaElvMap = d.m; }).catch(function() {});
+    return villaElvP;
+}
+function villaElvOf(ap) {
+    var l = ap.latest || {}, c = villaElvMap ? coordCache[[l.dong, l.name, l.bunji, l.road_name, l.main_num, l.sub_num].join('|').toLowerCase()] : null;
+    if (c && c.sigunguCd && c.bjdongCd) {
+        var key = String(c.sigunguCd) + c.bjdongCd, row = villaElvMap[key], bj = row ? deriveBunJi(l) : null;
+        if (bj) {
+            var S = villaElvSets[key] || (villaElvSets[key] = [new Set(row[0].split(',')), new Set(row[1].split(','))]);
+            var no = parseInt(bj.bun, 10) + '-' + (parseInt(bj.ji, 10) || 0);
+            if (S[0].has(no)) return 1; if (S[1].has(no)) return 0;
+        }
+    }
+    var t = ap.buildingInfo && ap.buildingInfo.title;
+    if (!t || (t.rideElvtCnt == null && t.emgenElvtCnt == null) || !(t.grndFlrCnt > 0)) return null;
+    return (+t.rideElvtCnt || 0) + (+t.emgenElvtCnt || 0) > 0 ? 1 : 0;
 }
 /* 연식 가중(2026-12-12): 같은 동 비교에서 준공연도 차이 1년마다 비중을 e^(-1/τ)로 줄임(τ=2년: 3년 22%·5년 8%·8년 1.8%). 상한 ±8년은 안전장치(±5~±15년 정확도 같음 11.0~11.1%, ±25년↑ 11.45%).
    직접 채점(2026년 이후 거래, 그 거래 30일 전 자료): 고정 ±3년은 거래 적은 동에서 시군구 단계로 밀림(48→68건) - 가중으로 해소 */
@@ -4435,7 +4459,8 @@ function villaSaleEst(a, ref) {
                 if (noNew) { var yb2 = parseInt(t.build_year || (ap.latest && ap.latest.build_year), 10); if (yb2 && new Date(td).getFullYear() - yb2 <= VILLA_NEW_YEARS) return; } // 거래 시점에 4년 이내였던 신축 거래는 뺌
                 // 환산(2026-12-12): 이 집 조건(면적·층·연식)으로 비교 거래의 ㎡당 가격을 바꿈. 연식은 둘 다 알 때만. 예전 지하 0.616 배수는 실측 계수(-31%)로 대체
                 var ybA = parseInt(t.build_year || (ap.latest && ap.latest.build_year), 10), cAge = ybA > 1950 ? new Date(td).getFullYear() - ybA : null, useAge = subjAge != null && cAge != null;
-                var dLog = villaAdjLog(area, subjFl, useAge ? subjAge : null) - villaAdjLog(t.area, parseInt(t.floor, 10), useAge ? cAge : null);
+                var ce = ownSet.has(ap) ? subjElv : villaElvOf(ap), both = subjElv != null && ce != null;   // 같은 건물이면 승강기도 같음. 둘 다 알 때만 승강기 항목
+                var dLog = villaAdjLog(area, subjFl, useAge ? subjAge : null, both ? subjElv : null) - villaAdjLog(t.area, parseInt(t.floor, 10), useAge ? cAge : null, both ? ce : null);
                 out.push({ v: p / t.area * Math.exp(dLog), w: (subjAge != null && cAge != null ? Math.exp(-Math.abs(cAge - subjAge) / VILLA_AGE_TAU) : 1) * Math.exp(-(ref - td) / 86400000 / 365) * Math.exp(-ds / 10), f: parseInt(t.floor, 10), a: t.area, p: p, td: td });
             });
         });
@@ -4452,6 +4477,8 @@ function villaSaleEst(a, ref) {
         return arr[arr.length - 1].v;
     };
     var own = ownComplexEntries(a, bunjiFull, 'villa');
+    var ownSet = new Set(own), subjElv = a.elevatorCnt == null || a.elevatorCnt === '' ? null : (+a.elevatorCnt > 0 ? 1 : 0);
+    if (subjElv == null) own.some(function(ap) { var e = villaElvOf(ap); if (e != null) subjElv = e; return e != null; });
     var c1 = coll(own, 730, 6, 0);
     var dongEnt = (aptIndexByDong.get(dongKey(a.dong)) || []).filter(function(ap) { return (ap.buildingType || 'apt') === 'villa'; });
     var c2 = coll(dongEnt, 365, 8, 8);   // 연식은 상한 ±8년까지만 쓰고 가까울수록 큰 비중(아래 w, τ=2년) - 고정 ±3년은 거래 적은 곳에서 근거가 모자랐음
@@ -5369,10 +5396,11 @@ function villaNeedCalc(r) {
     if (window.__quickCalc) return !villaVeOk(c, r.a);
     return !villaVeOk(c, r.a) || (window.__rcForce && !villaRcFresh[r.id]) || (k && !villaLiqCache[r.id] && !villaPts[k]);
 }
-function villaVeSig(a) { return ['v10', villaStackSig(a), a.pyung, a.addr, a.dong, a.bunji, a.bidDate, a.buildYear || '', a.estBuildYear || '', a.buildYear || a.estBuildYear ? '' : (villaHsYear(a) || '')].join('|'); }
+function villaVeSig(a) { return ['v11', villaStackSig(a), a.pyung, a.addr, a.dong, a.bunji, a.bidDate, a.buildYear || '', a.estBuildYear || '', a.buildYear || a.estBuildYear ? '' : (villaHsYear(a) || '')].join('|'); }
 async function villaLoadRegions() {
     if (villaLoadBusy) return; villaLoadBusy = true;
     try {
+        await villaElvLoad();
         while (typeof bidBoardRunning !== 'undefined' && bidBoardRunning) await new Promise(function(r) { setTimeout(r, 1000); }); // 입찰후보 계산이 끝나길 기다림
         var rows = villaMetroRows(true).filter(villaNeedCalc);
         var byL = {}; rows.forEach(function(r) { var k = bidBoardLawdOf(r.a); if (k) (byL[k] = byL[k] || []).push(r); else villaVeCache[r.id] = { sig: villaVeSig(r.a), ve: null }; });
