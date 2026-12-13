@@ -150,6 +150,13 @@ const results = await page.evaluate(async () => {
       try { const c = ledgerCalc(r); ['winP', 'saleP', 'itemsTotal', 'interest', 'totalCost', 'vatPay', 'taxSum'].forEach((k) => { if (!isFinite(c[k])) { bad++; ex = ex || (k + '=' + c[k]); } }); if (c.pre != null && !isFinite(c.pre)) { bad++; ex = ex || 'pre'; } if (c.net != null && !isFinite(c.net)) { bad++; ex = ex || 'net'; } lgYearInfo(2026); lgFreezeIfDue(JSON.parse(J(r))); } catch (e) { thrown++; ex = ex || String(e).slice(0, 80); }
     }
     ok('무작위 장부 600건: NaN·무한대 없음', bad === 0, bad + ' ' + ex); ok('무작위 장부 600건: 예외 없음', thrown === 0, thrown + ' ' + ex); }
+  // ── 4. 판정 표기·빌라 유찰 횟수 (2026-12-13 전체 물건 점검에서 나온 오류의 재발 방지) ──
+  ok('판정 표기 3가지', J([verdictText(true, false), verdictText(false, true), verdictText(false, false), verdictText(true, false, true)]) === J(['🚶 임장', '🤝 양보', '패스', '🚶 임장 추천']), verdictText(false, true));
+  { const src = [nvCard, villaBadgeShort, bidVerdictShort, renderBidDrawer, renderVillaDrawer, uxCardHtml].map((fn) => { try { return String(fn); } catch (e) { return ''; } }).join('\n');
+    ok('임장/패스만 쓰는 화면이 없음(양보 빠짐)', !/\? '🚶 임장[^']*' : '패스'/.test(src), (src.match(/.{60}\? '🚶 임장[^']*' : '패스'/) || [])[0]); }
+  ok('화면 판정 표기는 한 곳에서', !/\? '🚶 임장 추천' : '패스'/.test(document.documentElement.innerHTML), '임장 추천 : 패스 직접 표기 남음');
+  [[10000, 17100, null], [8379, 17100, 2], [7000, 10000, 1], [4900, 10000, 2], [3430, 10000, 3], [8000, 10000, 1], [6400, 10000, 2], [5120, 10000, 3], [10000, 10000, 0]].forEach(([m, a, e]) => { if (e == null) return; ok('빌라 유찰 횟수 ' + m + '/' + a, villaFails(m, a, {}) === e, villaFails(m, a, {})); });
+  ok('저감 단계에 안 맞으면 등록 자료 값', villaFails(6650, 10000, { failCount: 1 }) === 1, villaFails(6650, 10000, { failCount: 1 }));
   ledger.items = []; myAssets.items = [];
   return R;
 });

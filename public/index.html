@@ -1632,7 +1632,7 @@ body.ui2 #auction-modal.am4 { width:620px; }
 .nv-list { background:#fff; }
 .nv-card { padding:13px 16px 12px; border-bottom:1px solid #eceff1; cursor:pointer; } .nv-card:hover { background:#fafcff; } .nv-card.sel { background:#eef4ff; box-shadow:inset 3px 0 0 #1e5eff; }
 .nv-top { display:flex; align-items:center; gap:7px; }
-.nv-v { font-size:11px; font-weight:800; padding:1px 7px; border-radius:4px; white-space:nowrap; } .nv-v.go { background:#e8f5e9; color:#15803d; } .nv-v.pass { background:#f3f4f6; color:#6b7280; }
+.nv-v { font-size:11px; font-weight:800; padding:1px 7px; border-radius:4px; white-space:nowrap; } .nv-v.go { background:#e8f5e9; color:#15803d; } .nv-v.watch { background:#fffbeb; color:#92400e; } .nv-v.pass { background:#f3f4f6; color:#6b7280; }
 .nv-name { font-size:16px; font-weight:700; color:#111; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .nv-dday { font-size:12px; font-weight:800; color:#6b7280; white-space:nowrap; } .nv-dday.soon { color:#dc2626; }
 .nv-price { font-size:20px; font-weight:800; color:#1e5eff; margin-top:4px; letter-spacing:-.3px; } .nv-price span { font-size:12px; color:#6b7280; font-weight:600; } .nv-price small { font-size:12px; color:#6b7280; font-weight:500; } .nv-price.none { color:#9ca3af; font-size:15px; font-weight:600; }
@@ -4440,6 +4440,17 @@ function villaWarnHtml(a, short) {
     var more = s.w === 'mix' && p.length === 4 ? ' · ㎡당 최저 ' + mw(p[1]) + ' / 중간 ' + mw(p[2]) + ' / 최고 ' + mw(p[3]) + ' (' + p[0] + '건)' : (s.w === 'few' && p.length ? ' (' + p[0] + '건)' : '');
     return '<div class="dr-warn">⚠️ <b>경고 · ' + VILLA_WARN[s.w][0] + '</b> - ' + VILLA_WARN[s.w][1] + more + '. 비교 거래를 직접 확인하세요.</div>';
 }
+/* 판정 표기 한 곳(2026-12-13 사용자 지적: 목록은 '양보'인데 상세는 '패스') - 임장·양보·패스를 모든 화면이 여기서 가져감 */
+function verdictText(go, watch, full) { return go ? '🚶 임장' + (full ? ' 추천' : '') : (watch ? '🤝 양보' : '패스'); }
+function verdictCls(go, watch) { return go ? 'go' : (watch ? 'watch' : 'pass'); }
+/* 빌라 유찰 횟수(2026-12-13): 예전엔 20% 저감 비율 구간으로만 추정해 30% 저감 법원의 2회가 3회가 됐음 → 아파트와 같은 방식(법원 저감 단계 → 등록 자료 → 비율 구간).
+   낙찰가 모델 입력(villaFailsFromRatio)은 학습 때와 같은 식이라 그대로 둠 */
+function villaFails(minBid, appraisal, a) {
+    var r = appraisal && minBid ? minBid / appraisal : null; if (r == null) return NaN;
+    if (r >= 0.995) return 0;
+    var n = matchReductionStep(r).n; if (n != null) return n;
+    var f = a ? parseInt(a.failCount, 10) : NaN; return isNaN(f) ? parseInt(villaFailsFromRatio(minBid, appraisal), 10) : f;
+}
 function villaElvLoad() {
     if (!villaElvP) villaElvP = fetch('/api/data-coverage?mode=villaElv').then(function(r) { return r.json(); }).then(function(d) { if (d && d.m) villaElvMap = d.m; }).catch(function() {});
     return villaElvP;
@@ -4830,7 +4841,7 @@ function nvVillaCard(r, ev) {
     var vm = function(v) { return v ? toEok(String(Math.round(v))) : '-'; };
     var pe = ev.pn && ev.pn.ev, ve = ev.ve, mp = ev.mp, st = hsBld[r.id] || {}, idJs = String(r.id).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     var l = listingStatus(r.a), hv = st.chk && st.chk.verdict;
-    return nvCard({ id: r.id, idJs: idJs, a: r.a, sel: String(bidDrawerId) === String(r.id), go: ev.visit.go, why: ev.visit.why, bad: !!ev.issue, name: villaNameFor(r), badge: top10Badge(r),
+    return nvCard({ id: r.id, idJs: idJs, a: r.a, sel: String(bidDrawerId) === String(r.id), go: ev.visit.go, watch: ev.visit.watch, why: ev.visit.why, bad: !!ev.issue, name: villaNameFor(r), badge: top10Badge(r),
         dday: r.dday ? r.dday.label : '', soon: r.dday && r.dday.diffDays >= 0 && r.dday.diffDays <= 3,
         rec: pe ? vm(pe.bid) : '', recPct: pe && ve ? Math.round(pe.bid / ve.est * 100) : null,
         spec: bbEsc(r.region) + (r.pyung ? ' · 빌라 ' + r.pyung + '평(' + Math.round(r.pyung * 3.305785) + '㎡)' : '') + (r.floor ? ' · ' + r.floor + '층' : '') + (mp && mp.age != null ? ' · ' + mp.age + '년차' : ''),
@@ -4842,7 +4853,7 @@ function nvVillaCard(r, ev) {
 function nvAptCard(r) {
     var am = function(v) { return v ? toEok(String(Math.round(v))) : '-'; };
     var e = r.pick && r.pick.ev, idJs = String(r.id).replace(/\\/g, '\\\\').replace(/'/g, "\\'"), l = listingStatus(r.a), os = r.ownStats;
-    return nvCard({ id: r.id, idJs: idJs, a: r.a, sel: String(bidDrawerId) === String(r.id), go: r.visit.go, why: r.visit.why, bad: !!(r.issueSuspect && /🚩/.test(r.visit.why || '')), name: r.name, badge: top10Badge(r),
+    return nvCard({ id: r.id, idJs: idJs, a: r.a, sel: String(bidDrawerId) === String(r.id), go: r.visit.go, watch: r.visit.watch, why: r.visit.why, bad: !!(r.issueSuspect && /🚩/.test(r.visit.why || '')), name: r.name, badge: top10Badge(r),
         dday: r.dday ? r.dday.label : '', soon: r.dday && r.dday.diffDays >= 0 && r.dday.diffDays <= 3,
         rec: e ? am(e.bid) : '', recPct: e && r.sale ? Math.round(e.bid / r.sale * 100) : null,
         spec: bbEsc(r.region) + (r.pyung ? ' · 아파트 ' + r.pyung + '평(' + Math.round(r.pyung * 3.305785) + '㎡)' : '') + (r.floor ? ' · ' + r.floor + '층' : '') + ' · ' + (r.fails == null ? '' : (r.fails === 0 ? '신건' : r.fails + '회 유찰')),
@@ -4878,7 +4889,7 @@ function nvSort(kind, k) {
 function nvCard(o) {
     var chips = (o.chips || []).filter(Boolean).map(function(c) { return '<span class="nv-chip' + (c.cls ? ' ' + c.cls : '') + '">' + c.t + '</span>'; }).join('');
     return '<div class="nv-card' + (o.sel ? ' sel' : '') + (o.go ? ' go' : ' pass') + '" data-rid="' + bbEsc(String(o.id)) + '" onclick="openBidDrawer(\'' + o.idJs + '\')">'
-        + '<div class="nv-top">' + (o.a ? favStar(o.a, o.idJs) : '') + '<span class="nv-v ' + (o.go ? 'go' : 'pass') + '">' + (o.go ? '🚶 임장' : '패스') + '</span><span class="nv-name">' + bbEsc(o.name) + '</span>' + (o.badge || '') + (o.dday ? '<span class="nv-dday' + (o.soon ? ' soon' : '') + '">' + bbEsc(o.dday) + '</span>' : '') + '</div>'
+        + '<div class="nv-top">' + (o.a ? favStar(o.a, o.idJs) : '') + '<span class="nv-v ' + verdictCls(o.go, o.watch) + '">' + verdictText(o.go, o.watch) + '</span><span class="nv-name">' + bbEsc(o.name) + '</span>' + (o.badge || '') + (o.dday ? '<span class="nv-dday' + (o.soon ? ' soon' : '') + '">' + bbEsc(o.dday) + '</span>' : '') + '</div>'
         + (o.rec ? '<div class="nv-price"><span>추천</span> ' + o.rec + (o.recPct != null ? ' <small>시세의 ' + o.recPct + '%</small>' : '') + '</div>' : '<div class="nv-price none">추천가 없음</div>')
         + '<div class="nv-spec">' + o.spec + '</div>'
         + (o.why ? '<div class="nv-why' + (o.bad ? ' bad' : '') + '">' + bbEsc(o.why) + '</div>' : '')
@@ -5465,7 +5476,7 @@ async function villaLoadRegions() {
    참고(빌라 낙찰사례 수도권 8.6천 건): 최저가율 30% 이하는 낙찰가가 감정가의 25%이고 43%가 단독 낙찰 - 시장이 가격에 문제를 반영한 신호. */
 function villaIssueFor(row, ve) {
     var minb = row.minBid, ref = ve && (ve.estTrade || ve.est); if (!minb || !ref) return null;
-    var appr = parseFloat(row.appraisal) || 0, mr = minb / ref, f = parseInt(villaFailsFromRatio(minb, appr), 10), why = [];
+    var appr = parseFloat(row.appraisal) || 0, mr = minb / ref, f = villaFails(minb, appr, row.a), why = [];
     /* 2026-11-26(사용자 승인): 빌라는 유찰 2~3회 낙찰이 보통(12개월 낙찰의 50%·22%)이고 유찰 3회의 권리 문구 비율(9%)이 2회(10%)와 같아 3회 자체는 이슈로 보지 않음 - 4회 이상이거나 3회+권리 문구(대항력·선순위·인수 등)일 때만 */
     var rTxt = String((row.a && (row.a.specialConditions || row.a.memo)) || ''), rHit = /대항력|선순위|인수|유치권|법정지상권|가처분|전세권/.test(rTxt);
     var fH = !isNaN(f) && (f >= 4 || (f === 3 && rHit));
@@ -5550,7 +5561,7 @@ function villaEval(row) {
        ① 유찰 3회 171건 예상매도가가 되팔림보다 중앙 +13.6%(1회 -2.5%·2회 +3.1%) 2026-11-27 사용자 지시로 감정가 비교 경고는 삭제(감정가는 점검 신호로도 판단 근거가 될 수 없음 - 예상매도가와 비교할 대상은 시세). 경고가 붙으면 '🛡 안전' 표시는 하지 않음 */
     v.warns = [];
     try {
-        var apprV = parseFloat(row.appraisal) || parseFloat(row.a && row.a.appraisal) || 0, vf3 = parseInt(villaFailsFromRatio(row.minBid, apprV), 10);
+        var apprV = parseFloat(row.appraisal) || parseFloat(row.a && row.a.appraisal) || 0, vf3 = villaFails(row.minBid, apprV, row.a);
         if (vf3 === 3) v.warns.push('⚠️ 유찰 3회 - 과거 3회 유찰 빌라 171건은 실제 되팔림 가격이 예상매도가보다 중앙 14% 낮았어요(그 집 상태·시세 다시 확인)');
         if (v.warns.length && v.safe) { v.safe = false; if (/^🛡/.test(v.why || '')) v.why = ''; }
     } catch (e) {}
@@ -17913,7 +17924,7 @@ function renderAuctionClusters(list, vp) {
         c.members.forEach(function(a) {
             var r = null; try { r = getBidVerdictForMarker(a); } catch (e) {}
             var v = r ? bidVerdictShort(r) : null, lab = v ? v.label.replace(/^\S+\s/, '') : '미판정';
-            lab = /임장/.test(lab) ? '임장' : (/패스/.test(lab) ? '패스' : (/추천/.test(lab) ? '추천' : (/검토/.test(lab) ? '검토' : (/제외/.test(lab) ? '제외' : '기타'))));
+            lab = /임장/.test(lab) ? '임장' : /양보/.test(lab) ? '양보' : (/패스/.test(lab) ? '패스' : (/추천/.test(lab) ? '추천' : (/검토/.test(lab) ? '검토' : (/제외/.test(lab) ? '제외' : '기타'))));
             counts[lab] = (counts[lab] || 0) + 1;
             var dd = a.bidDate ? calcAuctionDday(a.bidDate) : null; if (dd && dd.diffDays >= 0 && (minD == null || dd.diffDays < minD)) minD = dd.diffDays;
         });
@@ -22091,7 +22102,7 @@ function winRangeForRow(r, compact) {   // 아파트 행
 function winRangeForVilla(r, ev, compact) {   // 빌라 행
     try {
         if (!ev || !ev.wb || !ev.wb.price || !ev.ve || !(ev.ve.est > 0)) return '';
-        return winRangeHtml({ type: 'villa', price: ev.wb.price, rec: ev.pn && ev.pn.ev ? ev.pn.ev.bid : null, fails: parseInt(villaFailsFromRatio(r.minBid, parseFloat(r.appraisal) || parseFloat(r.a && r.a.appraisal) || 0), 10), minBid: r.minBid, compact: compact });
+        return winRangeHtml({ type: 'villa', price: ev.wb.price, rec: ev.pn && ev.pn.ev ? ev.pn.ev.bid : null, fails: villaFails(r.minBid, parseFloat(r.appraisal) || parseFloat(r.a && r.a.appraisal) || 0, r.a), minBid: r.minBid, compact: compact });
     } catch (e) { return ''; }
 }
 /* 입찰 전날 저장값에서 하한·상한 - 저장한 하한·상한(rg)이 있으면 그대로, 없으면 저장한 예상 낙찰가(win)와 예상매도가(sale)로 같은 분포(하위 25%·상위 25%)를 적용해 계산(2026-11-18) */
@@ -23235,10 +23246,11 @@ function villaBadgeShort(r) {
     var ev = null; try { ev = villaEval(r); } catch (e) { ev = null; }
     if (!ev) return null;
     var w = String(ev.visit.why || ''), pe = ev.pn && ev.pn.ev, short;
-    if (ev.visit.go) short = pe ? '추천 ' + toEok(String(pe.bid)) + ' · 낙찰 ' + Math.round(pe.p * 100) + '%' : '';
+    if (ev.visit.watch) short = '마진 양보';
+    else if (ev.visit.go) short = pe ? '추천 ' + toEok(String(pe.bid)) + ' · 낙찰 ' + Math.round(pe.p * 100) + '%' : '';
     else short = /이슈/.test(w) ? '이슈 의심' : (/생활권/.test(w) ? '생활권 거래 없음' : (/마진/.test(w) ? '마진 부족' : (/근거/.test(w) ? '시세 근거 약함' : (/지하/.test(w) ? '지하·반지하' : (/낙찰 가능성/.test(w) ? '낙찰 가능성 낮음' : (/불러오는|계산/.test(w) ? '계산 중' : w.slice(0, 12)))))));
     var calc = /불러오는|계산/.test(w);
-    return { label: calc ? '⏳ 계산 중' : (ev.visit.go ? '🚶 임장' : '패스'), room: short, color: calc ? '#757575' : (ev.visit.go ? '#2e7d32' : '#c62828'), bg: calc ? '#f5f5f5' : (ev.visit.go ? '#e8f5e9' : '#ffebee'), opportunity: false };
+    return { label: calc ? '⏳ 계산 중' : verdictText(ev.visit.go, ev.visit.watch), room: short, color: calc ? '#757575' : (ev.visit.go ? '#2e7d32' : (ev.visit.watch ? '#92400e' : '#c62828')), bg: calc ? '#f5f5f5' : (ev.visit.go ? '#e8f5e9' : (ev.visit.watch ? '#fffbeb' : '#ffebee')), opportunity: false };
 }
 function bidVerdictShort(r) {
     if (!r) return null;
@@ -23246,7 +23258,7 @@ function bidVerdictShort(r) {
     if (r.type === 'apt' && r.visit && !r.pending && r.verdict !== 'nodata') { // 아파트 배지도 입찰후보 목록과 같은 임장/패스로(2026-10-10)
         var pe0 = r.pick && r.pick.ev, w0 = String(r.visit.why || '');
         var sh = r.visit.go ? (pe0 ? '추천 ' + toEok(String(pe0.bid)) + ' · 낙찰 ' + Math.round(pe0.p * 100) + '%' : '') : (/이슈/.test(w0) ? '이슈 의심' : (/대량/.test(w0) ? '건물 대량 경매' : (/1년 거래/.test(w0) ? '시세 근거 약함' : (/낙찰 가능성/.test(w0) ? '낙찰 가능성 낮음' : (/순이익|마진/.test(w0) ? '마진 부족' : w0.slice(0, 12))))));
-        return { label: r.visit.go ? '🚶 임장' : '패스', room: sh, color: r.visit.go ? '#2e7d32' : '#c62828', bg: r.visit.go ? '#e8f5e9' : '#ffebee', opportunity: false };
+        return { label: verdictText(r.visit.go, r.visit.watch), room: r.visit.watch ? '마진 양보' : sh, color: r.visit.go ? '#2e7d32' : (r.visit.watch ? '#92400e' : '#c62828'), bg: r.visit.go ? '#e8f5e9' : (r.visit.watch ? '#fffbeb' : '#ffebee'), opportunity: false };
     }
     var v = BID_BOARD_VERDICT[r.verdict];
     var room = r.roomPct == null ? '' : (r.roomPct >= 0 ? '여유 ' + r.roomPct + '%' : '부족 ' + Math.abs(r.roomPct) + '%');
@@ -24795,7 +24807,7 @@ async function renderBidDrawer() {
         if (bidBoardState.lite && row.type === 'apt') {
             var pe = shownPe(row, row.pick && row.pick.ev), go = row.visit && row.visit.go, pcc = pe ? Math.round(pe.p * 100) : null;
             var rt = pe && row.sale ? (pe.pre / row.sale * 100).toFixed(1) + '%' : '-';
-            card = '<div class="dr-pickcard ' + (go ? 'go' : 'pass') + '"><div class="pk-v">' + (go ? '🚶 임장 추천' : '패스') + (row.visit && row.visit.why ? ' · ' + bbEsc(row.visit.why) : '') + '</div>' + posDrawerHtml(row) + flowPosHtml(row)
+            card = '<div class="dr-pickcard ' + (go ? 'go' : 'pass') + '"><div class="pk-v">' + verdictText(go, row.visit && row.visit.watch, true) + (row.visit && row.visit.why ? ' · ' + bbEsc(row.visit.why) : '') + '</div>' + posDrawerHtml(row) + flowPosHtml(row)
                 + (pe ? '<div class="pk-sub">예상 순이익(세후) <b>' + fmt(pe.net) + '</b> · 마진율(세전) ' + rt + (row.pick.max ? '<br>입찰 상한 ' + fmt(row.pick.max.bid) + (isFirstFloor(row.a) ? ' <span title="1층은 중층보다 평균 8.7% 싸고 편차가 커서 필요 마진을 20% 더 둬요" style="color:#b45309;">(1층 +20%)</span>' : '') : '') + (row.ownStats ? '<br>같은 단지 같은 평형 거래: 최근 1년 <b>' + (row.ownStats.n12 || 0) + '건</b> · 올해 ' + (row.ownStats.nYear || 0) + '건' + (row.ownStats.lastAgeM != null ? ' · 마지막 ' + row.ownStats.lastAgeM + '개월 전' : '') : '') + '</div>'
                     : '<div class="pk-sub">추천가가 없어요' + (function(nm) { return nm ? '<br>최저가(' + fmt(row.minBid) + ')로 입찰해 예상매도가 ' + fmt(row.sale) + '에 팔면 예상 순이익(세후) <b style="color:' + (nm.net < 0 ? '#b91c1c' : '#374151') + ';">' + fmt(nm.net) + '</b>' + (nm.assumed > 0 ? '<br>권리분석 인수 보증금 <b>' + fmt(nm.assumed) + '</b>이 비용에 들어 있어요' : '') : ''; })(netMinFor(row)) + '</div>')
                 + '</div>';
@@ -25366,7 +25378,7 @@ function villaRecentPick(row) {
 function villaRangeBounds(r, ev) {
     try {
         if (!ev || !ev.wb || !(ev.wb.price > 0)) return null;
-        var fails = parseInt(villaFailsFromRatio(r.minBid, parseFloat(r.appraisal) || parseFloat(r.a && r.a.appraisal) || 0), 10), lvl = winConfLevel('villa', fails, null); if (!lvl) return null;
+        var fails = villaFails(r.minBid, parseFloat(r.appraisal) || parseFloat(r.a && r.a.appraisal) || 0, r.a), lvl = winConfLevel('villa', fails, null); if (!lvl) return null;
         var q = VILLA_WIN_Q[lvl], price = ev.wb.price, lo = price * (1 + q[0]), hi = price * (1 + q[1]);
         if (r.minBid && lo < r.minBid) lo = r.minBid; if (hi < lo * 1.02) hi = lo * 1.02;
         return { mid: Math.round(price), lo: Math.round(lo), hi: Math.round(hi), q: q, lvl: lvl };
@@ -25435,7 +25447,7 @@ async function renderVillaDrawer(d, row) {
     var h = '<div class="dr-h"><h3>' + favStar(a, idJs) + bbEsc(villaNameFor(row)) + top10Badge(row) + (a.caseNo ? ' <span style="font-size:12px;font-weight:normal;color:#6b7280;">· ' + bbEsc(a.caseNo) + '</span>' : '') + '</h3><button class="dr-x" onclick="closeBidDrawer()">✕</button></div>'
         + '<div class="dr-top-btns"><button onclick="bidBoardGo(\'' + idJs + '\')">🗺️ 지도</button><button onclick="openCyclePanel()">📈 사이클</button></div>' + bidExclBoxHtml(row, idJs) + rightsStopBannerHtml(row)
         + '<div class="dr-sub">' + bbEsc(row.region) + (row.pyung ? ' · ' + row.pyung + '평(' + Math.round(row.pyung * 3.305785) + '㎡)' : '') + (row.floor ? ' · ' + row.floor + '층' : '') + (a.buildYear ? ' · ' + a.buildYear + '년' : '') + (row.dday ? ' · 입찰 ' + bbEsc(row.dday.label) + ' ' + bbEsc(a.bidDate || '') : '') + '</div>'
-        + '<div class="dr-pickcard ' + (go ? 'go' : 'pass') + '"><div class="pk-v">' + (go ? '🚶 임장 추천' : '패스') + (ev.visit.why ? ' · ' + bbEsc(ev.visit.why) : '') + '</div>'
+        + '<div class="dr-pickcard ' + (go ? 'go' : 'pass') + '"><div class="pk-v">' + verdictText(go, ev.visit.watch, true) + (ev.visit.why ? ' · ' + bbEsc(ev.visit.why) : '') + '</div>'
             + ((ev.visit.warns || []).length ? '<div class="pk-sub" style="color:#b45309;">' + ev.visit.warns.map(bbEsc).join('<br>') + '</div>' : '') + flowPosHtml(row)
         + (pe ? '<div class="pk-sub">예상 순이익(세후) <b>' + fmt(pe.net) + '</b></div>'
             : '<div class="pk-sub">추천가가 없어요</div>') + '</div>' + villaPriceGridHtml(row, ev, fmt);
@@ -35377,6 +35389,7 @@ window.addEventListener('load', function() {
 #bb-drawer:not(.show-explain) .ux-tile .ux-par { display:inline !important; }
 #bb-drawer .ux-merged { display:none !important; }
 .ux-tile.main b { color:#1d4ed8; } .ux-tile b.up { color:#15803d; } .ux-tile b.dn { color:#b91c1c; }
+.ux-why { font-size:12px; line-height:1.5; color:#92400e; background:#fffbeb; border-radius:8px; padding:6px 9px; margin:0 0 8px; }
 .ux-chk { margin-top:9px; display:flex; flex-wrap:wrap; gap:6px; }
 .ux-chk em { font-style:normal; font-size:12px; font-weight:700; background:#fff7ed; color:#c2410c; border:1px solid #fdba74; border-radius:999px; padding:3px 9px; }
 #bb-drawer:not(.show-explain) .dr-pickcard.ux-old { display:none !important; }
@@ -35478,6 +35491,9 @@ function uxCardHtml(row) {
         why = (row.noVisit && row.noVisit.why) || []; warns = row.warns || [];
         cl = canonCost(row);
     }
+    var vis = isV ? ev.visit : (row.visit || {}), watch = !!vis.watch;
+    // 양보이거나 추천가가 없으면 그 이유(예상 낙찰가에 받을 때의 순이익 포함)를 한 줄로 - 빈칸이 로딩 실패처럼 보이지 않게
+    var line = !go && (watch || !pe) ? String(vis.why || '').replace(/^[^가-힣0-9]*(양보 후보 - )?/, '') : '';
     var f = function(x) { return x || x === 0 ? toEok(String(Math.round(x))) : '-'; };
     var tile = function(l, v, cls, bcls, sub) { return '<div class="ux-tile ' + (cls || '') + '"><i>' + l + '</i><b class="' + (bcls || '') + '">' + v + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>'; };
     var gi = uxGridItems(row, ev);
@@ -35487,7 +35503,7 @@ function uxCardHtml(row) {
         if (s && chk.indexOf(s) < 0) chk.push(s);
     });
     var prob = prob0 != null ? Math.round(prob0 * 1000) / 10 + '%' : '-';
-    return '<div class="ux-card ' + (go ? 'go' : '') + '"><div class="ux-top">' + (go ? '🚶 임장 추천' : '패스') + '<span>' + bbEsc((row.a && row.a.bidDate) || '') + ' 입찰</span></div>' + (isV ? villaWarnHtml(row.a, true) : '') + '<div class="ux-tiles">'
+    return '<div class="ux-card ' + (go ? 'go' : '') + '"><div class="ux-top">' + verdictText(go, watch, true) + '<span>' + bbEsc((row.a && row.a.bidDate) || '') + ' 입찰</span></div>' + (isV ? villaWarnHtml(row.a, true) : '') + (line ? '<div class="ux-why">' + bbEsc(line) + '</div>' : '') + '<div class="ux-tiles">'
         + tile('추천 입찰가', f(pe ? pe.bid : (isV ? null : row.recBid)), 'main') + tile('예상 낙찰가', f(wbP)) + tile('예상매도가', f(sale))
         + tile('예상 순이익(세후)', pe ? f(pe.net) : '-', '', pe ? (pe.net >= 0 ? 'up' : 'dn') : '', gi.net && gi.net.sub ? gi.net.sub : '') + tile('낙찰 가능성', prob) + tile('필요 현금', cl ? f(cl.cash) : '-')
         + (gi.appr ? tile('감정가', gi.appr.v) : '') + (gi.cur ? tile('현재가(유찰 반영 최저가)', gi.cur.v, '', '', gi.cur.sub) : '')
