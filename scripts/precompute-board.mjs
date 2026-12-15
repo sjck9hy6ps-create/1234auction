@@ -33,11 +33,26 @@ if (QUICK) await page.addInitScript(() => { window.__quickCalc = true; });   // 
   const ar = await fetch(`${SITE}/api/auction?kind=myAssets`, { headers: process.env.WRITE_KEY ? { 'x-write-key': process.env.WRITE_KEY } : {} });
   if (ar.status === 401) { console.log('❌ 내 자산을 읽을 수 없어요(저장 열쇠 없음/틀림) - 잘못된 값이 저장되지 않게 사전 계산을 멈춥니다'); process.exit(1); }
 }
+{ // 🛡 2026-12-16 카카오 연결 사전 점검: 지도 SDK(dapi.kakao.com)가 이 실행 환경에서 안 열리면 앱이 시작하지 못해 27분을 기다리다 실패한 적이 있음. 열릴 때까지 20초 간격으로 확인(한 사건 계산·빠른 계산은 3분, 주간 전체는 10분까지)
+  const maxWait = (ONLY || QUICK ? 3 : 10) * 60 * 1000, t0k = Date.now(); let okK = false, nk = 0;
+  for (;;) {
+    nk++;
+    okK = await fetch('https://dapi.kakao.com/v2/maps/sdk.js', { signal: AbortSignal.timeout(10000) }).then((r) => r.status > 0).catch(() => false);   // 401도 '연결됨'(키 없이 부른 응답)
+    if (okK) break;
+    if (Date.now() - t0k > maxWait) break;
+    console.log(`카카오 지도 서버에 연결이 안 돼요(${nk}번째) - 20초 뒤 다시 확인`);
+    await new Promise((r) => setTimeout(r, 20000));
+  }
+  if (okK) console.log(`카카오 연결 확인(${nk}번째 시도)`);
+  else if (ONLY || QUICK) { console.error('❌ 카카오 지도 서버에 연결되지 않아 계산을 시작하지 않음 - 몇 분 뒤 다시 눌러 주세요(저장된 값은 그대로)'); await browser.close(); process.exit(2); }
+  else console.log('⚠️ 카카오 연결이 확인되지 않았지만 주간 전체 계산은 계속 시도합니다');
+}
 page.setDefaultTimeout(60000);
 page.on('pageerror', (e) => console.log('페이지 오류:', String(e).slice(0, 200)));
 console.log('앱 여는 중…');
 page.on('console', (m) => { if (m.type() === 'error') console.log('화면 오류:', m.text().slice(0, 200)); });
-page.on('requestfailed', (q) => console.log('요청 실패:', q.url().split('?')[0].slice(0, 120), q.failure() && q.failure().errorText));
+let kakaoFail = false;   // 2026-12-16: 카카오 지도 SDK가 시간 초과로 안 받아지면 앱이 입찰후보를 시작하지 못함 → 5분 기다리지 않고 빨리 다시 시도/중단하려고 표시
+page.on('requestfailed', (q) => { if (/dapi\.kakao\.com/.test(q.url())) kakaoFail = true; console.log('요청 실패:', q.url().split('?')[0].slice(0, 120), q.failure() && q.failure().errorText); });
 await page.goto(SITE, { waitUntil: 'load' });
 await page.waitForTimeout(10000);
 await page.evaluate(() => { try { const rp = document.getElementById('remind-panel'); if (rp) rp.style.display = 'none'; } catch (e) {} try { document.getElementById('bid-board').style.display = 'flex'; } catch (e) {} (window.__quickCalc ? refreshBidBoard() : forceRefreshBidBoard()); });
@@ -51,10 +66,10 @@ for (;;) {
   last = line;
   if (!st.running && !st.prog && st.rows > 0 && st.pending === 0) break;
   /* 2026-11-22: 11/21 밤 정기 실행이 앱을 열었는데 물건 목록이 0건인 채(실행중 false·행 0)로 80분을 기다리다 실패함 → 5분 동안 시작도 안 하면 앱을 다시 열어 처음부터(최대 3번), 그래도 안 되면 바로 실패(원인 로그 남김) */
-  if (!st.running && !st.prog && st.rows === 0 && Date.now() - tRetry > 5 * 60 * 1000) {
-    openTries++;
-    if (openTries >= 5) { console.log('앱이 5번 다시 열어도 입찰후보를 시작하지 못함(물건 목록 0건) - 중단'); process.exit(1); }
-    console.log(`입찰후보가 5분 안에 시작되지 않아 앱을 다시 엽니다(${openTries}/5)`);
+  if (!st.running && !st.prog && st.rows === 0 && Date.now() - tRetry > (kakaoFail ? 90 * 1000 : 5 * 60 * 1000)) {   // 카카오 SDK 실패가 보이면 90초만 기다리고 다시 엽니다
+    openTries++; kakaoFail = false;
+    if (openTries >= (ONLY || QUICK ? 3 : 5)) { console.log(`앱이 ${openTries}번 다시 열어도 입찰후보를 시작하지 못함(물건 목록 0건) - 중단`); process.exit(1); }
+    console.log(`입찰후보가 제때 시작되지 않아 앱을 다시 엽니다(${openTries}/${ONLY || QUICK ? 3 : 5})`);
     try { const ping = await page.evaluate(async () => { try { const r = await fetch('/api/auction?kind=auctions&limit=1'); return r.status + ' ' + (await r.text()).length + '바이트'; } catch (e) { return String(e).slice(0, 80); } }); console.log('물건 목록 응답:', ping); } catch (e) {}
     await page.goto(SITE + (SITE.includes('?') ? '&' : '?') + 'r=' + Date.now(), { waitUntil: 'load' });
     await page.waitForTimeout(10000);
