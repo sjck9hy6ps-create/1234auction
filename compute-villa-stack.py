@@ -547,6 +547,16 @@ def eval_app(df, D, pt, mq, featurize):
         if len(S) >= 50: out["차이 " + nm] = {c: st(S, c) for c in ("app", "stack", "guard")}
     # 하위 분위 포함률(실제가가 하위값 이상인 비율): 종합 모델 q25/q10
     out["종합 하위값 포함률%"] = {"q25(목표75)": round(float((X["actual"] >= X["q25"]).mean()) * 100, 1), "q10(목표90)": round(float((X["actual"] >= X["q10"]).mean()) * 100, 1)}
+    if os.environ.get("HI_ONLY") == "1":   # 2026-12-15 상한(hi) 점검: 앱이 쓰는 상한(종합값÷(1+표 r0))과 실제가 비교 - 저장 없음
+        TBL = {"건물5+": -18.4, "건물1~2+동": -22.9, "건물1~2": -17.6, "동5+": -25.9, "동1~4": -28.6, "시군구": -44.7}
+        X = X[X["floor"] > 0]; X["ratio"] = X["actual"] / X["stack"]; rows = {}
+        for l, S in list(X.groupby("lvl")) + [("전체", X)]:
+            if len(S) < 100: continue
+            hi_tbl = (1 / (1 + TBL[l] / 100)) if l in TBL else None
+            q = {k: round(float(S["ratio"].quantile(v)), 3) for k, v in (("p50", .5), ("p75", .75), ("p90", .9), ("p95", .95))}
+            rows[l] = {"n": int(len(S)), "실제÷종합 분위": q, "앱 상한 배율": None if hi_tbl is None else round(hi_tbl, 3),
+                       "앱 상한 아래 비율%": None if hi_tbl is None else round(float((S["ratio"] <= hi_tbl).mean()) * 100, 1), "하한 이상 비율%": round(float((S["actual"] >= S["q10"]).mean()) * 100, 1)}
+        print(json.dumps(rows, ensure_ascii=False, indent=1)); return
     txt = json.dumps(out, ensure_ascii=False, indent=1); print(txt)
     now = datetime.now(timezone.utc).isoformat()
     cyc.upsert_rows([{"id": "signal|__villa_bt_appeval__", "payload": cyc.clean_json(dict(out, generatedAt=now)), "fetched_at": now}]); print("서버 저장: appeval")
