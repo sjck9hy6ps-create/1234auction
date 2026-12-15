@@ -1,0 +1,38 @@
+# 빌라 낙찰가 종합 보정 모델 새로 만들기·시험(2026-12-15): 저장소·앱·서버 저장값을 바꾸지 않음(읽기 전용). 후보 파일과 보고서만 산출물로 남김.
+# 로그·산출물에는 합계·분위수만(사건번호·주소 없음). 교체(apply)는 보고서를 보고 승인한 뒤 별도로.
+name: Fit villa adj
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/triggers/fit-villa-adj.txt']
+permissions:
+  contents: read
+jobs:
+  fit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy requests scipy scikit-learn==1.6.1
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          COLLECT_PROXY_SECRET: ${{ secrets.COLLECT_PROXY_SECRET }}
+          SITE_URL: https://1234auction.vercel.app
+          PYTHONUNBUFFERED: '1'
+          FIT_ADJ: '1'
+          NEW_INPUTS: '1'
+          CASE_CUTOFF: '20251201'
+        run: python compute-villa-stack.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: villa-adj-report
+          path: |
+            villa-adj-report.json
+            villa-wb-adj.candidate.json
+          if-no-files-found: ignore
+          retention-days: 14

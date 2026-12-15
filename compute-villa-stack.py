@@ -359,7 +359,7 @@ def main():
 
     # ── 학습: 2023~ 거래 표본 ──
     FLOWTEST = os.environ.get("FLOWTEST") == "1"
-    EVAL = os.environ.get("EVAL_APP") == "1"; EVALW = os.environ.get("EVAL_WINBID") == "1"; FITW = os.environ.get("FIT_WINBID") == "1"
+    EVAL = os.environ.get("EVAL_APP") == "1"; EVALW = os.environ.get("EVAL_WINBID") == "1"; FITW = os.environ.get("FIT_WINBID") == "1" or os.environ.get("FIT_ADJ") == "1"
     CASE_CUT = int(os.environ.get("CASE_CUTOFF", "20260601")); CASE_END = int(os.environ.get("CASE_END", "99999999"))   # 2026-11-13: 채점 구간을 옮겨 가며(롤링) 더 많은 낙찰 사례로 검증
     cutoff = 20260101 if EVAL else (CASE_CUT if (EVALW or FITW) else None)
     if FLOWTEST: cutoff = int((pd.Timestamp.now(tz="Asia/Seoul").tz_localize(None) - pd.Timedelta(days=366)).strftime("%Y%m%d"))
@@ -719,6 +719,10 @@ def eval_winbid(df, pt, featurize, pt_all=None, mq=None, newin=None):
             F_["age"] = 2026 - pd.to_numeric(Dr["by"], errors="coerce"); F_["lest"] = np.log(est); F_["month"] = (Dr["sale"] // 100) % 100
             F_["reg"] = Dr["region"].astype("category").cat.codes.astype(float); F_["lvl"] = Dr["lvl"].astype("category").cat.codes.astype(float)
             rt.run("빌라 " + nm, Dr, yy, F_, lambda idx, XXr=XXr, yy=yy: fit_additive(XXr.iloc[idx], yy[idx], FAC), lambda m, idx, XXr=XXr: predict_additive(m, XXr.iloc[idx], FAC), groups, f3, min_tr=300, min_cal=100, min_te=20, start=20260701)
+        return
+    if os.environ.get("FIT_ADJ") == "1":   # 2026-12-15 종합 보정 모델 새로 만들기·시험(저장 없음, 후보 파일·보고서만)
+        _sp = importlib.util.spec_from_file_location("villa_adj", os.path.join(HERE, "villa_adj.py")); va = importlib.util.module_from_spec(_sp); _sp.loader.exec_module(va)
+        va.run(D, F, T, Xs, mq, CU, CAL, FAC, fit_additive, predict_additive, PB_EDGES, PB_LABELS, apply_flag=os.environ.get("ADJ_APPLY") == "1")
         return
     act = D["actual"].values
     mA = fit_additive(Xb[tr], np.log(act[tr] / D["base"].values[tr]), FAC)
