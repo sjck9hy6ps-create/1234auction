@@ -5405,7 +5405,7 @@ async function villaRestoreCalc() {
         if (!sd) sd = await villaFetchServerCalc();   // 2026-11-10: 앱을 켠 직후 미리 받아 두는 시도가 아파트 묶음 66개와 겹쳐 시간 초과로 실패(null)해도 다시 시도하지 않아 빌라 2,300여 건을 전부 다시 계산했음 - 탭을 여는 시점에 한 번 더 받음
         /* 2026-12-06(원인 규명: 빌라 탭에서 입찰 가까운 195건을 앱이 다시 계산): 이 기기에 저장해 둔 스냅샷의 시각(at)은 저장한 때라 항상 서버 계산 시각보다 새롭다고 취급돼, 서버가 새벽에 계산한 값이 한 번도 덮어쓰지 못하고
            앱이 자기 기기에서 계산한 값(위치 확인된 거래만 세어 반경 500m 6개월 거래가 서버 62건 vs 앱 17건처럼 적게 나옴)이 계속 남았음 → 서버 저장분이 있으면 항상 서버 값을 씀 */
-        if (sd) { window.__villaSrvOk = true; sd.srv = true; villaApplyCalc(sd, true); villaSaveCalcSoon(); }
+        if (sd) { window.__villaSrvOk = true; window.__villaCalcAt = sd.at || null; sd.srv = true; villaApplyCalc(sd, true); villaSaveCalcSoon(); }
         else if (d && d.at && !fresh) { if (d.srv) window.__villaSrvOk = true; villaApplyCalc(d); window.__srvStale = window.__srvStale || d.at; } // 서버 응답이 없고 이 기기 저장본이 오래됐어도 지난 계산을 보여 줌(2026-12-12)
     } catch (e) {}
     try { villaFlushHsPend(); } catch (e) {}
@@ -23541,6 +23541,7 @@ function srvBoardParts() {
         try {
             var meta = await withTimeout(bdFetch('/api/data-coverage?mode=boardCacheMeta').then(function(r) { return r.json(); }), 6000);
             if (!meta || !meta.n || !meta.at) throw new Error('저장 계산 안내를 못 받음');
+            window.__aptCalcAt = meta.at;   // 2026-12-15: 예측 기록(predSnap.cv)에 어느 주간 계산의 값인지 남기기 위해
             if (Date.now() - meta.at > BOARD_SRV_MAX_AGE) window.__srvStale = meta.at; // 이번 주 계산이 없으면 지난 계산을 그대로 보여 주고 날짜를 알림
             // 2026-10-21(사용자: 입찰후보 저장 계산 불러오기가 김) - 서버가 임장 후보를 앞쪽 묶음에 모아 둠(goChunks): 후보 묶음을 먼저 받아 화면을 채우고, 나머지는 8개씩 뒤에서 받음
             var N = meta.n, F = Math.min(N, Math.max(1, meta.goChunks || N));
@@ -33623,6 +33624,13 @@ function openWeeklyReport(week) {
 }
 // 입찰 직전 물건의 예측을 물건 기록에 저장(predSnap) - 결과가 올라오면 주간 리포트가 "내 추천가로 이겼나"를 비교. 3일마다·최저가가 바뀌면 갱신
 var predSnapSaving = false;
+/* 2026-12-15(점검: 예측 기록에 날짜만 있어 어느 주간 계산·모델의 값인지 구분 못 함): 계산 시각(at)·계산 버전(ver)·빌라 종합 시세/낙찰가 모델 생성 시각(st·wm)을 같이 남김. 값 계산에는 쓰지 않음 */
+function predCalcStamp(type) {
+    try {
+        var v = type === 'villa';
+        return { at: (v ? window.__villaCalcAt : window.__aptCalcAt) || null, ver: BOARD_CALC_VER, st: v ? ((villaStack && villaStack.generatedAt) || null) : null, wm: v ? ((villaWinModel && villaWinModel.generatedAt) || null) : ((winbidModel && winbidModel.generatedAt) || null) };
+    } catch (e) { return null; }
+}
 async function savePredSnapshots() {
     if (predSnapSaving) return;
     predSnapSaving = true;
@@ -33632,9 +33640,9 @@ async function savePredSnapshots() {
             // 빌라(수도권)는 r.winbid가 아니라 빌라 평가(_vev.wb)에 예상 낙찰가가 있음 - 예전엔 !r.winbid로 항상 건너뛰어 빌라 예측이 한 건도 안 쌓였음(2026-11-07 발견)
             var vwb = r.type === 'villa' && r._vev && r._vev.wb && r._vev.ve ? r._vev.wb : null, wbx = r.type === 'villa' ? vwb : r.winbid;
             if ((r.type !== 'apt' && !(r.type === 'villa' && r.metro)) || r.pending || r.skippedPast || !r.a || !wbx || !r.dday || r.dday.diffDays < 0 || r.dday.diffDays > 21) return;
-            var sn = r.a.predSnap, age = sn && sn.at ? (Date.now() - new Date(sn.at + 'T00:00:00').getTime()) / 86400000 : 99;
-            if (sn && age < 3 && sn.minBid === r.minBid && sn.go !== undefined && (r.type !== 'villa' || sn.vv === 2) && r.dday.diffDays > 1) return;   // 입찰 하루 전·당일은 매일 다시 저장(2026-11-18, 사용자: 입찰 전날 값을 성적표 기준으로)
-            var snapNew = { at: today, minBid: r.minBid, fails: r.fails, sale: Math.round(r.sale), recBid: r.recBid ? Math.round(r.recBid) : null, aggr: r.recAggr ? Math.round(r.recAggr) : null,
+            var sn = r.a.predSnap, age = sn && sn.at ? (Date.now() - new Date(sn.at + 'T00:00:00').getTime()) / 86400000 : 99, stamp = predCalcStamp(r.type);
+            if (sn && age < 3 && sn.minBid === r.minBid && sn.go !== undefined && (r.type !== 'villa' || sn.vv === 2) && r.dday.diffDays > 1 && sn.cv && stamp && sn.cv.at === stamp.at && sn.cv.ver === stamp.ver) return;   // 계산이 새로 바뀌었거나 계산 시각 기록이 없으면 다시 저장   // 입찰 하루 전·당일은 매일 다시 저장(2026-11-18, 사용자: 입찰 전날 값을 성적표 기준으로)
+            var snapNew = { at: today, cv: stamp, minBid: r.minBid, fails: r.fails, sale: Math.round(r.sale), recBid: r.recBid ? Math.round(r.recBid) : null, aggr: r.recAggr ? Math.round(r.recAggr) : null,
                 win: Math.round(wbx.price), rg: (r.type === 'apt' ? (function() { var g = winbidRangeFor(r.winbid, r); return g ? [g.p25, g.p75] : null; })() : null), prob: r.type === 'villa' ? (r.recBid ? (function() { var pv = villaProbAt(wbx, r.recBid); return pv != null ? Math.round(pv * 100) / 100 : null; })() : null) : (function() { var pr = r.winbid.probRecRaw != null ? r.winbid.probRecRaw : r.winbid.probRec; return pr != null ? Math.round(pr * 100) / 100 : null; })(), probC: r.type === 'villa' ? null : (r.winbid.probRec != null && r.winbid.probCal2 ? Math.round(r.winbid.probRec * 100) / 100 : null), own: r.own, type: r.type,   // 2026-11-14 probC = 보정된 낙찰 가능성(prob는 보정 학습용 원래 값 그대로)
                 go: !!(r.visit && r.visit.go), net: (function() { var c0 = canonCost(r); return c0 ? c0.net : (r.type === 'villa' ? (r._vev && r._vev.pn && r._vev.pn.ev ? Math.round(r._vev.pn.ev.net) : null) : (r.pick && r.pick.ev ? Math.round(r.pick.ev.net) : null)); })(), nv: r.noVisit ? r.noVisit.lvl : null, why: r.visit && r.visit.go ? '' : String((r.visit && r.visit.why) || '').slice(0, 60),
                 safe: !!(r.visit && r.visit.safe), watch: !!(r.visit && r.visit.watch), reg: r.regionCls || null, thr: r.type === 'apt' ? candNetMinOf(r) : null,   // 2026-11-24 새 후보 기준 추적용: 예상 낙찰가(pb)·+5%(pb5)에 입찰할 때 순이익(np·np5) - 리포트가 실제 낙찰가에서의 순이익을 이어서 계산
