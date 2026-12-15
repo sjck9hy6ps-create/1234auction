@@ -58,7 +58,9 @@ def export_trees(model):
     trees = []
     for it in model._predictors:
         nd = it[0].nodes
-        trees.append([[int(n["feature_idx"]), float(n["num_threshold"]), int(n["left"]), int(n["right"]), int(n["missing_go_to_left"]), int(n["is_leaf"]), float(n["value"])] for n in nd])
+        # 기준값이 무한대(그 분기 위쪽에 값이 없음)이거나 잎이면 JSON 에 못 쓰므로 같은 뜻의 큰 값/0 으로 바꿈(v <= 1e30 은 항상 참)
+        fix = lambda n: 0.0 if int(n["is_leaf"]) else (1e30 if float(n["num_threshold"]) > 1e30 else (-1e30 if float(n["num_threshold"]) < -1e30 else float(n["num_threshold"])))
+        trees.append([[int(n["feature_idx"]), fix(n), int(n["left"]), int(n["right"]), int(n["missing_go_to_left"]), int(n["is_leaf"]), float(n["value"])] for n in nd])
     return {"feat": FEATS, "base": float(np.asarray(model._baseline_prediction).ravel()[0]), "trees": trees}
 
 
@@ -190,8 +192,9 @@ def validate(J, X, sk_pred):
     s = json.dumps(J, ensure_ascii=False, separators=(",", ":"))
     if len(s.encode("utf-8")) > MAX_BYTES: msg.append(f"파일이 너무 큼({len(s)})")
     if J["n"] < MIN_CASES: msg.append("학습 사례 부족")
-    nums = [J["base"]] + [v for t in J["trees"] for n in t for v in (n[1], n[6]) if not n[5] or True]
-    if not all(math.isfinite(v) for v in nums if v == v): msg.append("유한하지 않은 값")
+    nums = [J["base"]] + [v for t in J["trees"] for n in t for v in (n[1], n[6])]
+    nbad = sum(1 for v in nums if not math.isfinite(v))
+    if nbad: msg.append(f"유한하지 않은 값 {nbad}개")
     mine = apply_trees(J, X)
     if float(np.max(np.abs(mine - sk_pred))) > 1e-6: msg.append(f"파이썬 흉내와 sklearn 예측이 달라요(최대 {float(np.max(np.abs(mine - sk_pred))):.2e}) - sklearn 버전 확인")
     lo, hi = J["clip"]
