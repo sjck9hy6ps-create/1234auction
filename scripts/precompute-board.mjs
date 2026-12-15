@@ -5,6 +5,7 @@
 import { chromium } from 'playwright';
 import { createClient } from '@supabase/supabase-js';
 import ws from 'ws';
+import fs from 'node:fs';
 
 const FAILS = [];   // 일부 저장·계산 실패를 모아 실행을 실패로 끝냄(2026-12-06: 예전에는 기록만 하고 성공 처리)
 process.on('exit', () => { if (FAILS.length) { console.log('::error::일부 실패: ' + [...new Set(FAILS)].join(' / ')); process.exitCode = 1; } });
@@ -33,7 +34,14 @@ if (QUICK) await page.addInitScript(() => { window.__quickCalc = true; });   // 
   const ar = await fetch(`${SITE}/api/auction?kind=myAssets`, { headers: process.env.WRITE_KEY ? { 'x-write-key': process.env.WRITE_KEY } : {} });
   if (ar.status === 401) { console.log('❌ 내 자산을 읽을 수 없어요(저장 열쇠 없음/틀림) - 잘못된 값이 저장되지 않게 사전 계산을 멈춥니다'); process.exit(1); }
 }
-{ // 🛡 2026-12-16 카카오 연결 사전 점검: 지도 SDK(dapi.kakao.com)가 이 실행 환경에서 안 열리면 앱이 시작하지 못해 27분을 기다리다 실패한 적이 있음. 열릴 때까지 20초 간격으로 확인(한 사건 계산·빠른 계산은 3분, 주간 전체는 10분까지)
+const useStub = !!ONLY;   // 2026-12-16(사용자): 개별 ⚡ 이 사건만 지금 계산은 가짜 카카오 SDK로(카카오 서버 연결 없이), 주 1회 전체 계산·전체 ⚡는 진짜 SDK
+if (useStub) {
+  const STUB = fs.readFileSync(new URL('./kakao-stub.js', import.meta.url), 'utf8');
+  await page.route(/dapi\.kakao\.com\/v2\/maps\/sdk\.js/, (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: STUB }));
+  await page.route(/dapi\.kakao\.com\/v2\/local/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"documents":[]}' }));
+  console.log('가짜 카카오 SDK 사용(한 사건 계산) - 카카오 서버에 연결하지 않음');
+}
+if (!useStub) { // 🛡 2026-12-16 카카오 연결 사전 점검: 지도 SDK(dapi.kakao.com)가 이 실행 환경에서 안 열리면 앱이 시작하지 못해 27분을 기다리다 실패한 적이 있음. 열릴 때까지 20초 간격으로 확인(한 사건 계산·빠른 계산은 3분, 주간 전체는 10분까지)
   const maxWait = (ONLY || QUICK ? 3 : 10) * 60 * 1000, t0k = Date.now(); let okK = false, nk = 0;
   for (;;) {
     nk++;
@@ -55,6 +63,7 @@ let kakaoFail = false;   // 2026-12-16: 카카오 지도 SDK가 시간 초과로
 page.on('requestfailed', (q) => { if (/dapi\.kakao\.com/.test(q.url())) kakaoFail = true; console.log('요청 실패:', q.url().split('?')[0].slice(0, 120), q.failure() && q.failure().errorText); });
 await page.goto(SITE, { waitUntil: 'load' });
 await page.waitForTimeout(10000);
+{ const stubbed = await page.evaluate(() => !!window.__kakaoStub); console.log(`카카오 SDK: ${stubbed ? '가짜(한 사건 계산)' : '진짜'}`); if (stubbed !== useStub) { console.error('❌ 카카오 SDK 종류가 기대와 달라 중단(주간 전체 계산은 진짜 SDK만 써야 함)'); await browser.close(); process.exit(1); } }
 await page.evaluate(() => { try { const rp = document.getElementById('remind-panel'); if (rp) rp.style.display = 'none'; } catch (e) {} try { document.getElementById('bid-board').style.display = 'flex'; } catch (e) {} (window.__quickCalc ? refreshBidBoard() : forceRefreshBidBoard()); });
 const t0 = Date.now();
 let last = '', tRetry = Date.now(), openTries = 0;
