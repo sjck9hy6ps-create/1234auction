@@ -62,7 +62,7 @@ page.on('console', (m) => { if (m.type() === 'error') console.log('화면 오류
 let kakaoFail = false;   // 2026-12-16: 카카오 지도 SDK가 시간 초과로 안 받아지면 앱이 입찰후보를 시작하지 못함 → 5분 기다리지 않고 빨리 다시 시도/중단하려고 표시
 page.on('requestfailed', (q) => { if (/dapi\.kakao\.com/.test(q.url())) kakaoFail = true; console.log('요청 실패:', q.url().split('?')[0].slice(0, 120), q.failure() && q.failure().errorText); });
 await page.goto(SITE, { waitUntil: 'load' });
-await page.waitForTimeout(ONLY ? 4000 : 10000);   // 한 사건 계산은 짧게 확인(2026-12-16 속도)
+if (ONLY) { await page.waitForFunction(() => typeof auctionList !== 'undefined' && auctionList.length > 1000 && typeof initMap === 'function' && !!window.map, null, { timeout: 60000 }).catch(() => {}); await page.waitForTimeout(2000); } else await page.waitForTimeout(10000);   // 한 사건 계산은 물건 목록이 도착하면 바로 시작(고정 10초 대신. 2026-12-16 속도)
 { const stubbed = await page.evaluate(() => !!window.__kakaoStub); console.log(`카카오 SDK: ${stubbed ? '가짜(한 사건 계산)' : '진짜'}`); if (stubbed !== useStub) { console.error('❌ 카카오 SDK 종류가 기대와 달라 중단(주간 전체 계산은 진짜 SDK만 써야 함)'); await browser.close(); process.exit(1); } }
 await page.evaluate(() => { try { const rp = document.getElementById('remind-panel'); if (rp) rp.style.display = 'none'; } catch (e) {} try { document.getElementById('bid-board').style.display = 'flex'; } catch (e) {} (window.__quickCalc ? refreshBidBoard() : forceRefreshBidBoard()); });
 const t0 = Date.now();
