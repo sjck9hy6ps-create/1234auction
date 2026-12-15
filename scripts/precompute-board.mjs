@@ -12,7 +12,7 @@ process.on('exit', () => { if (FAILS.length) { console.log('::error::일부 실�
 const SITE = process.env.SITE_URL || 'https://1234auction.vercel.app';
 const supabase = createClient(process.env.SUPABASE_URL?.trim(), process.env.SUPABASE_SERVICE_ROLE_KEY?.trim(), { auth: { persistSession: false }, realtime: { transport: ws } });
 
-const browser = await chromium.launch();
+const browser = await chromium.launch(process.env.USE_SYSTEM_CHROME === '1' ? { channel: 'chrome' } : {});   // 2026-12-16: 한 사건 계산은 실행 환경에 깔린 크롬을 써서 브라우저 설치(45초)를 건너뜀
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, timezoneId: 'Asia/Seoul', locale: 'ko-KR' }); // 한국 시각 기준(입찰일 지남 여부·남은 일수가 사용자 화면과 같게, 2026-10-15)
 // 빌라 월세 시세는 매주 새 신고로 다시 계산(2026-10-11) - 단, 서버에 저장된 빌라 계산이 5일 안이면 다시 계산하지 않음(2026-10-18: 월세 강제 재계산이 빌라 단계 15분 이상의 대부분이었고, 아파트 규칙만 바뀐 재실행에서도 매번 돌았음). RC_FORCE=1이면 항상 강제
 const ONLY = String(process.env.ONLY || '').trim();   // ⚡ 이 사건만 지금 계산(2026-12-15): 한 사건의 값만 같은 빠른 계산 경로로 다시 계산하고 그 사건 한 줄만 저장본에 바꿔 끼움(나머지 저장본·순위·그래프는 그대로)
@@ -62,13 +62,13 @@ page.on('console', (m) => { if (m.type() === 'error') console.log('화면 오류
 let kakaoFail = false;   // 2026-12-16: 카카오 지도 SDK가 시간 초과로 안 받아지면 앱이 입찰후보를 시작하지 못함 → 5분 기다리지 않고 빨리 다시 시도/중단하려고 표시
 page.on('requestfailed', (q) => { if (/dapi\.kakao\.com/.test(q.url())) kakaoFail = true; console.log('요청 실패:', q.url().split('?')[0].slice(0, 120), q.failure() && q.failure().errorText); });
 await page.goto(SITE, { waitUntil: 'load' });
-await page.waitForTimeout(10000);
+await page.waitForTimeout(ONLY ? 4000 : 10000);   // 한 사건 계산은 짧게 확인(2026-12-16 속도)
 { const stubbed = await page.evaluate(() => !!window.__kakaoStub); console.log(`카카오 SDK: ${stubbed ? '가짜(한 사건 계산)' : '진짜'}`); if (stubbed !== useStub) { console.error('❌ 카카오 SDK 종류가 기대와 달라 중단(주간 전체 계산은 진짜 SDK만 써야 함)'); await browser.close(); process.exit(1); } }
 await page.evaluate(() => { try { const rp = document.getElementById('remind-panel'); if (rp) rp.style.display = 'none'; } catch (e) {} try { document.getElementById('bid-board').style.display = 'flex'; } catch (e) {} (window.__quickCalc ? refreshBidBoard() : forceRefreshBidBoard()); });
 const t0 = Date.now();
 let last = '', tRetry = Date.now(), openTries = 0;
 for (;;) {
-  await page.waitForTimeout(15000);
+  await page.waitForTimeout(ONLY ? 3000 : 15000);   // 한 사건 계산은 3초 간격으로 확인
   const st = await page.evaluate(() => ({ prog: (document.getElementById('bb-progress') || {}).innerText || '', running: !!window.bidBoardRunning, rows: bidBoardRows.length, pending: bidBoardRows.filter((r) => r.pending).length }));
   const line = `${Math.round((Date.now() - t0) / 1000)}s · ${st.prog || '(진행 표시 없음)'} · 행 ${st.rows} · 대기 ${st.pending} · 실행중 ${st.running}`;
   if (line !== last) console.log(line);
@@ -201,7 +201,8 @@ if (ONLY) {   // ── 한 사건만 저장하고 끝(나머지 저장본은 �
       if (!(villa.ev && villa.ev[ONLY])) { console.error('❌ 빌라 판정 결과가 없어 저장하지 않음 - 직전 결과 유지'); process.exit(1); }
       const meta = await readRow('board|villa|meta'); const n = meta && meta.n; if (!n) { console.error('❌ 빌라 저장본이 없어 저장하지 않음'); process.exit(1); }
       let at = -1, part = null;
-      for (let i = 0; i < n; i++) { const pl = await readRow(`board|villa|${i}`); if (pl && pl.ve && pl.ve[ONLY] !== undefined) { at = i; part = pl; break; } if (i === n - 1) { at = i; part = pl || { ve: {}, liq: {}, hs: {}, ev: {}, rc: {} }; } }
+      const vparts = []; for (let i0 = 0; i0 < n; i0 += 8) vparts.push(...await Promise.all(Array.from({ length: Math.min(8, n - i0) }, (_, k) => readRow(`board|villa|${i0 + k}`))));   // 2026-12-16: 묶음을 8개씩 동시에 읽음(한 개씩 읽던 것)
+      for (let i = 0; i < n; i++) { const pl = vparts[i]; if (pl && pl.ve && pl.ve[ONLY] !== undefined) { at = i; part = pl; break; } if (i === n - 1) { at = i; part = pl || { ve: {}, liq: {}, hs: {}, ev: {}, rc: {} }; } }
       for (const k of ['ve', 'liq', 'hs', 'ev', 'rc']) { part[k] = part[k] || {}; if (villa[k] && villa[k][ONLY] !== undefined) part[k][ONLY] = villa[k][ONLY]; else delete part[k][ONLY]; }
       await writeRow(`board|villa|${at}`, part);
       await writeRow('board|villa|meta', { ...meta, at: Date.now(), count: (meta.count || 0) + (at === n - 1 && !(part.ve && part.ve[ONLY]) ? 1 : 0) });
@@ -212,7 +213,8 @@ if (ONLY) {   // ── 한 사건만 저장하고 끝(나머지 저장본은 �
       if (repMap[ONLY]) ent.row._repSc = repMap[ONLY];
       const meta = await readRow('board|cache|meta'); const n = meta && meta.n; if (!n) { console.error('❌ 아파트 저장본이 없어 저장하지 않음'); process.exit(1); }
       let at = -1, pl = null, isNew = false;
-      for (let i = 0; i < n; i++) { const x = await readRow(`board|cache|${i}`); if (x && x.items && x.items[ONLY]) { at = i; pl = x; break; } if (i === n - 1) { at = i; pl = x || { items: {} }; isNew = true; } }
+      const aparts = []; for (let i0 = 0; i0 < n; i0 += 8) aparts.push(...await Promise.all(Array.from({ length: Math.min(8, n - i0) }, (_, k) => readRow(`board|cache|${i0 + k}`))));   // 2026-12-16: 8개씩 동시에 읽음
+      for (let i = 0; i < n; i++) { const x = aparts[i]; if (x && x.items && x.items[ONLY]) { at = i; pl = x; break; } if (i === n - 1) { at = i; pl = x || { items: {} }; isNew = true; } }
       const prevRow = pl.items[ONLY] && pl.items[ONLY].row;
       if (ent.row.verdict === 'nodata' && prevRow && prevRow.verdict !== 'nodata') { console.error('❌ 계산 결과가 "자료 없음"으로 나와(직전엔 값이 있었음) 저장하지 않음 - 직전 결과 유지'); process.exit(1); }
       pl.items[ONLY] = { ...ent, srv: true };
@@ -220,8 +222,8 @@ if (ONLY) {   // ── 한 사건만 저장하고 끝(나머지 저장본은 �
       await writeRow('board|cache|meta', { ...meta, at: Date.now(), count: (meta.count || 0) + (isNew ? 1 : 0) });
       console.log(`✅ 아파트 한 사건 저장: 묶음 ${at} (예상매도가 ${Math.round(ent.row.sale || 0)} · 추천가 ${ent.row.recBid || '-'})`);
     }
-    // 서버 캐시 새로 데우기(앱이 쓰는 주소 v=저장 시각이 바뀌므로 첫 사용자가 느리지 않게)
-    try {
+    // 서버 캐시 새로 데우기(앱이 쓰는 주소 v=저장 시각이 바뀌므로 첫 사용자가 느리지 않게) - 한 사건 계산은 건너뜀(앱은 정적 파일을 먼저 읽고, 서버 주소는 예비 경로라서. 2026-12-16 속도)
+    if (false) try {
       const m2 = await readRow(onlyType === 'villa' ? 'board|villa|meta' : 'board|cache|meta'); let okN = 0;
       for (let i = 0; i < m2.n; i += 8) await Promise.all(Array.from({ length: Math.min(8, m2.n - i) }, (_, k) => fetch(`${SITE}/api/data-coverage?mode=boardCacheChunk${onlyType === 'villa' ? '&kind=villa' : ''}&i=${i + k}&v=${m2.at}`).then((r) => { if (r.ok) okN++; return r.arrayBuffer(); }).catch(() => {})));
       console.log(`캐시 데우기 ${okN}/${m2.n}`);
