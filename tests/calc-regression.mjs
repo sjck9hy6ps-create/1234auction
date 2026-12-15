@@ -190,6 +190,8 @@ const results = await page.evaluate(async () => {
     ok('대장 먼저: 아파트 총괄표제부의 승강기 0은 모름', subjElvCnt(Object.assign({ propType: 'apt', elevatorCnt: 2 }, T({ rideElvtCnt: 0, grndFlrCnt: 20 }))) === 2);
     ok('대장 먼저: 내 건물 지상층수', villaSubjTall({ floor: 3, a: T() }) === true && villaSubjTall({ floor: 3, a: Object.assign({ dong: '시험동', bunji: '1' }, T({ grndFlrCnt: 5 })) }) === false);
     ok('대장 먼저: 비교 건물 층수', villaBldTall({ buildingInfo: { title: { grndFlrCnt: 5 } }, trades: [{ floor: 6 }] }) === false && villaBldTall({ trades: [{ floor: 6 }] }) === true);
+    { const mp = villaMarginPlan({ a: Object.assign({ id: 'regtest', floor: 5, pyung: 20 }, T()), floor: 5, pyung: 20, minBid: 20000 }, { est: 40000, lvl: '동5+', disp: null }, undefined);
+      ok('대장 먼저: 필요 마진 계산이 대장(연식·승강기)을 읽음', !!mp && mp.age === new Date().getFullYear() - 2015 && mp.elv === 1, mp && [mp.age, mp.elv]); }
     ok('연식·승강기를 저장값에서 직접 읽지 않음', ![villaSaleEst, villaRecentPick, villaSubjTall].some((fn) => /a\.(buildYear|estBuildYear|elevatorCnt)\b/.test(String(fn))));
   }
   ledger.items = []; myAssets.items = [];
