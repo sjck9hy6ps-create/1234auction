@@ -38,6 +38,15 @@ def _q10(F, cols, mq, calib, pb_edges, pb_labels):
     return (Fx["base"] * np.exp(lg)).values
 
 
+def fails_from_ratio_np(minb, appr):
+    """앱 villaFailsFromRatio 와 같음(감정가 비율 구간) - 지금 앱 보정 모델의 입력 재현용(판단 기준으로는 쓰지 않음)"""
+    if not appr or not minb or appr <= 0 or appr != appr: return None
+    r = minb / appr
+    for k, lim in enumerate((0.9, 0.72, 0.58, 0.47, 0.38, 0.31, 0.25)):
+        if r >= lim: return k
+    return 6
+
+
 def feature_table(D, pred, l10):
     X = pd.DataFrame(index=D.index)
     X["fails"] = pd.to_numeric(D["fails"], errors="coerce").fillna(-1).clip(upper=4).astype(float)   # 앱 villaFailsKey 와 같은 정의(법원 저감 단계, 4회 이상은 4)
@@ -122,11 +131,21 @@ def run(D, F, T, Xs, mq, CU, CAL, FAC, fit_additive, predict_additive, pb_edges,
         mod = HistGradientBoostingRegressor(loss="absolute_error", random_state=1, **params).fit(Xf[trm], r[trm])
         return pred, Xf, mod
 
+    OLD = None
+    try:
+        OLD = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "public", "villa-wb-adj.json"), encoding="utf-8"))
+        ratio_fl = np.array([-1 if (f is None) else min(int(f), 4) for f in (fails_from_ratio_np(m_, a_) for m_, a_ in zip(minb, D["appr"].values))], dtype=float)
+    except Exception as e:
+        rep["notes"].append(f"지금 앱 보정 모델을 못 불러와 직접 비교 생략: {e}")
+    def old_adj(pred):
+        Xo = feature_table(D, pred, l10); Xo["fails"] = ratio_fl                                  # 지금 앱이 쓰는 입력(유찰은 감정가 비율 구간, 지역 자동 보정 제외)
+        return apply_trees(OLD, np.clip(Xo.values, -1e30, 1e30))
     results = {}
-    for W in (3, 6, 9, 12):
-        cut = int((today - pd.DateOffset(months=W)).strftime("%Y%m%d"))
+    POST = int(os.environ.get("ADJ_POST_CUT", "20261128"))   # 지금 앱 보정 모델이 학습에 못 본 구간(그 모델 학습 마지막 사례일 다음날부터)
+    for W in (3, 6, 9, 12, "후속"):
+        cut = POST if W == "후속" else int((today - pd.DateOffset(months=W)).strftime("%Y%m%d"))
         trm, te = split(cut)
-        if te.sum() < 150 or trm.sum() < 1500: rep["windows"][W] = {"건너뜀": f"학습 {int(trm.sum())} / 시험 {int(te.sum())}"}; continue
+        if te.sum() < (60 if W == "후속" else 150) or trm.sum() < 1500: rep["windows"][W] = {"건너뜀": f"학습 {int(trm.sum())} / 시험 {int(te.sum())}"}; continue
         out = {"학습": int(trm.sum()), "시험": int(te.sum()), "시험 시작": cut}
         pred0 = None; arms = {}
         for name, params in ARMS.items():
@@ -136,12 +155,17 @@ def run(D, F, T, Xs, mq, CU, CAL, FAC, fit_additive, predict_additive, pb_edges,
             out[name + " 학습구간 오차%"] = round(float(np.median(np.abs(arms[name]["e"][trm]))) * 100, 2)
         e_none = _err(stack, minb, pred0, act)
         out["보정 없음"] = _ev(e_none[te])
+        if OLD is not None:
+            e_old = _err(stack, minb, pred0 + old_adj(pred0), act); out["지금 앱 보정"] = _ev(e_old[te])
+            if W != "후속": out["지금 앱 보정"]["주의"] = "이 모델은 11-27까지의 사례로 학습돼 이 구간 대부분이 학습에 쓰인 사례(유리함)"
         for name in ARMS:
             e = arms[name]["e"]; out[name] = _ev(e[te])
             dlt, lo, hi = _boot_diff(e[te], e_none[te]); out[name]["오차 변화(%p)"] = {"점": round(dlt * 100, 2), "95%구간": [round(lo * 100, 2), round(hi * 100, 2)]}
+            if OLD is not None:
+                d3, l3, h3 = _boot_diff(e[te], e_old[te]); out[name]["지금 앱 보정 대비(%p)"] = {"점": round(d3 * 100, 2), "95%구간": [round(l3 * 100, 2), round(h3 * 100, 2)]}
             strata = {}
             for nm, mk in (("서울", D["sido"].values == 0), ("인천·경기", D["sido"].values > 0), ("유찰 0회", D["fails"].values == 0), ("유찰 1회+", D["fails"].values >= 1),
-                           ("건물 5건+", D["lvl"].astype(str).values == "건물5+"), ("건물 4건 이하", D["lvl"].astype(str).values != "건물5+")):
+                           ("건물 3건+", D["lvl"].astype(str).values == "건물3+"), ("건물 2건 이하", D["lvl"].astype(str).values != "건물3+")):
                 mm = te & mk
                 if mm.sum() >= 100:
                     d2, l2, h2 = _boot_diff(e[mm], e_none[mm]); strata[nm] = {"n": int(mm.sum()), "점": round(d2 * 100, 2), "95%구간": [round(l2 * 100, 2), round(h2 * 100, 2)]}
@@ -151,9 +175,15 @@ def run(D, F, T, Xs, mq, CU, CAL, FAC, fit_additive, predict_additive, pb_edges,
     passed = {}
     for name in ARMS:
         ok = True; why = []
-        for W in (3, 6, 9, 12):
+        for W in (3, 6, 9, 12, "후속"):
             o = results.get(W)
-            if not o: ok = False; why.append(f"{W}개월 구간 표본 부족"); continue
+            if not o:
+                if W != "후속": ok = False; why.append(f"{W}개월 구간 표본 부족")
+                continue
+            if W == "후속":
+                c = o[name].get("지금 앱 보정 대비(%p)")
+                if c and c["점"] >= 0: ok = False; why.append(f"지금 앱 보정이 못 본 구간에서 지금 모델보다 안 나아요({c})")
+                continue
             a = o[name]; dl = a["오차 변화(%p)"]
             if dl["점"] >= 0: ok = False; why.append(f"{W}개월 오차가 안 줄었어요({dl['점']:+.2f}%p)")
             if W == 12 and not dl["95%구간"][1] < 0: ok = False; why.append(f"12개월 95% 구간이 0을 걸쳐요({dl['95%구간']})")
