@@ -14,7 +14,8 @@ const supabase = createClient(process.env.SUPABASE_URL?.trim(), process.env.SUPA
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, timezoneId: 'Asia/Seoul', locale: 'ko-KR' }); // 한국 시각 기준(입찰일 지남 여부·남은 일수가 사용자 화면과 같게, 2026-10-15)
 // 빌라 월세 시세는 매주 새 신고로 다시 계산(2026-10-11) - 단, 서버에 저장된 빌라 계산이 5일 안이면 다시 계산하지 않음(2026-10-18: 월세 강제 재계산이 빌라 단계 15분 이상의 대부분이었고, 아파트 규칙만 바뀐 재실행에서도 매번 돌았음). RC_FORCE=1이면 항상 강제
-const QUICK = process.env.QUICK === '1';   // ⚡ 지금 계산: 바뀐 물건만(2026-12-13)
+const ONLY = String(process.env.ONLY || '').trim();   // ⚡ 이 사건만 지금 계산(2026-12-15): 한 사건의 값만 같은 빠른 계산 경로로 다시 계산하고 그 사건 한 줄만 저장본에 바꿔 끼움(나머지 저장본·순위·그래프는 그대로)
+const QUICK = process.env.QUICK === '1' || !!ONLY;   // ⚡ 지금 계산: 바뀐 물건만(2026-12-13)
 let rcForce = process.env.RC_FORCE === '1';
 if (!rcForce && !QUICK) {
   try {
@@ -26,6 +27,7 @@ if (!rcForce && !QUICK) {
 }
 if (process.env.WRITE_KEY) await page.addInitScript((k) => { try { localStorage.setItem('writeKey', k); } catch (e) {} }, process.env.WRITE_KEY);   // 2026-11-22: 강제 단계에서도 내 자산·장부를 읽고 저장하도록
 await page.addInitScript((f) => { window.__rcForce = f; window.__prefetchAhead = 10; window.__forceLiq = true; }, rcForce);
+if (ONLY) await page.addInitScript((id) => { window.__onlyId = id; }, ONLY);
 if (QUICK) await page.addInitScript(() => { window.__quickCalc = true; });   // 2026-12-02: 저장된 생활권(liq)에 좋은 집 점수(gd)가 없으면 사전 계산에선 새로 계산 // 지역 자료 미리 받기도 4곳 → 10곳(가상 브라우저는 화면이 없어 더 많이 받아도 됨)
 { // 🛡 2026-12-06: 내 자산을 못 읽으면(열쇠 없음·틀림) 주택 수·세금이 빠진 채로 계산해 저장하게 되므로 여기서 멈춤
   const ar = await fetch(`${SITE}/api/auction?kind=myAssets`, { headers: process.env.WRITE_KEY ? { 'x-write-key': process.env.WRITE_KEY } : {} });
@@ -93,6 +95,8 @@ let repMap = {};
     const start = performance.now(), map = {}; let n = 0, t = performance.now();
     for (const r of bidBoardRows) {
       if (r.type !== 'apt' || r.pending || r.skippedPast || !r.dday || r.dday.diffDays < 0) continue;
+      if (window.__onlyId) { if (String(r.a.id) !== window.__onlyId) continue; }   // ⚡ 이 사건만: 다른 사건은 건드리지 않음
+      else
       // ⚡ 지금 계산: 임장 후보·즐겨찾기만 다시 계산. 나머지는 값이 그대로면 저장본 유지, 바뀌었으면 옛 비교를 지움(카드와 다른 숫자가 보이지 않게 - 월요일 새벽에 채워짐)
       if (window.__quickCalc && !(r.visit && r.visit.go) && !r.a.fav) { try { if (r._repSc && r._repSc.sig !== repairSig(r)) { r._repSc = null; map[r.a.id] = null; } } catch (e) {} continue; }
       try { if (repairScenarios(r)) { n++; map[r.a.id] = r._repSc; } } catch (e) {}
@@ -122,6 +126,9 @@ const cache = await page.evaluate(async () => await listIdbOp('readonly', functi
 }
 // ── 빌라 탭 미리 계산(2026-10-10, 사용자: 빌라 입찰후보 창이 매번 느림 → 실사용 전에 웜업) ──
 let villa = null;
+const onlyType = ONLY ? await page.evaluate((id) => { const a = (typeof auctionList !== 'undefined' ? auctionList : []).find((x) => String(x.id) === id); return a ? a.propType : null; }, ONLY) : null;
+if (ONLY) { console.log(`한 사건만 계산: ${ONLY} (${onlyType || '목록에 없음'})`); if (!onlyType) { console.error('❌ 이 사건을 목록에서 찾지 못함 - 아무것도 저장하지 않음'); await browser.close(); process.exit(1); } }
+if (ONLY && onlyType !== 'villa') { /* 아파트 사건은 빌라 계산을 건너뜀 */ } else
 try {
   await page.evaluate(() => { setLiteVisit('villa'); setVillaVisit('all'); });
   // 2026-12-14(건축물대장 먼저): 판정 전에 내 건물 대장을 전부 읽고, 대장 덕에 연식·승강기가 새로 채워지는 물건은 저장된 계산을 버리고 다시 계산
@@ -159,6 +166,45 @@ try {
   console.log(`빌라 판정 계산 ${evDone}건`);
   villa = await page.evaluate(() => villaCalcSnapshot());
 } catch (e) { FAILS.push('빌라 미리 계산 실패:'); console.log('빌라 미리 계산 실패:', String(e).slice(0, 200)); }
+if (ONLY) {   // ── 한 사건만 저장하고 끝(나머지 저장본은 그대로) ──
+  await browser.close();
+  const now1 = new Date().toISOString();
+  const readRow = async (id) => { const { data, error } = await supabase.from('leader_follower_cache').select('payload').eq('id', id).maybeSingle(); if (error) throw new Error(error.message); return data && data.payload; };
+  const writeRow = async (id, payload) => { for (let a = 0; a < 4; a++) { const { error } = await supabase.from('leader_follower_cache').upsert({ id, payload, fetched_at: now1 }, { onConflict: 'id' }); if (!error) return; await new Promise((res) => setTimeout(res, 3000 * (a + 1))); } throw new Error('저장 실패 ' + id); };
+  try {
+    if (onlyType === 'villa') {
+      if (!(villa && villa.ve && villa.ve[ONLY])) { console.error('❌ 빌라 계산 결과(예상매도가)가 없어 저장하지 않음 - 직전 결과 유지'); process.exit(1); }
+      if (!(villa.ev && villa.ev[ONLY])) { console.error('❌ 빌라 판정 결과가 없어 저장하지 않음 - 직전 결과 유지'); process.exit(1); }
+      const meta = await readRow('board|villa|meta'); const n = meta && meta.n; if (!n) { console.error('❌ 빌라 저장본이 없어 저장하지 않음'); process.exit(1); }
+      let at = -1, part = null;
+      for (let i = 0; i < n; i++) { const pl = await readRow(`board|villa|${i}`); if (pl && pl.ve && pl.ve[ONLY] !== undefined) { at = i; part = pl; break; } if (i === n - 1) { at = i; part = pl || { ve: {}, liq: {}, hs: {}, ev: {}, rc: {} }; } }
+      for (const k of ['ve', 'liq', 'hs', 'ev', 'rc']) { part[k] = part[k] || {}; if (villa[k] && villa[k][ONLY] !== undefined) part[k][ONLY] = villa[k][ONLY]; else delete part[k][ONLY]; }
+      await writeRow(`board|villa|${at}`, part);
+      await writeRow('board|villa|meta', { ...meta, at: Date.now(), count: (meta.count || 0) + (at === n - 1 && !(part.ve && part.ve[ONLY]) ? 1 : 0) });
+      console.log(`✅ 빌라 한 사건 저장: 묶음 ${at} (예상매도가 ${Math.round(villa.ve[ONLY].ve ? villa.ve[ONLY].ve.est : (villa.ve[ONLY].est || 0))})`);
+    } else {
+      const ent = cache && cache[ONLY];
+      if (!(ent && ent.row && !ent.row.pending && !ent.row.awaitingDawn)) { console.error('❌ 이 사건의 계산 결과가 없거나 덜 끝나 저장하지 않음 - 직전 결과 유지'); process.exit(1); }
+      if (repMap[ONLY]) ent.row._repSc = repMap[ONLY];
+      const meta = await readRow('board|cache|meta'); const n = meta && meta.n; if (!n) { console.error('❌ 아파트 저장본이 없어 저장하지 않음'); process.exit(1); }
+      let at = -1, pl = null, isNew = false;
+      for (let i = 0; i < n; i++) { const x = await readRow(`board|cache|${i}`); if (x && x.items && x.items[ONLY]) { at = i; pl = x; break; } if (i === n - 1) { at = i; pl = x || { items: {} }; isNew = true; } }
+      const prevRow = pl.items[ONLY] && pl.items[ONLY].row;
+      if (ent.row.verdict === 'nodata' && prevRow && prevRow.verdict !== 'nodata') { console.error('❌ 계산 결과가 "자료 없음"으로 나와(직전엔 값이 있었음) 저장하지 않음 - 직전 결과 유지'); process.exit(1); }
+      pl.items[ONLY] = { ...ent, srv: true };
+      await writeRow(`board|cache|${at}`, pl);
+      await writeRow('board|cache|meta', { ...meta, at: Date.now(), count: (meta.count || 0) + (isNew ? 1 : 0) });
+      console.log(`✅ 아파트 한 사건 저장: 묶음 ${at} (예상매도가 ${Math.round(ent.row.sale || 0)} · 추천가 ${ent.row.recBid || '-'})`);
+    }
+    // 서버 캐시 새로 데우기(앱이 쓰는 주소 v=저장 시각이 바뀌므로 첫 사용자가 느리지 않게)
+    try {
+      const m2 = await readRow(onlyType === 'villa' ? 'board|villa|meta' : 'board|cache|meta'); let okN = 0;
+      for (let i = 0; i < m2.n; i += 8) await Promise.all(Array.from({ length: Math.min(8, m2.n - i) }, (_, k) => fetch(`${SITE}/api/data-coverage?mode=boardCacheChunk${onlyType === 'villa' ? '&kind=villa' : ''}&i=${i + k}&v=${m2.at}`).then((r) => { if (r.ok) okN++; return r.arrayBuffer(); }).catch(() => {})));
+      console.log(`캐시 데우기 ${okN}/${m2.n}`);
+    } catch (e) { console.log('캐시 데우기 실패(무시):', String(e).slice(0, 100)); }
+  } catch (e) { console.error('❌ 한 사건 저장 실패 - 직전 결과 유지:', String(e).slice(0, 200)); process.exit(1); }
+  process.exit(0);
+}
 // ── 이번 주 변동 비교용 요약(2026-10-12, 사용자: 파이프라인 전후로 달라진 값 확인) - 물건별 핵심 값만 뽑아 두고, 아래에서 지난 기준 저장본과 비교 ──
 let summary = null;
 try {

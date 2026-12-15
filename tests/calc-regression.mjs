@@ -193,6 +193,7 @@ const results = await page.evaluate(async () => {
     { const mp = villaMarginPlan({ a: Object.assign({ id: 'regtest', floor: 5, pyung: 20 }, T()), floor: 5, pyung: 20, minBid: 20000 }, { est: 40000, lvl: '동5+', disp: null }, undefined);
       ok('대장 먼저: 필요 마진 계산이 대장(연식·승강기)을 읽음', !!mp && mp.age === new Date().getFullYear() - 2015 && mp.elv === 1, mp && [mp.age, mp.elv]); }
     { const sv = predCalcStamp('villa'), sa = predCalcStamp('apt'); ok('예측 기록에 계산 버전을 남김', !!sv && sv.ver === BOARD_CALC_VER && !!sa && sa.ver === BOARD_CALC_VER && 'at' in sv && 'wm' in sa, [sv, sa]); }
+    { const h = calcOneBtn("a'b\\c"), m = h.match(/onclick="requestCaseCalc\('([^"]*)'\)"/); ok('이 사건만 지금 계산 버튼: 사건 번호가 안전하게 들어감', !!m && h.indexOf('calc-one-st') > 0 && /requestCaseCalc\(/.test(h) && typeof requestCaseCalc === 'function', h.slice(0, 200)); }
     ok('연식·승강기를 저장값에서 직접 읽지 않음', ![villaSaleEst, villaRecentPick, villaSubjTall].some((fn) => /a\.(buildYear|estBuildYear|elevatorCnt)\b/.test(String(fn))));
   }
   ledger.items = []; myAssets.items = [];

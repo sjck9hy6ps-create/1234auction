@@ -21356,7 +21356,7 @@ function withLawdOnly(a, fn) {
 function deviceCalcOn() { return !window.__viewerOnly && (!!window.__forceLiq || !!navigator.webdriver); }
 var DAWN_WAIT_TEXT = '월요일 새벽 계산 뒤에 표시돼요 (바로 보려면 ⚡ 지금 계산)';
 /* ⚡ 지금 계산(2026-12-13 사용자 승인): 화면은 계산하지 않고, 서버에 '바뀐 것만 계산'을 요청함(precompute-board.yml quick) - 끝나면 새로고침해 저장 결과를 다시 받음 */
-function calcNowStatus(t) { var el = document.getElementById('bb-calcnow-st'); if (el) el.textContent = t || ''; }
+function calcNowStatus(t) { var el = document.getElementById('bb-calcnow-st'); if (el) el.textContent = t || ''; Array.prototype.forEach.call(document.querySelectorAll('.calc-one-st'), function(e) { e.textContent = t ? ' ' + t : ''; }); }
 /* 2026-12-13(사용자: 추후 유료화 걱정 없는 방식): 호스팅 서버를 거치지 않고 이 브라우저가 GitHub(공개 저장소 - 실행 무료)를 직접 부름 → 호스팅·요금제를 바꿔도 그대로.
    토큰은 이 저장소의 Actions 권한만 있는 것을 사용자가 기기마다 한 번 넣음(이 브라우저에만 보관). 반복 실행으로 자료 전송량이 늘지 않게 10분에 1번, 하루 10번 */
 var CALC_GH = 'https://api.github.com/repos/sjck9hy6ps-create/1234auction/actions/workflows/precompute-board.yml';
@@ -21410,6 +21410,36 @@ function watchServerCalc() {
         } catch (e) {}
     };
     window.__calcWatch = setInterval(tick, 60000); tick();
+}
+/* ⚡ 이 사건만 지금 계산(2026-12-15, 사용자: 권리분석 뒤 금액이 바로 반영돼야 활용도가 높음): 한 사건의 값만 서버가 같은 빠른 계산 경로로 다시 계산해 그 사건 한 줄만 저장본에 바꿔 끼움(화면은 계산하지 않고 요청·표시만).
+   권리분석·인수금액 등 그 사건 정보를 먼저 저장한 뒤 누르세요. 전체 ⚡ 지금 계산과 같은 토큰·진행 표시를 쓰고, 한 번에 한 계산만(다른 계산 중이면 기다림). 1분에 1번·하루 40번. */
+var CALC_ONE_GAP = 60 * 1000, CALC_ONE_DAY_MAX = 40;
+async function requestCaseCalc(id) {
+    id = String(id || ''); if (!id) return;
+    if (!calcToken(true)) return;
+    var now = Date.now(), log = [];
+    try { log = JSON.parse(localStorage.getItem('calcOneLog') || '[]').filter(function(x) { return now - x < 24 * 3600 * 1000; }); } catch (e) {}
+    try {
+        var r = await calcGh('/runs?per_page=5');
+        if (calcBadToken(r.status)) return;
+        if (!r.ok) throw new Error('GitHub 응답 ' + r.status);
+        var runs = (await r.json()).workflow_runs || [];
+        var act = runs.filter(function(x) { return x.status !== 'completed'; })[0];
+        if (act) { calcNowStatus('다른 계산이 진행 중이에요. 끝난 뒤 다시 눌러 주세요'); try { localStorage.setItem('calcReqAt', String(Date.parse(act.created_at))); } catch (e) {} watchServerCalc(); return; }
+        if (log.length && now - log[log.length - 1] < CALC_ONE_GAP) { alert('방금 계산을 요청했어요. 1분 뒤에 다시 눌러 주세요.'); return; }
+        if (log.length >= CALC_ONE_DAY_MAX) { alert('오늘 요청 횟수(' + CALC_ONE_DAY_MAX + '번)를 다 썼어요. 월요일 새벽에는 자동으로 계산돼요.'); return; }
+        var d = await calcGh('/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { quick: '1', only: id } }) });
+        if (calcBadToken(d.status)) return;
+        if (!d.ok) throw new Error('GitHub 응답 ' + d.status);
+        log.push(now);
+        try { localStorage.setItem('calcOneLog', JSON.stringify(log)); localStorage.setItem('calcReqAt', String(now)); } catch (e) {}
+        calcNowStatus('이 사건 계산을 서버에 요청했어요…');
+        watchServerCalc();
+    } catch (e) { alert('계산 요청이 실패했어요: ' + e.message); }
+}
+function calcOneBtn(id) {
+    var js = String(id).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    return '<span class="bb-help" style="cursor:pointer;font-weight:700;color:#1e5eff;margin-left:8px;" title="권리분석·인수금액 등 이 사건 정보를 저장한 뒤 누르면, 서버가 이 사건만 다시 계산해 바로 반영해요(전체 계산은 월요일 새벽)" onclick="requestCaseCalc(\'' + js + '\')">⚡ 이 사건만 지금 계산</span><span class="bb-help calc-one-st" style="color:#1e5eff;"></span>';
 }
 setTimeout(watchServerCalc, 8000);
 /* 저장 지문에서 '물건 입력값'만 남김: 계산 버전(0)·좌표(1,2)·자동으로 채운 연식(12)·낙찰결과 기록(22)·입찰일 지남(P/F)·규제지역 표시는 비교하지 않음 */
@@ -24640,7 +24670,7 @@ function drawerPriceGridHtml(row) {
     else if (allTr.length && !sameTr.length) noMatch = '같은 조건 거래 없음 (' + (is1(fl) ? '1층 거래 없음, 다른 층 ' : '1층 제외 거래 없음, 1층 ') + allTr.length + '건만 있어요)';
     var fails = row.fails != null ? row.fails : parseInt(a.failCount);
     var appr = parseInt(a.appraisal) > 0 ? fmt(parseInt(a.appraisal)) : '-';
-    var h = '<div class="indicator-box" style="margin-top:8px;"><div class="indicator-title">💰 가격 한눈에</div><div class="indicator-grid">';
+    var h = '<div class="indicator-box" style="margin-top:8px;"><div class="indicator-title">💰 가격 한눈에' + calcOneBtn(row.id) + '</div><div class="indicator-grid">';
     h += item('감정가', appr, '');
     h += item('현재가 (유찰 반영 최저가)', row.minBid ? fmt(row.minBid) : '-', fails != null && !isNaN(fails) ? (fails === 0 ? '신건' : fails + '회 유찰') : '');
     h += item('예상 매도가 ' + infoI('sale'), row.sale ? fmt(row.sale) : '-', row.sale && row.minBid ? '현재가의 ' + Math.round(row.sale / row.minBid * 100) + '%' : '');
@@ -25496,7 +25526,7 @@ function villaPriceGridHtml(row, ev, fmt) {
         : (c && c.loading ? '지역 실거래 불러오는 중' : (c && c.err ? bbEsc(c.err) : (nearAll.length ? (elvPending ? '비교 건물 승강기 정보 확인 중' : '같은 조건 거래 없음 (반경 1,000m·면적 ±15%·준공 ±3년까지 확인) · ' + kindLabel) : '반경 1,000m 안 비슷한 면적(±15%) 거래 없음'))));
     var sale = (ve && ve.est) || row.sale, fails = row.fails != null ? row.fails : parseInt(a.failCount);
     var pcc = pe && pe.p != null ? Math.round(pe.p * 100) : null;
-    var h = '<div class="indicator-box" style="margin-top:8px;"><div class="indicator-title">💰 가격 한눈에</div><div class="indicator-grid">';
+    var h = '<div class="indicator-box" style="margin-top:8px;"><div class="indicator-title">💰 가격 한눈에' + calcOneBtn(row.id) + '</div><div class="indicator-grid">';
     h += item('감정가', parseInt(a.appraisal) > 0 ? fmt(parseInt(a.appraisal)) : '-', '');
     h += item('현재가 (유찰 반영 최저가)', row.minBid ? fmt(row.minBid) : '-', fails != null && !isNaN(fails) ? (fails === 0 ? '신건' : fails + '회 유찰') : '');
     h += item('예상 매도가', sale ? fmt(sale) : '-', sale && row.minBid ? '현재가의 ' + Math.round(sale / row.minBid * 100) + '%' : '');
