@@ -205,6 +205,7 @@ try {
 } catch (e) { FAILS.push('빌라 미리 계산 실패:'); console.log('빌라 미리 계산 실패:', String(e).slice(0, 200)); }
 if (ONLY) {   // ── 한 사건만 저장하고 끝(나머지 저장본은 그대로) ──
   await browser.close();
+  if (process.env.DRY === '1') { const ok = onlyType === 'villa' ? !!(villa && villa.ve && villa.ve[ONLY]) : !!(cache && cache[ONLY] && cache[ONLY].row); console.log(`시험 실행(한 사건 ${onlyType}): 계산 결과 ${ok ? '있음' : '없음'} · 저장하지 않고 끝`); process.exit(ok ? 0 : 1); }
   const now1 = new Date().toISOString();
   const readRow = async (id) => { const { data, error } = await supabase.from('leader_follower_cache').select('payload').eq('id', id).maybeSingle(); if (error) throw new Error(error.message); return data && data.payload; };
   const writeRow = async (id, payload) => { for (let a = 0; a < 4; a++) { const { error } = await supabase.from('leader_follower_cache').upsert({ id, payload, fetched_at: now1 }, { onConflict: 'id' }); if (!error) return; await new Promise((res) => setTimeout(res, 3000 * (a + 1))); } throw new Error('저장 실패 ' + id); };
