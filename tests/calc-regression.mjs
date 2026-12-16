@@ -196,6 +196,17 @@ const results = await page.evaluate(async () => {
     { const h = calcOneBtn("a'b\\c"), m = h.match(/onclick="requestCaseCalc\('([^"]*)'\)"/); ok('이 사건만 지금 계산 버튼: 사건 번호가 안전하게 들어감', !!m && h.indexOf('calc-one-st') > 0 && /requestCaseCalc\(/.test(h) && typeof requestCaseCalc === 'function', h.slice(0, 200)); }
     ok('연식·승강기를 저장값에서 직접 읽지 않음', ![villaSaleEst, villaRecentPick, villaSubjTall].some((fn) => /a\.(buildYear|estBuildYear|elevatorCnt)\b/.test(String(fn))));
   }
+  { // 2026-12-16: 화면의 순이익은 그 입찰가로 직접 계산한 값이어야 함(직선 추정·범위 밖 연장 금지 - 예상 낙찰가가 낮으면 500만+ 높게 나왔음)
+    const a = { propType: 'villa', pyung: 18, addr: '서울특별시 강북구 수유동 1', dong: '수유동', minBid: '5000', appraisal: '40000' }, row = { a, minBid: 5000, pyung: 18 }, ve = { est: 40000 };
+    const base = Object.assign({}, a, { target: ve.est, repair: effRepairFee(a, 'villa', 18, null) });
+    const s0 = solveAuctionBidFromRecord(Object.assign({}, base, { compTargetMargin: 2000 })), mp = { bid: s0.bid, margin: 2000, age: null }, wbPrice = 12000;
+    const exact = netAtBidFromRecord(Object.assign({}, base, { actualBid: wbPrice })).net;
+    const pl = villaBidPlan(row, ve, mp, { price: wbPrice, pred: Math.log(wbPrice / ve.est), est: ve.est });
+    ok('빌라 예상 낙찰가 순이익 = 그 입찰가 직접 계산값', !!pl && pl.atPred.net === exact, [pl && pl.atPred.net, exact]);
+    const fn = villaNetFn(row, { ve, mp });
+    ok('빌라 입찰가별 순이익 함수도 직접 계산값', !!fn && fn(wbPrice) === exact, [fn && fn(wbPrice), exact]);
+    ok('아파트 입찰 계획의 순이익도 직접 계산(직선 추정 없음)', /netAtBidFromRecord/.test(String(bidPlanFor)) && !/interp\(b, *'(net|pre)'\)/.test(String(bidPlanFor)));
+  }
   ledger.items = []; myAssets.items = [];
   return R;
 });
