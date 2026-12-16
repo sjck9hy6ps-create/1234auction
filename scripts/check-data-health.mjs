@@ -106,7 +106,9 @@ for (const t of TABLES) {
       for (const { code, name } of codes) {
         try {
           const rows = await t.fetch(code, name, ym);
-          if (ym === ymStr(recent)) sourceCnt += (rows || []).filter(x => x.deal_date >= toInt(recent) && x.deal_date < toInt(recentEnd)).length;
+          // 원본 건수도 DB와 같은 방식(저장 키가 같은 거래는 1건)으로 셈 - 원본 3건 중 2건이 같은 키라 2건만 저장되면 '수집 문제'로 잘못 알리던 것(2026-12-17 함평 전월세)
+          if (ym === ymStr(recent)) sourceCnt += new Set((rows || []).filter(x => x.deal_date >= toInt(recent) && x.deal_date < toInt(recentEnd))
+            .map(x => [x.dong, x.danji, x.size, x.floor, x.deal_date, x.price].join('|'))).size;
           if (rows && rows.length) await t.upsert(rows);
         } catch (e) { fetchErr = true; console.error(`재수집 실패 ${t.table} ${name} ${ym}: ${e.message}`); }
         await sleep(DELAY_MS);
