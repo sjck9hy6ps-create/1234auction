@@ -430,7 +430,21 @@ if (QUICK) {   // 반쪽 결과가 전체를 덮지 않도록: 직전 저장본�
   console.log(`저장 전 확인: ${withSig.length}건 중 이번 계산 기준이 아닌 것 ${old}건`);
   if (old > withSig.length * 0.05) { console.error('❌ 다시 계산한 값이 저장본에 반영되지 않음 - 올리지 않음(직전 결과 유지)'); process.exit(1); }
 }
-if (process.env.DRY === '1') { console.log(`시험 실행: ${ids.length}건 · 아무것도 저장하지 않고 끝`); process.exit(0); }
+if (process.env.DRY === '1') {   // 시험 실행: 저장본과 건별 비교만 출력(저장 안 함)
+  const saved = {};
+  const { data: sm } = await supabase.from('leader_follower_cache').select('payload').eq('id', 'board|cache|meta').maybeSingle();
+  for (let i = 0; i < ((sm && sm.payload && sm.payload.n) || 0); i++) { const { data: c } = await supabase.from('leader_follower_cache').select('payload').eq('id', `board|cache|${i}`).maybeSingle(); Object.assign(saved, c && c.payload && c.payload.items); }
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }), go = (r) => !!(r.visit && r.visit.go), T = {};
+  const add = (k) => { T[k] = (T[k] || 0) + 1; };
+  for (const id of ids) {
+    const x = saved[id] && saved[id].row, y = cache[id] && cache[id].row; if (!x || !y || y.type !== 'apt') continue;
+    const d = String((y.a && y.a.bidDate) || ''), when = d >= today ? '입찰 남음' : '입찰 지남 ' + d.slice(5);
+    if (go(x) !== go(y)) add(`후보 ${go(y) ? '추가' : '제외'} · ${when} · ${y.assumedFail && !x.assumedFail ? '유찰 가정이 새로 붙음' : '유찰 가정 변화 없음'}`);
+    if (d >= today) for (const [n, f] of [['예상매도가', (r) => r.sale], ['예상낙찰가', (r) => r.winbid && r.winbid.price], ['추천가', (r) => r.pick && r.pick.ev && r.pick.ev.bid], ['판정', (r) => r.verdict]]) if (JSON.stringify(f(x)) !== JSON.stringify(f(y))) add(`입찰 남음 값 다름 · ${n}`);
+  }
+  console.log(`저장본 비교(오늘 ${today}): ${JSON.stringify(Object.fromEntries(Object.entries(T).sort()))}`);
+  console.log(`시험 실행: ${ids.length}건 · 아무것도 저장하지 않고 끝`); process.exit(0);
+}
 const CH = 150, now = new Date().toISOString();
 const rows = [];
 for (let i = 0; i * CH < ids.length; i++) {
