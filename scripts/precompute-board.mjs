@@ -56,6 +56,8 @@ if (!useStub) { // 🛡 2026-12-16 카카오 연결 사전 점검: 지도 SDK(da
   else console.log('⚠️ 카카오 연결이 확인되지 않았지만 주간 전체 계산은 계속 시도합니다');
 }
 page.setDefaultTimeout(60000);
+page.on('crash', () => console.log('❌ 검사 브라우저 탭이 멈춤(crash)'));
+page.on('framenavigated', (f) => { if (f === page.mainFrame()) console.log('화면 이동:', f.url().slice(0, 120)); });
 page.on('pageerror', (e) => console.log('페이지 오류:', String(e).slice(0, 200)));
 console.log('앱 여는 중…');
 page.on('console', (m) => { if (m.type() === 'error') console.log('화면 오류:', m.text().slice(0, 200)); });
@@ -69,7 +71,7 @@ if (ONLY) { await page.waitForFunction(() => typeof auctionList !== 'undefined' 
 if (QUICK && !ONLY) {
   const st = await page.evaluate(async () => {
     const wait = () => new Promise((r) => setTimeout(r, 1000));
-    for (let i = 0; i < 90 && !(myAssets.loaded && winbidModel && liqCurve && SALE_RULE_PARAMS.gen); i++) await wait();
+    await boardInputsReady(90000);   // 낙찰가 모델·거래 활발도·판정 규칙은 여기서 불러와야 함(입찰후보를 열기 전이라 아직 없음)
     const meta = await (await fetch('/api/data-coverage?mode=boardCacheMeta')).json();
     const ch = await (await fetch('/api/data-coverage?mode=boardCacheChunk&i=0&v=' + meta.at)).json();
     const sigs = Object.values(ch.items || {}).map((x) => x.row && x.row.finalSig).filter(Boolean);
@@ -141,12 +143,18 @@ let repMap = {};
 }
 /* 2026-12-16: 다시 계산한 행은 브라우저 저장소에 썼다가 읽지 않고 직접 담음 - 그 사이 앱의 자체 저장이 예전 값으로 덮어 저장본에 하나도 반영되지 않았음 */
 const latest = await page.evaluate(() => {
-  const rows = {};
+  const rows = [];
   bidBoardRows.forEach(function (r) {
-    if (r.a && !r.pending && !r.skippedPast && r.type && !(r.verdict === 'nodata' && !r.loaded && r.a.lat)) { const row = boardRowForCache(r); if (row) rows[r.id] = { sig: boardBaseSig(r.a), at: Date.now(), row: row }; }
+    if (r.a && !r.pending && !r.skippedPast && r.type && !(r.verdict === 'nodata' && !r.loaded && r.a.lat)) { const row = boardRowForCache(r); if (row) rows.push([r.id, { sig: boardBaseSig(r.a), at: Date.now(), row: row }]); }
   });
-  return { sig: boardFinalSig(), rows };
+  window.__latestRows = rows;
+  return { sig: boardFinalSig(), n: rows.length };
 });
+latest.rows = {};
+for (let i = 0; i < latest.n; i += 1000) {   // 1만 건이 넘어 한 번에 넘기면 브라우저가 끊김 → 나눠 받음
+  for (const [id, ent] of await page.evaluate((from) => window.__latestRows.slice(from, from + 1000), i)) latest.rows[id] = ent;
+}
+await page.evaluate(() => { window.__latestRows = null; });
 const cache = (await page.evaluate(async () => await listIdbOp('readonly', function (st) { return st.get(BOARD_CACHE_KEY); }))) || {};
 { let n = 0; for (const id of Object.keys(latest.rows)) if (cache[id]) { cache[id] = latest.rows[id]; n++; } console.log(`다시 계산한 값을 저장본에 담음 ${n}건`); }
 { // 수리비 비교는 브라우저 저장소를 거치지 않고 직접 담음(거치면 앱의 자체 저장에 덮여 0건이 올라갔음)
@@ -421,6 +429,7 @@ if (QUICK) {   // 반쪽 결과가 전체를 덮지 않도록: 직전 저장본�
   console.log(`저장 전 확인: ${withSig.length}건 중 이번 계산 기준이 아닌 것 ${old}건`);
   if (old > withSig.length * 0.05) { console.error('❌ 다시 계산한 값이 저장본에 반영되지 않음 - 올리지 않음(직전 결과 유지)'); process.exit(1); }
 }
+if (process.env.DRY === '1') { console.log(`시험 실행: ${ids.length}건 · 아무것도 저장하지 않고 끝`); process.exit(0); }
 const CH = 150, now = new Date().toISOString();
 const rows = [];
 for (let i = 0; i * CH < ids.length; i++) {
