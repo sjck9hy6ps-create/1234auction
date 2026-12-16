@@ -16,7 +16,7 @@ const browser = await chromium.launch(process.env.USE_SYSTEM_CHROME === '1' ? { 
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, timezoneId: 'Asia/Seoul', locale: 'ko-KR' }); // 한국 시각 기준(입찰일 지남 여부·남은 일수가 사용자 화면과 같게, 2026-10-15)
 // 빌라 월세 시세는 매주 새 신고로 다시 계산(2026-10-11) - 단, 서버에 저장된 빌라 계산이 5일 안이면 다시 계산하지 않음(2026-10-18: 월세 강제 재계산이 빌라 단계 15분 이상의 대부분이었고, 아파트 규칙만 바뀐 재실행에서도 매번 돌았음). RC_FORCE=1이면 항상 강제
 const ONLY = String(process.env.ONLY || '').trim();   // ⚡ 이 사건만 지금 계산(2026-12-15): 한 사건의 값만 같은 빠른 계산 경로로 다시 계산하고 그 사건 한 줄만 저장본에 바꿔 끼움(나머지 저장본·순위·그래프는 그대로)
-const QUICK = process.env.QUICK === '1' || !!ONLY;   // ⚡ 지금 계산: 바뀐 물건만(2026-12-13)
+let QUICK = process.env.QUICK === '1' || !!ONLY;   // ⚡ 지금 계산: 바뀐 물건만(2026-12-13)
 let rcForce = process.env.RC_FORCE === '1';
 if (!rcForce && !QUICK) {
   try {
@@ -64,6 +64,26 @@ page.on('requestfailed', (q) => { if (/dapi\.kakao\.com/.test(q.url())) kakaoFai
 await page.goto(SITE, { waitUntil: 'load' });
 if (ONLY) { await page.waitForFunction(() => typeof auctionList !== 'undefined' && auctionList.length > 1000 && typeof initMap === 'function' && !!window.map, null, { timeout: 60000 }).catch(() => {}); await page.waitForTimeout(2000); } else await page.waitForTimeout(10000);   // 한 사건 계산은 물건 목록이 도착하면 바로 시작(고정 10초 대신. 2026-12-16 속도)
 { const stubbed = await page.evaluate(() => !!window.__kakaoStub); console.log(`카카오 SDK: ${stubbed ? '가짜(한 사건 계산)' : '진짜'}`); if (stubbed !== useStub) { console.error('❌ 카카오 SDK 종류가 기대와 달라 중단(주간 전체 계산은 진짜 SDK만 써야 함)'); await browser.close(); process.exit(1); } }
+/* 2026-12-16: 저장본이 지금과 다른 계산식·모델·내 자산으로 만들어졌으면 '바뀐 것만'으로는 반영할 수 없음 → 전체 계산으로 바꿈.
+   (전에는 저장본을 그대로 불러와 판정 단계만 다시 했는데, 지역 자료 없이 다시 해 값이 달라지고 저장 직전에 덮여 하나도 저장되지 않았음) */
+if (QUICK && !ONLY) {
+  const st = await page.evaluate(async () => {
+    const wait = () => new Promise((r) => setTimeout(r, 1000));
+    for (let i = 0; i < 90 && !(myAssets.loaded && winbidModel && liqCurve && SALE_RULE_PARAMS.gen); i++) await wait();
+    const meta = await (await fetch('/api/data-coverage?mode=boardCacheMeta')).json();
+    const ch = await (await fetch('/api/data-coverage?mode=boardCacheChunk&i=0&v=' + meta.at)).json();
+    const sigs = Object.values(ch.items || {}).map((x) => x.row && x.row.finalSig).filter(Boolean);
+    const old = () => sigs.filter((x) => x !== boardFinalSig()).length;
+    for (let i = 0; i < 60 && old() > sigs.length * 0.05; i++) await wait();   // 세율 파일 등 늦게 읽히는 값을 기다림
+    return { n: sigs.length, old: old() };
+  });
+  if (!st.n || st.old > st.n * 0.05) {
+    console.log(`⚠️ 저장본 ${st.n}건 중 ${st.old}건이 지금과 다른 계산 기준 → 전체 계산으로 바꿈`);
+    QUICK = false; rcForce = true;
+    await page.addInitScript(() => { window.__quickCalc = false; window.__rcForce = true; });
+    await page.evaluate(() => { window.__quickCalc = false; window.__rcForce = true; });
+  }
+}
 await page.evaluate(() => { try { const rp = document.getElementById('remind-panel'); if (rp) rp.style.display = 'none'; } catch (e) {} try { document.getElementById('bid-board').style.display = 'flex'; } catch (e) {} (window.__quickCalc ? refreshBidBoard() : forceRefreshBidBoard()); });
 const t0 = Date.now();
 let last = '', tRetry = Date.now(), openTries = 0;
@@ -100,19 +120,6 @@ await page.waitForTimeout(3000);
   }
   console.log(`연식·세대수 채우기 대기 ${Math.round((Date.now() - tf) / 1000)}s`);
 }
-if (QUICK) {   // 내 자산·세율·모델이 바뀐 행은 판정 단계만 다시(서버 저장본을 재사용한 행은 그대로라서)
-  const nf = await page.evaluate(async () => {
-    for (let i = 0; i < 90 && !(myAssets.loaded && winbidModel && liqCurve && SALE_RULE_PARAMS.gen); i++) await new Promise((r) => setTimeout(r, 1000));
-    const sig = boardFinalSig(); let n = 0, t = performance.now();
-    for (const r of bidBoardRows) {
-      if (r.pending || r.skippedPast || !r.type || r.finalSig === sig) continue;
-      try { finalizeBidBoardRow(r); n++; } catch (e) {}
-      if (performance.now() - t > 200) { await new Promise((z) => setTimeout(z, 0)); t = performance.now(); }
-    }
-    return n;
-  });
-  console.log(`판정 단계 다시 계산 ${nf}건`);
-}
 let repMap = {};
 { // 상세 창의 수리비 3단계 비교도 서버에서(2026-12-13) - 입찰일이 남은 아파트
   const rs = await page.evaluate(async () => {
@@ -132,18 +139,16 @@ let repMap = {};
   repMap = rs.map;
   console.log(`수리비 3단계 비교 ${rs.n}건`);
 }
-const fixed = await page.evaluate(async () => {
-  const cache = (await listIdbOp('readonly', function (st) { return st.get(BOARD_CACHE_KEY); })) || {};
-  let n = 0;
+/* 2026-12-16: 다시 계산한 행은 브라우저 저장소에 썼다가 읽지 않고 직접 담음 - 그 사이 앱의 자체 저장이 예전 값으로 덮어 저장본에 하나도 반영되지 않았음 */
+const latest = await page.evaluate(() => {
+  const rows = {};
   bidBoardRows.forEach(function (r) {
-    const c = cache[r.id];
-    if (c && r.a && !r.pending && !r.skippedPast && r.type && !(r.verdict === 'nodata' && !r.loaded && r.a.lat)) { const row = boardRowForCache(r); if (row) { cache[r.id] = { sig: boardBaseSig(r.a), at: Date.now(), row: row }; n++; } }
+    if (r.a && !r.pending && !r.skippedPast && r.type && !(r.verdict === 'nodata' && !r.loaded && r.a.lat)) { const row = boardRowForCache(r); if (row) rows[r.id] = { sig: boardBaseSig(r.a), at: Date.now(), row: row }; }
   });
-  if (n) await listIdbOp('readwrite', function (st) { return st.put(cache, BOARD_CACHE_KEY); });
-  return n;
+  return { sig: boardFinalSig(), rows };
 });
-console.log(`채운 연식 등을 반영해 다시 저장한 물건 ${fixed}건`);
-const cache = await page.evaluate(async () => await listIdbOp('readonly', function (st) { return st.get(BOARD_CACHE_KEY); }));
+const cache = (await page.evaluate(async () => await listIdbOp('readonly', function (st) { return st.get(BOARD_CACHE_KEY); }))) || {};
+{ let n = 0; for (const id of Object.keys(latest.rows)) if (cache[id]) { cache[id] = latest.rows[id]; n++; } console.log(`다시 계산한 값을 저장본에 담음 ${n}건`); }
 { // 수리비 비교는 브라우저 저장소를 거치지 않고 직접 담음(거치면 앱의 자체 저장에 덮여 0건이 올라갔음)
   let k = 0; for (const id of Object.keys(repMap)) if (cache && cache[id] && cache[id].row) { cache[id].row._repSc = repMap[id]; k++; }
   console.log(`수리비 비교 저장본에 담음 ${k}건`);
@@ -410,6 +415,11 @@ if (QUICK) {   // 반쪽 결과가 전체를 덮지 않도록: 직전 저장본�
   const { data: pm } = await supabase.from('leader_follower_cache').select('payload').eq('id', 'board|cache|meta').maybeSingle();
   const prev = (pm && pm.payload && pm.payload.count) || 0;
   if (!prev || ids.length < 0.9 * prev) { console.error(`❌ 빠른 계산 결과 ${ids.length}건이 직전 ${prev}건의 90% 미만 - 올리지 않음(직전 결과 유지)`); process.exit(1); }
+}
+{ // 🛡 2026-12-16: 올리기 전 확인 - 저장본이 이번 계산 기준이 아니면 '성공'으로 끝내지 않고 멈춤(직전 결과 유지)
+  const withSig = ids.filter((id) => cache[id].row && cache[id].row.finalSig), old = withSig.filter((id) => cache[id].row.finalSig !== latest.sig).length;
+  console.log(`저장 전 확인: ${withSig.length}건 중 이번 계산 기준이 아닌 것 ${old}건`);
+  if (old > withSig.length * 0.05) { console.error('❌ 다시 계산한 값이 저장본에 반영되지 않음 - 올리지 않음(직전 결과 유지)'); process.exit(1); }
 }
 const CH = 150, now = new Date().toISOString();
 const rows = [];

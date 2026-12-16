@@ -223,6 +223,11 @@ fc('세율 파일: extra 항목 형식(id·label·stage·base·status·금액 �
 fc('세율 파일: schedule 항목에 시행일(from)·status', (rates.schedule || []).every((e) => e.from && e.status));
 const apply = await page.evaluate((doc) => { try { const keep = JSON.parse(JSON.stringify(TAX_CONFIG, (k, v) => (v === Infinity ? 1e18 : v))); applyTaxRatesFile(doc); const a = calcAcquisitionTaxDetailed(60000, 'apt', 20, 1, false, false), s = calcStampDuty(24500), h = TAX_CONFIG.health.rate; return { ok: isFinite(a) && a > 0 && isFinite(s) && h > 0, a, s, h }; } catch (e) { return { ok: false, err: String(e) }; } }, rates);
 fc('세율 파일을 앱에 적용해도 계산이 정상', apply.ok, JSON.stringify(apply));
+// 2026-12-16: 서버 계산이 다시 계산한 값을 잃어버리던 오류의 재발 검사
+const pre = fs.readFileSync(path.join(ROOT, '..', 'scripts/precompute-board.mjs'), 'utf8');
+fc('서버 계산: 다시 계산한 값을 브라우저 저장소에 되써서 읽지 않음', !/st\.put\(cache, BOARD_CACHE_KEY\)/.test(pre));
+fc('서버 계산: 저장 전에 계산 기준 확인, 다르면 저장하지 않음', /저장 전 확인/.test(pre) && /latest\.sig/.test(pre));
+fc('서버 계산: 기준이 바뀌면 지금 계산도 전체 계산(판정 단계만 다시 하지 않음)', /전체 계산으로 바꿈/.test(pre) && !/finalizeBidBoardRow\(r\)/.test(pre));
 results.push(...fileChecks);
 results.push({ name: '앱을 여는 동안 스크립트 오류 없음', pass: pageErrors.length === 0, detail: pageErrors.slice(0, 3).join(' | ') });
 
