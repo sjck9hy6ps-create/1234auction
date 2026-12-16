@@ -205,6 +205,12 @@ try {
 } catch (e) { FAILS.push('빌라 미리 계산 실패:'); console.log('빌라 미리 계산 실패:', String(e).slice(0, 200)); }
 if (ONLY) {   // ── 한 사건만 저장하고 끝(나머지 저장본은 그대로) ──
   await browser.close();
+  if (process.env.DRY === '1' && onlyType === 'apt') {   // 저장본과 이 사건의 핵심 값 비교
+    const pick = (r) => r ? { go: !!(r.visit && r.visit.go), sale: Math.round(r.sale || 0), win: r.winbid ? Math.round(r.winbid.price) : null, rec: r.pick && r.pick.ev ? Math.round(r.pick.ev.bid) : null, net: r.pick && r.pick.atPred ? Math.round(r.pick.atPred.net) : null } : null;
+    const { data: sm } = await supabase.from('leader_follower_cache').select('payload').eq('id', 'board|cache|meta').maybeSingle(); let old = null;
+    for (let i = 0; i < ((sm && sm.payload && sm.payload.n) || 0) && !old; i++) { const { data: c } = await supabase.from('leader_follower_cache').select('payload').eq('id', `board|cache|${i}`).maybeSingle(); old = c && c.payload && c.payload.items && c.payload.items[ONLY]; }
+    console.log(`저장값 ${JSON.stringify(pick(old && old.row))} · 다시 계산 ${JSON.stringify(pick(cache && cache[ONLY] && cache[ONLY].row))}`);
+  }
   if (process.env.DRY === '1') { const ok = onlyType === 'villa' ? !!(villa && villa.ve && villa.ve[ONLY]) : !!(cache && cache[ONLY] && cache[ONLY].row); console.log(`시험 실행(한 사건 ${onlyType}): 계산 결과 ${ok ? '있음' : '없음'} · 저장하지 않고 끝`); process.exit(ok ? 0 : 1); }
   const now1 = new Date().toISOString();
   const readRow = async (id) => { const { data, error } = await supabase.from('leader_follower_cache').select('payload').eq('id', id).maybeSingle(); if (error) throw new Error(error.message); return data && data.payload; };
