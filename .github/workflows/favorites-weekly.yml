@@ -1,0 +1,33 @@
+# 관심물건(즐겨찾기) 주간 추적(2026-12-18 사용자 요청): 지난 7일 확인된 관심물건의 '입찰 전 앱 예측 vs 실제 낙찰' 결과를 계산해 저장 → 앱 🔔 알림·⭐ 관심물건 주간 추적 페이지에 표시
+# 주간 파이프라인 맨 끝에서 한 번 실행(읽기 전용 계산 + 결과 한 줄 저장). 단독 실행: 이 워크플로의 '수동 실행'(dry=1이면 저장 안 함)
+name: 관심물건 주간 추적
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      dry:
+        description: '1이면 저장하지 않고 결과만 출력(시험)'
+        default: ''
+      today:
+        description: '기준일 YYYY-MM-DD(시험용, 비우면 오늘)'
+        default: ''
+
+jobs:
+  favorites-weekly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install @supabase/supabase-js ws playwright
+      - run: npx playwright install --with-deps chromium
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SITE_URL: https://1234auction.vercel.app
+          DRY: ${{ inputs.dry }}
+          TODAY: ${{ inputs.today }}
+        run: node scripts/favorites-weekly.mjs

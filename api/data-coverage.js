@@ -3507,6 +3507,19 @@ export default async function handler(req, res) {
       return res.status(500).json({ error: err.message });
     }
   }
+  // 2026-12-18: ⭐ 관심물건 주간 추적(scripts/favorites-weekly.mjs가 월요일 새벽 계산·저장, 앱은 보여 주기만) - week=YYYYMMDD(그 주 마지막 날)이면 지난 주, hist=1이면 주별 요약 목록
+  if (req.query.mode === 'favWeekly') {
+    res.setHeader('Cache-Control', 's-maxage=600, stale-while-revalidate=3600');
+    try {
+      const wk = String(req.query.week || '').replace(/[^0-9]/g, '');
+      const id = req.query.hist ? 'signal|__fav_weekly_hist__' : (wk ? 'signal|__fav_weekly__|' + wk : 'signal|__fav_weekly__');
+      const { data, error } = await supabase.from('leader_follower_cache').select('payload').eq('id', id).maybeSingle();
+      if (error) return res.status(500).json({ error: error.message });
+      return res.status(200).json((data && data.payload) || (req.query.hist ? { items: [] } : {}));
+    } catch (err) {
+      return res.status(500).json({ error: err.message });
+    }
+  }
   if (req.query.mode === 'weeklyHistory') {
     res.setHeader('Cache-Control', req.query.nocache ? 'no-store' : 's-maxage=300, stale-while-revalidate=3600');
     try {
