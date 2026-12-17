@@ -37,7 +37,7 @@ function summary(R) {
     registry: R.registry.map((x) => [x.seq, x.date, x.type, x.amount, x.base, x.extinguished, x.assumed]), minBidWon: R.minBidWon, appraisalWon: R.appraisalWon, tankSaleDate: R.tankSaleDate || '', tankSoldWon: R.tankSoldWon || 0,
     baseDate: R.baseDate, distDeadline: R.distDeadline, claimTotalWon: R.claimTotalWon || 0, tankTenantN: R.tankTenantN == null ? null : R.tankTenantN, warnings: R.warnings.length };
 }
-const files = fs.existsSync(FIX) ? fs.readdirSync(FIX).filter((f) => f.endsWith('.txt')).sort() : [];
+const files = fs.existsSync(FIX) ? fs.readdirSync(FIX).filter((f) => /^\d{4}-\d+\.txt$/.test(f)).sort() : [];   // 탱크옥션 사건 원문만(전입세대·등기 OCR·네이버 매물 글은 다른 시험용이라 제외, 2026-12-18)
 if (!files.length) { console.log('원문 파일이 없어 시험을 건너뜀 (tests/fixtures-private/*.txt)'); process.exit(0); }
 const update = process.argv.includes('--update'), snapOld = fs.existsSync(SNAP) ? JSON.parse(fs.readFileSync(SNAP, 'utf8')) : {}, snapNew = {}; let fail = 0, rows = 0, ten = 0;
 files.forEach((f) => {
