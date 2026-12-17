@@ -63,6 +63,16 @@ console.log('앱 여는 중…');
 page.on('console', (m) => { if (m.type() === 'error') console.log('화면 오류:', m.text().slice(0, 200)); });
 let kakaoFail = false;   // 2026-12-16: 카카오 지도 SDK가 시간 초과로 안 받아지면 앱이 입찰후보를 시작하지 못함 → 5분 기다리지 않고 빨리 다시 시도/중단하려고 표시
 page.on('requestfailed', (q) => { if (/dapi\.kakao\.com/.test(q.url())) kakaoFail = true; console.log('요청 실패:', q.url().split('?')[0].slice(0, 120), q.failure() && q.failure().errorText); });
+if (process.env.LOCAL_HTML === '1') {   // 시험 전용(DRY): 배포 전 앱 코드(이 저장소의 public/index.html)로 계산해 현재 저장본과 비교
+  let html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  if (process.env.SWALLOW === '1') {   // 빈 catch 블록이 실제로 몇 번 예외를 삼키는지 세기 위해 시험용으로만 바꿈(줄 수는 그대로)
+    let line = 1, last = 0;
+    html = html.replace(/catch\s*\((\w+)\)\s*\{\s*(?:\/\*[^*]*\*\/)?\s*\}/g, (m, v, off) => { line += (html.slice(last, off).match(/\n/g) || []).length; last = off; return `catch (${v}) { window.__sw && window.__sw(${line}, ${v}); }`; });
+    await page.addInitScript(() => { window.__swc = {}; window.__sw = (l, e) => { const c = window.__swc[l] || (window.__swc[l] = { n: 0, m: '' }); c.n++; if (!c.m) c.m = String(e && e.message || e).slice(0, 80); }; });
+  }
+  await page.route((u) => u.origin === new URL(SITE).origin && (u.pathname === '/' || u.pathname === '/index.html'), (r) => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html }));
+  console.log(`시험용 앱 코드 사용(저장소 public/index.html${process.env.SWALLOW === '1' ? ', 삼킨 예외 세기' : ''})`);
+}
 await page.goto(SITE, { waitUntil: 'load' });
 if (ONLY) { await page.waitForFunction(() => typeof auctionList !== 'undefined' && auctionList.length > 1000 && typeof initMap === 'function' && !!window.map, null, { timeout: 60000 }).catch(() => {}); await page.waitForTimeout(2000); } else await page.waitForTimeout(10000);   // 한 사건 계산은 물건 목록이 도착하면 바로 시작(고정 10초 대신. 2026-12-16 속도)
 { const stubbed = await page.evaluate(() => !!window.__kakaoStub); console.log(`카카오 SDK: ${stubbed ? '가짜(한 사건 계산)' : '진짜'}`); if (stubbed !== useStub) { console.error('❌ 카카오 SDK 종류가 기대와 달라 중단(주간 전체 계산은 진짜 SDK만 써야 함)'); await browser.close(); process.exit(1); } }
@@ -417,6 +427,15 @@ if (!QUICK) try {
   }
   console.log(`가격 그래프 점 ${Object.keys(charts).length}건 (빌라 최근거래가 ${Object.keys(charts).filter((k) => k.endsWith('#n')).length}) · 10년 그래프 ${Object.keys(hist).length}개 단지`);
 } catch (e) { FAILS.push('가격 그래프 미리 계산 실패:'); console.log('가격 그래프 미리 계산 실패:', String(e).slice(0, 200)); }
+let ddMap = {}, pubCov = null, swReport = {};
+try {
+  const x = await page.evaluate(() => {
+    const dd = {}; let apt = 0, known = 0;
+    bidBoardRows.forEach((r) => { if (r.a) dd[r.id] = r.dday ? r.dday.diffDays : null; if (r.type === 'apt' && r.dday && r.dday.diffDays >= 0 && !r.pending && !r.skippedPast) { apt++; if (pubWonOf(r.a) > 0) known++; } });
+    return { dd, apt, known, sw: window.__swc || {} };
+  });
+  ddMap = x.dd; pubCov = { apt: x.apt, known: x.known }; swReport = x.sw;
+} catch (e) { console.log('시험 보조 값 읽기 실패:', String(e).slice(0, 100)); }
 await browser.close();
 // 2026-10-21(사용자: 입찰후보 저장 계산 불러오는 시간이 김) - 임장 후보를 앞쪽 묶음에 모아 앱이 후보부터 받고 화면을 먼저 채우게 함(나머지는 뒤에서)
 const ids = Object.keys(cache || {}).sort((x, y) => {
@@ -437,18 +456,46 @@ if (QUICK) {   // 반쪽 결과가 전체를 덮지 않도록: 직전 저장본�
   if (old > withSig.length * 0.05) { console.error('❌ 다시 계산한 값이 저장본에 반영되지 않음 - 올리지 않음(직전 결과 유지)'); process.exit(1); }
 }
 if (process.env.DRY === '1') {   // 시험 실행: 저장본과 건별 비교만 출력(저장 안 함)
-  const saved = {};
+  const saved = {}, savedV = { ev: {} };
   const { data: sm } = await supabase.from('leader_follower_cache').select('payload').eq('id', 'board|cache|meta').maybeSingle();
   for (let i = 0; i < ((sm && sm.payload && sm.payload.n) || 0); i++) { const { data: c } = await supabase.from('leader_follower_cache').select('payload').eq('id', `board|cache|${i}`).maybeSingle(); Object.assign(saved, c && c.payload && c.payload.items); }
-  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }), go = (r) => !!(r.visit && r.visit.go), T = {};
-  const add = (k) => { T[k] = (T[k] || 0) + 1; };
+  const { data: vm } = await supabase.from('leader_follower_cache').select('payload').eq('id', 'board|villa|meta').maybeSingle();
+  for (let i = 0; i < ((vm && vm.payload && vm.payload.n) || 0); i++) { const { data: c } = await supabase.from('leader_follower_cache').select('payload').eq('id', `board|villa|${i}`).maybeSingle(); Object.assign(savedV.ev, (c && c.payload && c.payload.ev) || {}); }
+  const go = (r) => !!(r && r.visit && r.visit.go), wa = (r) => !!(r && r.visit && r.visit.watch);
+  const q = (a, f) => { a = a.slice().sort((x, y) => x - y); return a.length ? Math.round(a[Math.floor(a.length * f)]) : null; };
+  const stat = (label, d) => console.log(`  ${label}: ${d.length}건 · 변화 있음 ${d.filter((v) => v !== 0).length} · 하위10% ${q(d, 0.1)} · 중앙 ${q(d, 0.5)} · 상위10% ${q(d, 0.9)} · 최소 ${q(d, 0)} · 최대 ${q(d, 0.999999)}`);
+  // 아파트(입찰 남음)
+  const A = { sale: [], rec: [], net: [], pubOn: 0 }, add = [], rem = [], addW = [], remW = [], pastGo = { 이전: 0, 이후: 0 };
+  let nA = 0;
   for (const id of ids) {
     const x = saved[id] && saved[id].row, y = cache[id] && cache[id].row; if (!x || !y || y.type !== 'apt') continue;
-    const d = String((y.a && y.a.bidDate) || ''), when = d >= today ? '입찰 남음' : '입찰 지남 ' + d.slice(5);
-    if (go(x) !== go(y)) add(`후보 ${go(y) ? '추가' : '제외'} · ${when} · ${y.assumedFail && !x.assumedFail ? '유찰 가정이 새로 붙음' : '유찰 가정 변화 없음'}`);
-    if (d >= today) for (const [n, f] of [['예상매도가', (r) => r.sale], ['예상낙찰가', (r) => r.winbid && r.winbid.price], ['추천가', (r) => r.pick && r.pick.ev && r.pick.ev.bid], ['판정', (r) => r.verdict]]) if (JSON.stringify(f(x)) !== JSON.stringify(f(y))) add(`입찰 남음 값 다름 · ${n}`);
+    const dd = ddMap[id];
+    if (dd == null || dd < 0) { pastGo.이전 += go(x) ? 1 : 0; pastGo.이후 += go(y) ? 1 : 0; continue; }
+    nA++;
+    A.sale.push((y.sale || 0) - (x.sale || 0));
+    const rx = x.pick && x.pick.ev ? x.pick.ev.bid : null, ry = y.pick && y.pick.ev ? y.pick.ev.bid : null;
+    if (rx != null && ry != null) A.rec.push(ry - rx);
+    const nx = x.pick && x.pick.atPred ? x.pick.atPred.net : null, ny = y.pick && y.pick.atPred ? y.pick.atPred.net : null;
+    if (nx != null && ny != null) A.net.push(ny - nx);
+    if (go(y) && !go(x)) add.push(id); if (go(x) && !go(y)) rem.push(id);
+    if (wa(y) && !wa(x)) addW.push(id); if (wa(x) && !wa(y)) remW.push(id);
   }
-  console.log(`저장본 비교(오늘 ${today}): ${JSON.stringify(Object.fromEntries(Object.entries(T).sort()))}`);
+  console.log(`【아파트 입찰 남음 ${nA}건】 공시가격 값 있는 물건 ${pubCov ? pubCov.known + '/' + pubCov.apt : '?'}`);
+  stat('예상매도가 변화(만원)', A.sale); stat('추천가 변화(만원)', A.rec); stat('예상 낙찰가 순이익 변화(만원)', A.net);
+  console.log(`  임장 후보: 추가 ${add.length} ${JSON.stringify(add)} · 제외 ${rem.length} ${JSON.stringify(rem)} / 양보 추가 ${addW.length} · 제외 ${remW.length}`);
+  console.log(`  (입찰 지난 물건의 후보 수 ${pastGo.이전} → ${pastGo.이후}, 참고)`);
+  // 빌라(입찰 남음)
+  const V = { bid: [], net: [] }, vAdd = [], vRem = []; let nV = 0;
+  if (villa && villa.ev) for (const id of Object.keys(villa.ev)) {
+    const y = villa.ev[id], x = savedV.ev[id]; if (!x || !y || y.pending) continue; nV++;
+    const bx = x.pn && x.pn.ev ? x.pn.ev : null, by = y.pn && y.pn.ev ? y.pn.ev : null;
+    if (bx && by) { V.bid.push(by.bid - bx.bid); V.net.push(by.net - bx.net); }
+    if (go(y) && !go(x)) vAdd.push(id); if (go(x) && !go(y)) vRem.push(id);
+  }
+  console.log(`【빌라 ${nV}건】`); stat('추천가 변화(만원)', V.bid); stat('추천가 순이익 변화(만원)', V.net);
+  console.log(`  임장 후보: 추가 ${vAdd.length} ${JSON.stringify(vAdd)} · 제외 ${vRem.length} ${JSON.stringify(vRem)}`);
+  const sw = Object.entries(swReport).sort((a, b) => b[1].n - a[1].n);
+  if (sw.length) { console.log(`【삼킨 예외】 실제로 예외가 난 자리 ${sw.length}곳, 합계 ${sw.reduce((t, e) => t + e[1].n, 0)}번`); sw.slice(0, 40).forEach(([l, c]) => console.log(`  줄 ${l} · ${c.n}번 · ${c.m}`)); }
   console.log(`시험 실행: ${ids.length}건 · 아무것도 저장하지 않고 끝`); process.exit(0);
 }
 const CH = 150, now = new Date().toISOString();

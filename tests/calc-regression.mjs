@@ -198,13 +198,16 @@ const results = await page.evaluate(async () => {
   }
   { // 2026-12-16: 화면의 순이익은 그 입찰가로 직접 계산한 값이어야 함(직선 추정·범위 밖 연장 금지 - 예상 낙찰가가 낮으면 500만+ 높게 나왔음)
     const a = { propType: 'villa', pyung: 18, addr: '서울특별시 강북구 수유동 1', dong: '수유동', minBid: '5000', appraisal: '40000' }, row = { a, minBid: 5000, pyung: 18 }, ve = { est: 40000 };
-    const base = Object.assign({}, a, { target: ve.est, repair: effRepairFee(a, 'villa', 18, null) });
+    const base = Object.assign({}, a, { target: ve.est, holdAuto: villaHoldMonths(a, undefined), repair: effRepairFee(a, 'villa', 18, null) });   // 2026-12-17: 빌라 보유개월 = 입력 > 환금성 곡선 > 12개월
     const s0 = solveAuctionBidFromRecord(Object.assign({}, base, { compTargetMargin: 2000 })), mp = { bid: s0.bid, margin: 2000, age: null }, wbPrice = 12000;
     const exact = netAtBidFromRecord(Object.assign({}, base, { actualBid: wbPrice })).net;
     const pl = villaBidPlan(row, ve, mp, { price: wbPrice, pred: Math.log(wbPrice / ve.est), est: ve.est });
     ok('빌라 예상 낙찰가 순이익 = 그 입찰가 직접 계산값', !!pl && pl.atPred.net === exact, [pl && pl.atPred.net, exact]);
-    const fn = villaNetFn(row, { ve, mp });
-    ok('빌라 입찰가별 순이익 함수도 직접 계산값', !!fn && fn(wbPrice) === exact, [fn && fn(wbPrice), exact]);
+    ok('빌라 보유개월: 입력 > 곡선 > 12개월', villaHoldMonths({ holdMonths: 5 }, null) === 5 && villaHoldMonths({}, null) === 12 && villaHoldMonths({}, { r500: { a6: 10, a12: 15 } }) === 7, [villaHoldMonths({}, { r500: { a6: 10, a12: 15 } })]);
+    { pubWonMap['pt1'] = 150000000; const x = { id: 'pt1', addr: '부산광역시 부산진구 1' }, y = { id: 'pt2', addr: '부산광역시 부산진구 1' };
+      ok('공시가격: 입력 > 수집값, 모르면 0(추정 안 함)', pubWonOf(x) === 150000000 && pubWonOf(y) === 0 && pubWonOf({ id: 'pt2', officialPriceWon: '90000000' }) === 90000000);
+      ok('저가주택 판정: 공시가격을 모르면 저가로 보지 않음(전에는 매도가×69%로 추정)', effLocalCheap(y, 20000) === false && effLocalCheap(x, 99999) === true); delete pubWonMap['pt1']; }
+    ok('빌라 입찰가별 순이익 함수(netAt)도 직접 계산값', !!pl && typeof pl.netAt === 'function' && pl.netAt(wbPrice) === exact, [pl && pl.netAt && pl.netAt(wbPrice), exact]);
     ok('아파트 입찰 계획의 순이익도 직접 계산(직선 추정 없음)', /netAtBidFromRecord/.test(String(bidPlanFor)) && !/interp\(b, *'(net|pre)'\)/.test(String(bidPlanFor)));
   }
   ledger.items = []; myAssets.items = [];
