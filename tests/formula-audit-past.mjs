@@ -43,7 +43,7 @@ await page.waitForTimeout(1500);
 
 // 과거 사례 내려받기(공개 읽기 API) → 계산에 필요한 칸만 남김
 const raw = await (await fetch(SITE + '/api/auction')).json();
-const KEEP = ['id', 'propType', 'addr', 'dong', 'bunji', 'floor', 'pyung', 'appraisal', 'minBid', 'bidDate', 'buildYear', 'bidMethod', 'officialPriceWon', 'assumedDeposit', 'holdMonths', 'households', 'elevatorCnt', 'siteRightsAreaM2', 'isAdjusted', 'isLocalCheap', 'houseRank', 'loanRate', 'repair', 'etc', 'moving', 'cleaning', 'evictionFee', 'unpaidMgmtFee'];
+const KEEP = ['id', 'propType', 'addr', 'dong', 'bunji', 'floor', 'pyung', 'appraisal', 'minBid', 'bidDate', 'buildYear', 'bidMethod', 'officialPriceWon', 'assumedDeposit', 'holdMonths', 'households', 'elevatorCnt', 'siteRightsAreaM2', 'isAdjusted', 'isLocalCheap', 'houseRank', 'loanRate', 'repair', 'etc', 'moving', 'cleaning', 'evictionFee', 'unpaidMgmtFee', 'rights', 'assumedFixed', 'assumedPrior'];
 let cases = raw.map((x, i) => { const o = { __i: i }; KEEP.forEach((k) => { if (x[k] != null && x[k] !== '') o[k] = x[k]; }); return o; }).filter((o) => parseInt(o.minBid) > 0 && parseFloat(o.pyung) > 0);
 if (LIMIT) cases = cases.slice(0, LIMIT);
 console.log(`과거 사례 ${raw.length}건 중 계산 가능 ${cases.length}건 · 빈 catch ${swN}곳에 횟수 세기 삽입`);
@@ -160,10 +160,74 @@ for (let i = 0; i < cases.length; i += CH) {
   for (const k of Object.keys(r.T)) agg.byType[k] = (agg.byType[k] || 0) + r.T[k];
   if ((i / CH) % 5 === 0) console.log(`  진행 ${agg.cases}/${cases.length}건 · 계산 ${agg.calls}회`);
 }
+// ② 빌라 판정 흐름(villaBidPlan)과 ③ 권리분석 인수금액(rightsWaterfall·assumedCostRec)
+for (let i = 0; i < cases.length; i += CH) {
+  const r = await page.evaluate((chunk) => {
+    const V = {}, EX = {}, K = { 빌라계획null: 0, 빌라infeasible: 0, 빌라추천있음: 0, 권리분석사례: 0, 권리분석실행: 0 }; let calls = 0;
+    const flag = (k, c, d) => { V[k] = (V[k] || 0) + 1; const a = EX[k] || (EX[k] = []); if (a.length < 4) a.push([c.__i, c.propType, d]); };
+    const bad = (x) => typeof x !== 'number' || !isFinite(x);
+    for (const c of chunk) {
+      const mb = parseInt(c.minBid), pyung = parseFloat(c.pyung);
+      if (c.propType === 'villa') {
+        for (const sk of [1.4, 2.4]) {
+          const S = Math.round(mb * sk), yr = c.buildYear ? parseInt(c.buildYear) : null, age = yr ? new Date().getFullYear() - yr : null;
+          const rp = effRepairFee(c, 'villa', pyung, yr);
+          for (const m of [1000, 3000]) for (const wk of [1.1, 1.6]) for (const liq of [null, { r500: { a6: 15, a12: 25 } }]) {
+            try {
+              const sv = solveAuctionBidFromRecord(Object.assign({}, c, { target: S, compTargetMargin: m, holdAuto: villaHoldMonths(c, liq), repair: rp })); calls++;
+              if (!sv || !(sv.bid > 0)) continue;
+              const row = { a: c, id: 'x', minBid: mb, pyung }, mp = { bid: sv.bid, margin: m, age }, wbp = Math.round(mb * wk), wb = { price: wbp, pred: Math.log(wbp / S), est: S };
+              const pl = villaBidPlan(row, { est: S }, mp, wb, liq); calls++;
+              if (!pl) { K.빌라계획null++; if (sv.bid >= mb) flag('빌라 계획이 null(입찰가 푸는 식은 값을 냄)', c, 'sv ' + sv.bid + ' / min ' + mb); continue; }
+              if (pl.infeasible) { K.빌라infeasible++; if (sv.bid >= mb) flag('빌라 infeasible인데 상한이 최저가 이상', c, sv.bid + '/' + mb); continue; }
+              if (pl.ev) {
+                K.빌라추천있음++;
+                if (pl.ev.bid < mb - 1 || pl.ev.bid > sv.bid + 1) flag('빌라 추천가가 [최저가, 상한] 밖', c, pl.ev.bid + ' not in ' + mb + '~' + sv.bid);
+                if (!(pl.ev.net > 0)) flag('빌라 추천가 순이익이 0 이하', c, pl.ev.net);
+                if (bad(pl.ev.p) || pl.ev.p < 0 || pl.ev.p > 1) flag('빌라 낙찰 확률이 0~1 밖', c, pl.ev.p);
+                const ex = netAtBidFromRecord(Object.assign({}, c, { target: S, holdAuto: villaHoldMonths(c, liq), repair: rp, actualBid: pl.ev.bid })); calls++;
+                if (ex && Math.abs(ex.net - pl.ev.net) > 1) flag('빌라 추천가 순이익 ≠ 그 입찰가 직접 계산', c, pl.ev.net + ' vs ' + ex.net);
+              }
+              if (pl.atPred && bad(pl.atPred.net)) flag('빌라 예상낙찰가 순이익이 숫자 아님', c, String(pl.atPred.net));
+              if (pl.pMax != null && (bad(pl.pMax) || pl.pMax < 0 || pl.pMax > 1)) flag('빌라 상한 낙찰 확률이 0~1 밖', c, pl.pMax);
+              if (pl.netAt) { let prev = Infinity; for (const f of [1, 1.05, 1.15, 1.3, 1.6]) { const n = pl.netAt(mb * f); if (n > prev + 1) { flag('빌라 계획 순이익 함수가 입찰가↑에 증가', c, prev + '→' + n); break; } prev = n; } }
+              // 확률은 입찰가가 오를수록 줄지 않아야 함
+              let pp = -1; for (const f of [1, 1.1, 1.3, 1.6, 2]) { const q = villaProbAt(wb, mb * f); calls++; if (q + 1e-9 < pp) { flag('빌라 낙찰 확률이 입찰가↑에 감소', c, pp + '→' + q); break; } pp = q; }
+            } catch (e) { flag('빌라 계획 예외', c, String(e && e.message || e).slice(0, 70)); }
+          }
+        }
+      }
+      if (c.rights && ((c.rights.tenants && c.rights.tenants.length) || (c.rights.registry && c.rights.registry.length))) {
+        K.권리분석사례++; const cc = Object.assign({}, c); let prev = Infinity;
+        for (const f of [0.8, 1, 1.2, 1.6, 2.2, 3]) {
+          const B = Math.round(mb * f), bidWon = B * 10000, before = JSON.stringify(c.rights);
+          try {
+            const w = rightsWaterfall(c.rights, bidWon, { addr: c.addr, extraPriorWon: 0 }); calls++; K.권리분석실행++;
+            if (JSON.stringify(c.rights) !== before) flag('권리분석이 입력(rights)을 바꿈', c, '');
+            if (!w || bad(w.assumedWon)) { flag('인수금액이 숫자 아님', c, String(w && w.assumedWon)); continue; }
+            if (w.assumedWon < 0) flag('인수금액 음수', c, w.assumedWon);
+            const paid = (w.steps || []).reduce((t, x) => t + (x.paid || 0), 0);
+            if (paid > bidWon + 1) flag('배당 합계가 입찰대금보다 큼', c, Math.round(paid / 10000) + '>' + B);
+            (w.steps || []).forEach((x) => { if (bad(x.paid) || x.paid < 0 || x.paid > x.claim + 1) flag('배당액이 청구액 밖', c, x.label + ' ' + x.paid + '/' + x.claim); });
+            if (w.assumedWon > prev + 1) flag('입찰가↑에 인수금액 증가', c, Math.round(prev / 10000) + '→' + Math.round(w.assumedWon / 10000)); prev = w.assumedWon;
+            const ac = assumedCostRec(Object.assign({}, c), B); calls++;
+            if (bad(ac) || ac < 0) flag('assumedCostRec 값 이상', c, String(ac));
+            else if (Math.abs(ac - Math.round(w.assumedWon / 10000)) > 1 && !(parseInt(c.assumedFixed) > 0 || parseInt(c.assumedDeposit) > 0)) flag('assumedCostRec ≠ rightsWaterfall 인수금액', c, ac + ' vs ' + Math.round(w.assumedWon / 10000));
+          } catch (e) { flag('권리분석 예외', c, String(e && e.message || e).slice(0, 70)); }
+        }
+        try { const st = rightsStopFor(c); calls++; } catch (e) { flag('rightsStopFor 예외', c, String(e && e.message || e).slice(0, 70)); }
+      }
+    }
+    return { V, EX, calls, K };
+  }, cases.slice(i, i + CH));
+  agg.calls += r.calls; agg.K = agg.K || {}; Object.keys(r.K).forEach((k) => { agg.K[k] = (agg.K[k] || 0) + r.K[k]; });
+  for (const k of Object.keys(r.V)) { agg.v[k] = (agg.v[k] || 0) + r.V[k]; const e = agg.ex[k] || (agg.ex[k] = []); r.EX[k].forEach((x) => { if (e.length < 5) e.push(x); }); }
+}
 const sw = await page.evaluate(() => window.__swc || {});
 const swList = Object.entries(sw).sort((a, b) => b[1].n - a[1].n).map(([l, c]) => ({ line: +l, n: c.n, msg: c.m }));
 await browser.close(); server.close();
 console.log(`\n===== 결과 =====\n사례 ${agg.cases}건(${JSON.stringify(agg.byType)}) · 계산 ${agg.calls}회 · 앱 스크립트 오류 ${pageErrors.length}건`);
+console.log('【시험이 실제로 돈 범위】', JSON.stringify(agg.K));
 const keys = Object.keys(agg.v).sort((a, b) => agg.v[b] - agg.v[a]);
 console.log(keys.length ? '【계산식 위반 유형】' : '위반 없음');
 keys.forEach((k) => console.log(`  ${agg.v[k]}회 · ${k} · 예시(일련번호,종류,값) ${JSON.stringify(agg.ex[k])}`));
