@@ -63,15 +63,18 @@ console.log('앱 여는 중…');
 page.on('console', (m) => { if (m.type() === 'error') console.log('화면 오류:', m.text().slice(0, 200)); });
 let kakaoFail = false;   // 2026-12-16: 카카오 지도 SDK가 시간 초과로 안 받아지면 앱이 입찰후보를 시작하지 못함 → 5분 기다리지 않고 빨리 다시 시도/중단하려고 표시
 page.on('requestfailed', (q) => { if (/dapi\.kakao\.com/.test(q.url())) kakaoFail = true; console.log('요청 실패:', q.url().split('?')[0].slice(0, 120), q.failure() && q.failure().errorText); });
-if (process.env.LOCAL_HTML === '1') {   // 시험 전용(DRY): 배포 전 앱 코드(이 저장소의 public/index.html)로 계산해 현재 저장본과 비교
-  let html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-  if (process.env.SWALLOW === '1') {   // 빈 catch 블록이 실제로 몇 번 예외를 삼키는지 세기 위해 시험용으로만 바꿈(줄 수는 그대로)
-    let line = 1, last = 0;
-    html = html.replace(/catch\s*\((\w+)\)\s*\{\s*(?:\/\*[^*]*\*\/)?\s*\}/g, (m, v, off) => { line += (html.slice(last, off).match(/\n/g) || []).length; last = off; return `catch (${v}) { window.__sw && window.__sw(${line}, ${v}); }`; });
-    await page.addInitScript(() => { window.__swc = {}; window.__sw = (l, e) => { const c = window.__swc[l] || (window.__swc[l] = { n: 0, m: '' }); c.n++; if (!c.m) c.m = String(e && e.message || e).slice(0, 80); }; });
-  }
-  await page.route((u) => u.origin === new URL(SITE).origin && (u.pathname === '/' || u.pathname === '/index.html'), (r) => r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html }));
-  console.log(`시험용 앱 코드 사용(저장소 public/index.html${process.env.SWALLOW === '1' ? ', 삼킨 예외 세기' : ''})`);
+if (process.env.LOCAL_HTML === '1' || process.env.SWALLOW === '1') {   // 시험 전용(DRY): ① LOCAL_HTML=배포 전 앱 코드(저장소 public/index.html)로 계산 ② SWALLOW=빈 catch가 삼킨 예외 횟수 세기(LOCAL 없으면 지금 배포된 코드 기준 = 비교 대조군)
+  const localHtml = process.env.LOCAL_HTML === '1' ? fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8') : null;
+  if (process.env.SWALLOW === '1') await page.addInitScript(() => { window.__swc = {}; window.__sw = (l, e) => { const c = window.__swc[l] || (window.__swc[l] = { n: 0, m: '' }); c.n++; if (!c.m) c.m = String(e && e.message || e).slice(0, 80); }; });
+  await page.route((u) => u.origin === new URL(SITE).origin && (u.pathname === '/' || u.pathname === '/index.html'), async (r) => {
+    let html = localHtml !== null ? localHtml : await (await r.fetch()).text(), cnt = 0;
+    if (process.env.SWALLOW === '1') {   // 줄 수는 그대로 두고 빈 catch에 횟수 세기만 넣음(시험용)
+      let line = 1, last = 0; const src = html;
+      html = src.replace(/catch\s*\((\w+)\)\s*\{\s*(?:\/\*[^*]*\*\/)?\s*\}/g, (m, v, off) => { cnt++; line += (src.slice(last, off).match(/\n/g) || []).length; last = off; return `catch (${v}) { window.__sw && window.__sw(${line}, ${v}); }`; });
+    }
+    console.log(`앱 코드: ${localHtml !== null ? '저장소 public/index.html' : '지금 배포된 코드'}${process.env.SWALLOW === '1' ? ` · 빈 catch ${cnt}곳에 횟수 세기 삽입` : ''}`);
+    await r.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
+  });
 }
 await page.goto(SITE, { waitUntil: 'load' });
 if (ONLY) { await page.waitForFunction(() => typeof auctionList !== 'undefined' && auctionList.length > 1000 && typeof initMap === 'function' && !!window.map, null, { timeout: 60000 }).catch(() => {}); await page.waitForTimeout(2000); } else await page.waitForTimeout(10000);   // 한 사건 계산은 물건 목록이 도착하면 바로 시작(고정 10초 대신. 2026-12-16 속도)
@@ -435,6 +438,7 @@ try {
     return { dd, apt, known, sw: window.__swc || {} };
   });
   ddMap = x.dd; pubCov = { apt: x.apt, known: x.known }; swReport = x.sw;
+  if (process.env.SWALLOW === '1') { const pr = await page.evaluate(() => { const ok = typeof window.__sw === 'function'; if (ok) { window.__sw(-1, 'probe'); } const n = Object.keys(window.__swc || {}).length; delete (window.__swc || {})[-1]; return { ok, n }; }); console.log(`삼킨 예외 세기 작동 확인: 함수 ${pr.ok ? '있음' : '없음'}`); }
 } catch (e) { console.log('시험 보조 값 읽기 실패:', String(e).slice(0, 100)); }
 await browser.close();
 // 2026-10-21(사용자: 입찰후보 저장 계산 불러오는 시간이 김) - 임장 후보를 앞쪽 묶음에 모아 앱이 후보부터 받고 화면을 먼저 채우게 함(나머지는 뒤에서)
