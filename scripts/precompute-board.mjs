@@ -434,7 +434,7 @@ let ddMap = {}, pubCov = null, swReport = {};
 try {
   const x = await page.evaluate(() => {
     const dd = {}; let apt = 0, known = 0;
-    bidBoardRows.forEach((r) => { if (r.a) dd[r.id] = r.dday ? r.dday.diffDays : null; if (r.type === 'apt' && r.dday && r.dday.diffDays >= 0 && !r.pending && !r.skippedPast) { apt++; if (pubWonOf(r.a) > 0) known++; } });
+    bidBoardRows.forEach((r) => { if (r.a) dd[r.id] = r.dday ? r.dday.diffDays : null; if (r.type === 'apt' && r.dday && r.dday.diffDays >= 0 && !r.pending && !r.skippedPast) { apt++; if (typeof pubWonOf === "function" && pubWonOf(r.a) > 0) known++; } });
     return { dd, apt, known, sw: window.__swc || {} };
   });
   ddMap = x.dd; pubCov = { apt: x.apt, known: x.known }; swReport = x.sw;
