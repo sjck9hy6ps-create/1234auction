@@ -24431,7 +24431,7 @@ function canonCost(row) {
    row.recBid는 최저가 아래여도 채워 두는 계산용 값 → 아파트는 목록과 같은 추천가 고르기 결과만, 최저가보다 낮으면 표시 안 함 */
 function recShown(r) {
     if (!r) return null;
-    var b = r.type === 'apt' && !r.saleFromListing ? (r.pick && r.pick.ev && r.pick.ev.bid) : r.recBid;
+    var b = r.type === 'apt' ? (r.pick && r.pick.ev && r.pick.ev.bid) : r.recBid;
     return b > 0 && !(r.minBid && b < r.minBid) ? b : null;
 }
 /* 상세 창 '예상 순수익' 칸에 후보 판정 순이익(예상 낙찰가 입찰 시)을 한 줄 덧붙임(2026-12-15, 표시만 - 판정·추천가·순이익 계산은 그대로). 근거(과거 빌라 낙찰 691건): 추천가·예상 낙찰가·+5% 입찰의 사례당 기대 순익이 잡음 안(1,886·1,928·1,941만) */
@@ -26952,8 +26952,8 @@ function renderEstimateSummary() {
     var est = getCompEstValue();
     var predictedSale = (marketAdj && marketAdj.blendedValue) ? marketAdj.blendedValue : (est ? est.estValue : null);
     // 2026-10(사용자 결정): 아파트는 같은 단지 실거래가 충분해 ①을 입찰 판단 카드·입찰후보 보드와 같은 계산(같은 단지 실거래)으로 통일하고
-    // 호가·매물재고는 아래 참고 정보로만 둠. 빌라는 같은 건물 거래가 드물어 호가·매물재고가 실제 시세 판단에 중요 - 기존 ① 그대로 쓰고
-    // 입찰 판단 카드가 이 값을 따라감(renderAuctionSummaryCard 참고).
+    // 호가·매물재고는 아래 참고 정보로만 둠. 빌라는 같은 건물 거래가 드물어 호가·매물재고가 실제 시세 판단에 중요 - 기존 ① 그대로 둠.
+    // 입찰 판단 카드는 이 값이 아니라 입찰후보와 같은 빌라 판정 값을 씀(2026-12-20, villaSummaryVals 참고).
     var row1Sub = document.querySelector('#est-row-1-value') && document.querySelector('#est-row-1-value').parentElement.nextElementSibling;
     var curAuctionId = (document.getElementById('auction-id') || {}).value;
     var curAuction = curAuctionId ? auctionList.find(function(x) { return x.id === curAuctionId; }) : null;
@@ -26971,7 +26971,7 @@ function renderEstimateSummary() {
         try { vEst = calcVillaSaleEstimate(); } catch (e) { vEst = null; }
         if (vEst && vEst.value) predictedSale = vEst.value;
         renderVillaEstimateSteps(vEst);
-        if (row1Sub && row1Sub.classList.contains('est-sub')) row1Sub.textContent = '주변 실거래 → 호가 → 매물재고 순서로 반영 (빌라는 이 값으로 입찰 판단)';
+        if (row1Sub && row1Sub.classList.contains('est-sub')) row1Sub.textContent = '주변 실거래 → 호가 → 매물재고 순서로 반영 (참고용 - 위 입찰 판단은 입찰후보와 같은 빌라 계산값)';
     } else if (row1Sub && row1Sub.classList.contains('est-sub')) {
         row1Sub.textContent = '호가·매물재고·유사물건·비교물건 반영';
     }
@@ -35357,6 +35357,46 @@ function buildPriceLadderSvg(minBid, rec, sale) {
         + tick(minBid, '#6b7280') + tick(rec, '#16a34a') + tick(sale, '#1e5eff') + '</svg>'
         + '<div class="am-legend">' + leg('#6b7280', '최저가', minBid) + leg('#16a34a', '추천 입찰가', rec) + leg('#1e5eff', '예상매도가', sale) + '</div>';
 }
+/* 빌라 '입찰 판단' 값(2026-12-20): 예전엔 아파트 방식 값(row.sale·recBid·verdict)을 읽어 목록·상세와 달랐음(2026-12-15 전수조사 문제 1) →
+   목록·상세와 같은 빌라 판정(villaEval)과 화면 공통 순이익(shownPe)만 읽음. 여기서 따로 계산하지 않음 */
+function villaSummaryVals(r) {
+    if (!r.metro) return { state: 'none' };   // 지방 빌라는 빌라 판정 대상이 아님(villaMetroRows와 같은 기준)
+    var ev = villaEval(r), vs = (ev && ev.visit) || {};
+    if (!ev || ev.pending) return { state: 'loading' };
+    if (ev.dawnWait) return { state: 'wait' };
+    var pe = shownPe(r, ev.pn && ev.pn.ev), rec = pe && pe.bid > 0 ? pe.bid : null;
+    return { state: 'ok', sale: ev.ve && ev.ve.est > 0 ? ev.ve.est : null, lvl: ev.ve ? villaLvlName(ev.ve.lvl) : '', rec: rec, net: rec ? pe.net : null, p: rec ? pe.p : null,
+        winbid: ev.wb && ev.wb.price > 0 ? ev.wb.price : null, roomPct: rec && r.minBid ? Math.round((rec - r.minBid) / r.minBid * 1000) / 10 : null,
+        liq: ev.liq || null, go: !!vs.go, watch: !!vs.watch, why: vs.why || '', warns: vs.warns || [] };
+}
+var amVillaWaitT = null;
+function villaSummaryCardHtml(a, r) {
+    var x = villaSummaryVals(r), msg = function(t) { return '<div class="pn-card am-sum"><b style="font-size:14px;">입찰 판단</b><div class="pn-muted" style="margin-top:4px;">' + t + '</div></div>'; };
+    if (x.state === 'none') return msg('지방 빌라는 빌라 계산 대상이 아니라 예상매도가·추천 입찰가를 보여 주지 않아요');
+    if (x.state === 'wait') return msg(DAWN_WAIT_TEXT);
+    if (x.state === 'loading') {   // 저장된 빌라 계산을 받은 뒤 이 물건 창이 아직 열려 있으면 다시 그림
+        if (!villaRestoreState) villaRestoreCalc();
+        clearTimeout(amVillaWaitT);
+        amVillaWaitT = setTimeout(function() { var m = document.getElementById('auction-modal'); if (m && getComputedStyle(m).display !== 'none' && String((document.getElementById('auction-id') || {}).value) === String(a.id)) renderAuctionSummaryCard(a); }, 500);
+        return msg('저장된 계산을 불러오는 중…');
+    }
+    var st = function(k, val, sub) { return '<div class="pn-stat"><div class="k">' + k + '</div><div class="v">' + val + '</div>' + (sub ? '<div class="s">' + sub + '</div>' : '') + '</div>'; };
+    var f = function(v) { return v != null ? pnFmtEok(Math.round(v)) : '-'; }, col = x.go ? ['#2e7d32', '#e8f5e9'] : (x.watch ? ['#92400e', '#fffbeb'] : ['#c62828', '#ffebee']);
+    var room = x.roomPct == null ? '-' : '<span style="color:' + (x.roomPct >= 0 ? '#16a34a' : '#dc2626') + ';">' + (x.roomPct >= 0 ? '+' : '') + x.roomPct + '%</span>';
+    var chips = (x.why ? [x.why] : []).concat(x.warns);
+    return '<div class="pn-card am-sum"><div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;"><b style="font-size:14px;">입찰 판단</b>'
+        + '<span class="bb-verdict" style="color:' + col[0] + ';background:' + col[1] + ';font-weight:700;border-radius:10px;padding:1px 8px;font-size:12px;">' + (r.assumedFail ? '유찰되면 ' : '') + verdictText(x.go, x.watch) + '</span>'
+        + (r.dday ? '<span class="pn-muted" style="margin-left:auto;">' + r.dday.label + '</span>' : '') + '</div>'
+        + buildPriceLadderSvg(r.minBid, x.rec, x.sale)
+        + '<div class="pn-stats">'
+        + st('예상매도가', f(x.sale), x.lvl ? bbEsc(x.lvl) + ' 기준' : '')
+        + st('추천 입찰가', f(x.rec), x.rec ? (x.net != null ? '순이익 ' + f(x.net) : '') + (x.p != null ? ' · 낙찰 ' + Math.round(x.p * 100) + '%' : '') : '추천가 없음')
+        + st('최저가 대비', room, r.minBid ? '최저 ' + pnFmtEok(r.minBid) : '')
+        + st('예상 낙찰가', f(x.winbid), '')
+        + st('생활권 거래', x.liq && x.liq.r500 ? (x.liq.r500.a6 + x.liq.r500.a12) + '건' : '-', '반경 500m · 12개월')
+        + st('유찰', r.fails == null ? '-' : (r.fails === 0 ? '신건' : r.fails + '회'), r.risk ? '지역위험 ' + r.risk.level : '')
+        + '</div>' + (chips.length ? '<div class="am-chips">' + chips.map(function(t) { return '<span>' + bbEsc(t) + '</span>'; }).join('') + '</div>' : '') + '</div>';
+}
 function renderAuctionSummaryCard(a) {
     var body = document.querySelector('#auction-modal .modal-body');
     if (!body) return;
@@ -35367,18 +35407,6 @@ function renderAuctionSummaryCard(a) {
     try { r = computeBidBoardRow(a); } catch (e) { r = null; }
     if (!r) { box.innerHTML = ''; return; }
     if (r.awaitingDawn) { box.innerHTML = '<div class="pn-muted">' + DAWN_WAIT_TEXT + '</div>'; return; }
-    // 빌라: 등록 화면의 ①(호가·매물재고 반영) 값으로 추천 입찰가·여유를 다시 계산
-    var modalSale = deviceCalcOn() ? window.__predictedSaleValue : 0;
-    if (a.propType === 'villa' && modalSale > 0) {
-        try {
-            var rm = riskMarginFor(modalSale, r.own, r.risk, r.popEff);
-            var rec = solveAuctionBidFromRecord(Object.assign({}, a, { target: modalSale, compTargetMargin: rm ? rm.margin : 2000,
-                repair: parseInt(a.repair) || calcRepairFee('villa', parseFloat(a.pyung) || 0, subjBuildYear(a)) || 0 }));
-            r = Object.assign({}, r, { sale: modalSale, margin: rm ? rm.margin : null, recBid: rec ? rec.bid : null, saleFromListing: true });
-            r.roomPct = r.recBid && r.minBid ? Math.round((r.recBid - r.minBid) / r.minBid * 1000) / 10 : null;
-            if (r.verdict !== 'nodata' && r.recBid && r.minBid) r.verdict = r.recBid < r.minBid ? 'no' : (r.verdict === 'no' ? 'check' : r.verdict);
-        } catch (e) {}
-    }
     /* 이미 매각(낙찰)된 물건은 앞으로 입찰할 것처럼 추천가·마진을 보여 주지 않고 결과만 보여 줌(2026-11-01) */
     var soldWon = (a.courtResult === '매각' && parseInt(a.soldPrice) > 0) ? parseInt(a.soldPrice) : 0, soldTank = a.rights && a.rights.tankSoldWon ? Math.round(a.rights.tankSoldWon / 10000) : 0;
     if (a.courtResult === '매각' || soldTank) {
@@ -35387,6 +35415,7 @@ function renderAuctionSummaryCard(a) {
             + '<div class="pn-muted" style="line-height:1.6;">' + (sw ? '낙찰가 <b>' + pnFmtEok(sw) + '</b>' + (mn ? ' (최저가 ' + pnFmtEok(mn) + ' 대비 ' + Math.round(sw / mn * 1000) / 10 + '%' + (ap0 ? ', 감정가 대비 ' + Math.round(sw / ap0 * 1000) / 10 + '%' : '') + ')' : '') : '매각 결과가 있어요(낙찰가는 확인되지 않았어요)') + (a.courtResultDate ? ' · 매각일 ' + a.courtResultDate : '') + '<br>입찰 대상이 아니라 추천 입찰가와 마진 계산은 보여 주지 않아요. 같은 단지 다음 물건을 볼 때 참고용 낙찰 사례로 쓰여요.</div></div>';
         return;
     }
+    if (a.propType === 'villa') { box.innerHTML = villaSummaryCardHtml(a, r); return; }   // 빌라: 목록·상세와 같은 빌라 판정 값
     var v = BID_BOARD_VERDICT[r.verdict];
     var st = function(k, val, sub) { return '<div class="pn-stat"><div class="k">' + k + '</div><div class="v">' + val + '</div>' + (sub ? '<div class="s">' + sub + '</div>' : '') + '</div>'; };
     var room = r.roomPct == null ? '-' : (r.roomPct >= 0 ? '<span style="color:#16a34a;">+' + r.roomPct + '%</span>' : '<span style="color:#dc2626;">' + r.roomPct + '%</span>');
@@ -35396,7 +35425,7 @@ function renderAuctionSummaryCard(a) {
         + (r.dday ? '<span class="pn-muted" style="margin-left:auto;">' + r.dday.label + '</span>' : '') + '</div>'
         + buildPriceLadderSvg(r.minBid, recShown(r), r.sale)
         + '<div class="pn-stats">'
-        + st('예상매도가', r.sale ? pnFmtEok(r.sale) : '-', r.saleFromListing ? '호가·매물 반영' : (r.salePresale ? '분양권 ' + r.salePresale.n + '건' : (r.own ? '같은 단지 ' + r.own + '건' : '')) + (r.ownStats && r.ownStats.recent ? '<br>최근 ' + r.ownStats.recent.date.slice(2, 7).replace('-', '.') + ' ' + r.ownStats.recent.floor + '층 ' + pnFmtEok(r.ownStats.recent.price) + (r.ownStats.recent.similarFloor ? '' : '(다른 층)') : ''))
+        + st('예상매도가', r.sale ? pnFmtEok(r.sale) : '-', (r.salePresale ? '분양권 ' + r.salePresale.n + '건' : (r.own ? '같은 단지 ' + r.own + '건' : '')) + (r.ownStats && r.ownStats.recent ? '<br>최근 ' + r.ownStats.recent.date.slice(2, 7).replace('-', '.') + ' ' + r.ownStats.recent.floor + '층 ' + pnFmtEok(r.ownStats.recent.price) + (r.ownStats.recent.similarFloor ? '' : '(다른 층)') : ''))
         + st('추천 입찰가', recShown(r) ? pnFmtEok(recShown(r)) : '-', recShown(r) && r.margin ? '마진 ' + pnFmtEok(r.margin) : '')
         + st('최저가 대비', room, r.minBid ? '최저 ' + pnFmtEok(r.minBid) : '')
         + st('생활권 거래량', r.liv && r.liv.rank ? r.liv.rank + '위/' + r.liv.of : '-', r.liv ? (r.liv.radius / 1000) + 'km' : '')

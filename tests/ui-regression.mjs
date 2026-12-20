@@ -103,6 +103,31 @@ try {
   ok('화면: 저장 결과가 없으면 새벽 대기, 있으면 계산 버전이 달라도 그대로', dc.apt && dc.saved === 12345, JSON.stringify(dc));
   ok('화면: 물건 입력값을 바꾸면 새벽 대기', dc.edited, JSON.stringify(dc));
 } catch (e) { ok('보여 주기 전용 시험 진행 중 예외 없음', false, e.message); }
+// 2026-12-20: 빌라 등록·수정 창의 '입찰 판단'은 아파트 방식 값(row.sale·recBid·verdict)이 아니라 목록·상세와 같은 빌라 판정 값을 보여 줘야 함(2026-12-15 전수조사 문제 1)
+try {
+  const vs = await page.evaluate(() => {
+    const keep = { row: window.computeBidBoardRow, ev: window.villaEval, state: villaRestoreState }; window.__viewerOnly = true; villaRestoreState = 2;
+    const a = { id: 't-vsum', addr: '서울특별시 강북구 수유동 1', dong: '수유동', bunji: '1', pyung: 18, minBid: '12000', appraisal: '30000', bidDate: '2099-01-01', propType: 'villa' };
+    const row = { id: a.id, a, type: 'villa', metro: true, minBid: 12000, appraisal: 30000, pyung: 18, fails: 2, dday: null, notes: [], warns: ['아파트식 경고'], sale: 33333, recBid: 22222, margin: 2000, roomPct: 85, verdict: 'yes' };
+    const ok1 = { sig: 'x', ve: { est: 25000, lvl: '동5+' }, mp: { margin: 2500, age: 10 }, wb: { price: 17000 }, pn: { ev: { bid: 15000, net: 3000, p: 0.42 } }, liq: { r500: { a6: 7, a12: 5, a24: 9 } }, visit: { go: false, watch: true, why: '빌라 판정 이유', warns: ['빌라 경고'] } };
+    let ev = ok1; window.computeBidBoardRow = () => row; window.villaEval = () => ev;
+    document.getElementById('auction-modal').style.display = 'block'; document.getElementById('auction-id').value = a.id;
+    const draw = () => { renderAuctionSummaryCard(a); return document.getElementById('am-summary').innerText; }, out = {};
+    out.ok = draw(); out.net = pnFmtEok(Math.round(shownPe(row, ok1.pn.ev).net)); out.v = [25000, 15000, 17000].map(pnFmtEok); out.apt = [33333, 22222].map(pnFmtEok); out.label = verdictText(false, true);
+    ev = Object.assign({}, ok1, { pn: { infeasible: true, max: 9000, atPred: { bid: 17000, net: 100 } }, visit: { go: false, why: '마진 부족' } }); out.noRec = draw(); out.noRecVal = villaSummaryVals(row).rec;
+    ev = { sig: 'dawnwait', dawnWait: true, visit: { go: false, why: DAWN_WAIT_TEXT } }; out.wait = draw(); out.waitText = DAWN_WAIT_TEXT;
+    ev = { sig: 'pending', pending: true, visit: { go: false } }; out.load = draw();
+    ev = ok1; out.reload = null; return new Promise((res) => setTimeout(() => { out.reload = document.getElementById('am-summary').innerText;
+      row.metro = false; out.local = draw(); row.metro = true; a.courtResult = '매각'; a.soldPrice = '16000'; out.sold = draw();
+      document.getElementById('auction-modal').style.display = 'none'; document.getElementById('auction-id').value = ''; window.computeBidBoardRow = keep.row; window.villaEval = keep.ev; villaRestoreState = keep.state; delete window.__viewerOnly; res(out); }, 900));
+  });
+  const noApt = (t) => vs.apt.every((x) => !t.includes(x)) && !t.includes('아파트식 경고') && !t.includes('추천 입찰가\n' + vs.apt[1]);
+  ok('빌라 입찰 판단: 목록·상세와 같은 빌라 값(매도가·추천가·낙찰가·순이익·판정)', vs.v.every((x) => vs.ok.includes(x)) && vs.ok.includes('순이익 ' + vs.net) && vs.ok.includes('낙찰 42%') && vs.ok.includes(vs.label) && vs.ok.includes('빌라 경고') && vs.ok.includes('12건'), vs.ok);
+  ok('빌라 입찰 판단: 아파트 방식 값이 나오지 않음', noApt(vs.ok) && noApt(vs.noRec) && noApt(vs.local), vs.ok);
+  ok('빌라 입찰 판단: 추천가가 없으면 없다고 표시', vs.noRecVal === null && vs.noRec.includes('추천가 없음'), vs.noRec);
+  ok('빌라 입찰 판단: 저장 계산이 없으면 새벽 대기, 받는 중이면 받은 뒤 다시 그림', vs.wait.includes(vs.waitText) && vs.load.includes('불러오는 중') && vs.reload.includes(vs.v[0]), JSON.stringify([vs.wait, vs.load, vs.reload]));
+  ok('빌라 입찰 판단: 지방 빌라는 안내만, 낙찰된 사건은 결과만', vs.local.includes('지방 빌라') && vs.sold.includes('이미 낙찰된 사건') && !vs.sold.includes('순이익'), JSON.stringify([vs.local, vs.sold]));
+} catch (e) { ok('빌라 입찰 판단 시험 진행 중 예외 없음', false, e.message); }
 ok('화면 시험 중 스크립트 오류 없음', errors.length === 0, errors.slice(0, 3).join(' | '));
 await browser.close(); server.close();
 const failed = R.filter((r) => !r.pass);
