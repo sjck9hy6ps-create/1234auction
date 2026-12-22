@@ -158,17 +158,32 @@ let repMap = {};
 const latest = await page.evaluate(() => {
   const rows = [];
   bidBoardRows.forEach(function (r) {
-    if (r.a && !r.pending && !r.skippedPast && r.type && !(r.verdict === 'nodata' && !r.loaded && r.a.lat)) { const row = boardRowForCache(r); if (row) rows.push([r.id, { sig: boardBaseSig(r.a), at: Date.now(), row: row }]); }
+    if (r.a && !r.pending && !r.skippedPast && r.type && !(r.verdict === 'nodata' && !r.loaded && r.a.lat)) { const row = boardRowForCache(r); if (row) rows.push(JSON.stringify([r.id, { sig: boardBaseSig(r.a), at: Date.now(), row: row }])); }
   });
   window.__latestRows = rows;
   return { sig: boardFinalSig(), n: rows.length };
 });
-latest.rows = {};
-for (let i = 0; i < latest.n; i += 1000) {   // 1만 건이 넘어 한 번에 넘기면 브라우저가 끊김 → 나눠 받음
-  for (const [id, ent] of await page.evaluate((from) => window.__latestRows.slice(from, from + 1000), i)) latest.rows[id] = ent;
-}
-await page.evaluate(() => { window.__latestRows = null; });
-const cache = (await page.evaluate(async () => await listIdbOp('readonly', function (st) { return st.get(BOARD_CACHE_KEY); }))) || {};
+/* 2026-12-22: 12-21·12-22 전체 계산이 여기서 두 번 끊김(객체 1,000건씩 넘기던 중 'Execution context was destroyed').
+   글자(JSON)로 바꿔 200건씩 넘기고, 넘긴 것은 브라우저에서 바로 비움. 어디서 끊겼는지 보이게 진행도 남김 */
+const pullRows = async (label, n) => {
+  const out = {}; let got = 0;
+  for (let i = 0; i < n; i += 200) {
+    const part = await page.evaluate((from) => { const a = window.__latestRows, x = '[' + a.slice(from, from + 200).join(',') + ']'; for (let k = from; k < Math.min(from + 200, a.length); k++) a[k] = null; return x; }, i);
+    for (const [id, ent] of JSON.parse(part)) { out[id] = ent; got++; }
+    if (i % 4000 === 0) console.log(`${label} 받는 중 ${Math.min(i + 200, n)}/${n}`);
+  }
+  await page.evaluate(() => { window.__latestRows = null; });
+  if (got !== n) throw new Error(`${label} 건수가 맞지 않음: ${got}/${n}`);
+  return out;
+};
+console.log(`계산 결과 ${latest.n}건 넘겨받기 시작`);
+latest.rows = await pullRows('계산 결과', latest.n);
+const cacheN = await page.evaluate(async () => {
+  const c = (await listIdbOp('readonly', function (st) { return st.get(BOARD_CACHE_KEY); })) || {};
+  window.__latestRows = Object.keys(c).map((id) => JSON.stringify([id, c[id]]));
+  return window.__latestRows.length;
+});
+const cache = await pullRows('브라우저 저장분', cacheN);
 { let n = 0; for (const id of Object.keys(latest.rows)) if (cache[id]) { cache[id] = latest.rows[id]; n++; } console.log(`다시 계산한 값을 저장본에 담음 ${n}건`); }
 { // 수리비 비교는 브라우저 저장소를 거치지 않고 직접 담음(거치면 앱의 자체 저장에 덮여 0건이 올라갔음)
   let k = 0; for (const id of Object.keys(repMap)) if (cache && cache[id] && cache[id].row) { cache[id].row._repSc = repMap[id]; k++; }
