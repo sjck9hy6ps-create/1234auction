@@ -21,6 +21,8 @@ for (const pre of PRE) {
     if (error) { console.error('❌ 읽기 실패로 중단(이전에 올린 파일은 그대로 유지)'); process.exit(1); }
     if (!data || !data.length) break;
     for (const r of data) {
+      /* 2026-12-23: 저장된 행마다 계산 때 쓴 '대장·후발 자료 전체'의 사본(_uvV·_ovV, 행당 약 0.7MB)이 들어가 묶음이 26MB를 넘어 올리기가 실패함. 이 두 값은 같은 자료인지 확인용 표시일 뿐이라(불러오면 다시 만들어짐) 빼도 값은 같음 */
+      try { const its = r.payload && r.payload.items; if (its) for (const k of Object.keys(its)) { const rw = its[k] && its[k].row; if (rw) { delete rw._uvV; delete rw._ovV; } } } catch (e) {}
       const name = r.id.slice(6).replace(/\|/g, '_') + '.json', body = JSON.stringify(r.payload ?? {});
       if (body.length > 24 * 1024 * 1024) { console.error(`❌ ${name} ${(body.length / 1048576).toFixed(1)}MB - Pages 파일 한도(25MB) 초과`); process.exit(1); }
       fs.writeFileSync('dist/b/' + name, body); files++; bytes += body.length; seen[pre] = (seen[pre] || 0) + 1; last = r.id;
