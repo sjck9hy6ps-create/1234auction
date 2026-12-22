@@ -13219,13 +13219,17 @@ function renderCurCalcSummary(id) {
     var rec = null, net = null, sale = null, margin = null, p = null, verdict = '';
     if (row && row.type === 'apt' && row.pick && row.pick.ev) { rec = row.recBid; net = shownPe(row, row.pick.ev).net; sale = row.sale; margin = row.margin; p = row.pick.ev.p; verdict = row.visit && row.visit.go ? '🚶 임장 후보' : ('후보 아님 - ' + String((row.visit && row.visit.why) || '').slice(0, 70)); }
     else if (row && row.type === 'villa' && row._vev && !row._vev.pending && row._vev.pn && row._vev.pn.ev) { var e = row._vev; rec = e.pn.ev.bid; net = shownPe(row, e.pn.ev).net; sale = e.ve && e.ve.est; margin = e.mp && e.mp.margin; p = e.pn.ev.p; verdict = e.visit && e.visit.go ? '🚶 임장 후보' : ('후보 아님 - ' + String((e.visit && e.visit.why) || '').slice(0, 70)); }
+    else if (row && row.type === 'villa' && row._vev && !row._vev.pending && !row._vev.dawnWait) { var e2 = row._vev; sale = e2.ve && e2.ve.est; margin = e2.mp && e2.mp.margin; verdict = e2.visit && e2.visit.go ? '🚶 임장 후보' : ('후보 아님 - ' + String((e2.visit && e2.visit.why) || (e2.pn && e2.pn.infeasible ? '최저가로도 마진 부족' : '추천가 없음')).slice(0, 80)); }   // 빌라는 계산을 마쳤는데 추천가가 없는 경우(아파트 방식 문구 '빌라는 아직 계산하지 않아요'가 나오던 것 수정)
     else if (row && row.visit && !row.visit.go) { verdict = '후보 아님 - ' + String(row.visit.why || '').slice(0, 80); }
     if (!row) { box.style.display = 'none'; if (g1) g1.style.display = ''; if (g2) g2.style.display = ''; return; }
     var f = function(v) { return v != null && !isNaN(v) ? toEok(String(Math.round(v))) : '-'; };
+    /* 추천가가 없으면 목록 '순이익' 칸과 같이 최저가 입찰 시 순이익을 보여 줌(2026-12-23 화면별 대조: 목록은 금액, 상세는 '-'였음) */
+    var netLabel = '예상 순이익 (추천가에 낙찰 시, 세후)';
+    if (row.type === 'apt' && rec == null && net == null) { var nmin = null; try { nmin = netMinFor(row); } catch (e0) { nmin = null; } if (nmin && nmin.net != null) { net = nmin.net; netLabel = '예상 순이익 (추천가가 없어 최저가 입찰 시, 세후)'; } }
     box.style.display = '';
     box.innerHTML = '<div style="font-weight:700;margin-bottom:5px;">📌 현재 계산 (입찰후보 기준) <span style="font-weight:400;color:#6b7280;font-size:11px;">' + bbEsc(verdict) + '</span></div>'
         + '<table style="width:100%;font-size:12.5px;"><tr><td>추천 입찰가</td><td style="text-align:right;"><b>' + f(rec) + '</b></td></tr>'
-        + '<tr><td>예상 순이익 (추천가에 낙찰 시, 세후)</td><td style="text-align:right;"><b>' + f(net) + '</b></td></tr>'
+        + '<tr><td>' + netLabel + '</td><td style="text-align:right;"><b>' + f(net) + '</b></td></tr>'
         + '<tr><td>필요 마진 (최소 500만 + 위험 여유)</td><td style="text-align:right;">' + f(margin) + '</td></tr>'
         + '<tr><td>예상 매도가</td><td style="text-align:right;">' + f(sale) + '</td></tr>'
         + '<tr><td>낙찰 가능성 (추천가)</td><td style="text-align:right;">' + (p != null ? Math.round(p * 100) + '%' : '-') + '</td></tr>'
@@ -35429,6 +35433,7 @@ function renderAuctionSummaryCard(a) {
     }
     if (a.propType === 'villa') { box.innerHTML = villaSummaryCardHtml(a, r); return; }   // 빌라: 목록·상세와 같은 빌라 판정 값
     var v = BID_BOARD_VERDICT[r.verdict];
+    if (r.type === 'apt' && r.visit && !r.pending && r.verdict !== 'nodata') v = { label: verdictText(r.visit.go, r.visit.watch), color: r.visit.go ? '#2e7d32' : (r.visit.watch ? '#92400e' : '#c62828'), bg: r.visit.go ? '#e8f5e9' : (r.visit.watch ? '#fffbeb' : '#ffebee') };   // 목록·지도 배지와 같은 임장/양보/패스 이름(2026-12-23)
     var st = function(k, val, sub) { return '<div class="pn-stat"><div class="k">' + k + '</div><div class="v">' + val + '</div>' + (sub ? '<div class="s">' + sub + '</div>' : '') + '</div>'; };
     var room = r.roomPct == null ? '-' : (r.roomPct >= 0 ? '<span style="color:#16a34a;">+' + r.roomPct + '%</span>' : '<span style="color:#dc2626;">' + r.roomPct + '%</span>');
     box.innerHTML = '<div class="pn-card am-sum">'
