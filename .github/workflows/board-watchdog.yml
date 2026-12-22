@@ -36,7 +36,8 @@ jobs:
           # 이번 주 계산이 늦었음 - 진행 중인 실행이 있으면 기다림
           busy=0
           for wf in weekly-pipeline.yml precompute-board.yml; do
-            n=$(gh run list --repo "$REPO" --workflow $wf --limit 10 --json status -q '[.[]|select(.status=="in_progress" or .status=="queued" or .status=="pending")]|length')
+            # 14시간 넘게 '진행 중'인 실행은 멈춘 것으로 보고 기다리지 않음(영원히 기다리다 계산이 비는 일 방지)
+            n=$(gh run list --repo "$REPO" --workflow $wf --limit 10 --json status,createdAt -q '[.[]|select((.status=="in_progress" or .status=="queued" or .status=="pending") and ((.createdAt|fromdateiso8601) > (now - 50400)))]|length')
             echo "$wf 진행 중 $n건"; [ "${n:-0}" -gt 0 ] && busy=1
           done
           if [ $busy -eq 1 ]; then echo "::warning::이번 주 계산이 아직 저장되지 않았지만 계산이 진행 중이에요(끝나면 저장됨)"; exit 0; fi
