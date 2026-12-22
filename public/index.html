@@ -24448,7 +24448,12 @@ function canonCost(row) {
    row.recBid는 최저가 아래여도 채워 두는 계산용 값 → 아파트는 목록과 같은 추천가 고르기 결과만, 최저가보다 낮으면 표시 안 함 */
 function recShown(r) {
     if (!r) return null;
-    var b = r.type === 'apt' ? (r.pick && r.pick.ev && r.pick.ev.bid) : r.recBid;
+    var b;
+    if (r.type === 'villa') {   /* 빌라는 목록·상세와 같은 빌라 추천가(villaEval 결과)만 읽음 - row.recBid는 아파트 방식 값(2026-12-23 화면별 대조, 권리분석 칸이 이 값을 읽던 문제) */
+        var ve0 = null; try { ve0 = r.metro ? villaEval(r) : null; } catch (e) { ve0 = null; }
+        var pe0 = ve0 && !ve0.pending && !ve0.dawnWait && ve0.pn && ve0.pn.ev ? shownPe(r, ve0.pn.ev) : null;
+        b = pe0 && pe0.bid;
+    } else b = r.type === 'apt' ? (r.pick && r.pick.ev && r.pick.ev.bid) : r.recBid;
     return b > 0 && !(r.minBid && b < r.minBid) ? b : null;
 }
 /* 상세 창 '예상 순수익' 칸에 후보 판정 순이익(예상 낙찰가 입찰 시)을 한 줄 덧붙임(2026-12-15, 표시만 - 판정·추천가·순이익 계산은 그대로). 근거(과거 빌라 낙찰 691건): 추천가·예상 낙찰가·+5% 입찰의 사례당 기대 순익이 잡음 안(1,886·1,928·1,941만) */
