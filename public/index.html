@@ -4453,6 +4453,20 @@ function villaWarnHtml(a, short) {
     return '<div class="dr-warn">⚠️ <b>경고 · ' + VILLA_WARN[s.w][0] + '</b> - ' + VILLA_WARN[s.w][1] + more + '. 비교 거래를 직접 확인하세요.</div>';
 }
 /* 판정 표기 한 곳(2026-12-13 사용자 지적: 목록은 '양보'인데 상세는 '패스') - 임장·양보·패스를 모든 화면이 여기서 가져감 */
+/* 🤝 양보 후보 '!' 설명(2026-12-23, 사용자 요청: 양보 사유를 심플하게) - 판정 문구(why)는 그대로 두고, 목록엔 한 줄 요약 + '!' 누르면 쉬운 설명·원문을 보여 줌(표시 전용, 판정·값 불변) */
+function villaWatchSimple(why) {
+    var w = String(why || ''), m;
+    if ((m = w.match(/필요 마진 ([^은]+)은 안 남지만 예상 낙찰가\(([^)]+)\)에 입찰하면 순이익 ([\d,]+)만/))) return { s: '마진이 조금 모자라요', d: '필요한 마진(' + m[1] + ')엔 못 미치지만, 예상 낙찰가(' + m[2] + ')에 입찰하면 순이익이 ' + m[3] + '만 남아요.' };
+    if ((m = w.match(/순이익 ([\d,]+)만이 예상매도가의 ([\d.]+)%예요\(목표 10%/))) return { s: '남는 돈이 목표보다 적어요', d: '예상 낙찰가에 입찰하면 순이익이 ' + m[1] + '만으로 예상매도가의 ' + m[2] + '%예요. 임장 후보 기준(10%)보다 적어요.' };
+    if ((m = w.match(/같은 평형 12개월 거래 (\d+)건/))) return { s: '이 평형은 거래가 적어요', d: '비슷한 면적(±15㎡)이 최근 12개월에 ' + m[1] + '건만 거래됐어요. 임장 후보 기준(10건)보다 적어서 팔리는 속도를 직접 확인해야 해요.' };
+    if (/퍼짐/.test(w)) return { s: '주변 가격 차이가 커요', d: '주변 비슷한 집의 거래 가격이 들쭉날쭉해서 예상매도가가 틀릴 수 있어요. 과거 이런 후보는 낙찰 후 손해가 더 잦았어요.' };
+    return { s: '조건 일부가 모자라요', d: '' };
+}
+function villaWatchHtml(why) {
+    var x = villaWatchSimple(why);
+    return '<div class="bb-sub" style="color:#92400e;">' + bbEsc(x.s) + ' <details class="ui-info" style="display:inline-block;" onclick="event.stopPropagation()"><summary style="color:#92400e;font-weight:700;">! 설명</summary>'
+        + '<div class="bb-sub" style="max-width:260px;white-space:normal;">' + (x.d ? bbEsc(x.d) + '<br>' : '') + '임장 후보 기준엔 못 미치지만, 마진을 양보할 수 있다면 직접 보고 판단해 볼 만한 물건이에요.<br><span style="color:#6b7280;">원문: ' + bbEsc(String(why).replace(/^🤝 양보 후보 - /, '')) + '</span></div></details></div>';
+}
 function verdictText(go, watch, full) { return go ? '🚶 임장' + (full ? ' 추천' : '') : (watch ? '🤝 양보' : '패스'); }
 function verdictCls(go, watch) { return go ? 'go' : (watch ? 'watch' : 'pass'); }
 /* 빌라 유찰 횟수(2026-12-13): 예전엔 20% 저감 비율 구간으로만 추정해 30% 저감 법원의 2회가 3회가 됐음 → 아파트와 같은 방식(법원 저감 단계 → 등록 자료 → 비율 구간).
@@ -5670,7 +5684,7 @@ function renderVillaLite(body) {
             return '<b>마진 ' + toEok(String(mp.margin)) + '</b>' + (mp.capped ? '<div class="bb-sub" style="color:#b45309;">상한 적용(원래 ' + toEok(String(mp.marginRaw)) + ')</div>' : '') + (mp.first ? '<div class="bb-sub" style="color:#b45309;">' + bbEsc(mp.fxWhy) + ' +' + Math.round((mp.fx - 1) * 100) + '%</div>' : (mp.floorMin ? '' : '<div class="bb-sub vt-hide">매도가의 ' + mp.buf + '%</div>')) + (mp.bid ? '<div style="color:' + (mp.feasible ? '#15803d' : '#b91c1c') + ';font-weight:700;">' + (mp.feasible ? '입찰 상한 ' + money(mp.bid) : '최저가로도 마진 부족') + '</div>' : '') + '<div class="bb-sub" title="필요 마진 근거">' + why + '</div>'; })() : '<span class="bb-sub">-</span>';
         var winCell = wb ? '<span class="vw-win"><b>' + money(wb.price) + '</b><div class="bb-sub" title="낙찰사례 약 6천 건 모델, 보통 오차 약 9%">예상 낙찰가</div></span>' + winRangeForVilla(r, ev, true) + (pn && pn.ev ? '<div class="vw-rec" style="color:#15803d;font-weight:700;"><i class="vr-k">추천</i> <b>' + money(pn.ev.bid) + '</b></div><div class="bb-sub vw-p"><span class="vp-a"><i>낙찰 가능성</i> <b>' + Math.round(pn.ev.p * 100) + '%</b></span><span class="vp-s"> · </span><span class="vp-b"><i>순이익</i> <b>' + money(shownPe(r, pn.ev).net) + '</b></span></div>' : '<div class="bb-sub vw-rec vw-p" style="color:#b91c1c;">' + (pn && pn.infeasible ? '최저가로도 마진 부족' : '추천가 없음') + '</div>') : '<span class="bb-sub">-</span>';
         h += '<tr data-rid="' + bbEsc(r.id) + '" class="bb2-row ' + (ev.visit.go ? 'go' : 'pass') + '" onclick="openBidDrawer(\'' + idJs + '\')">'
-            + '<td data-l="판정">' + (ev.visit.go ? '<span class="bb2-go">🚶 임장</span>' : (ev.visit.watch ? '<span class="bb2-pass" style="color:#92400e;">🤝 양보</span>' : '<span class="bb2-pass">패스</span>')) + (ev.visit.why ? '<div class="bb-sub"' + (ev.issue ? ' style="color:#b91c1c;"' : '') + '>' + bbEsc(ev.visit.why) + '</div>' : '') + ((ev.visit.warns || []).map(function(w) { return '<div class="bb-sub" style="color:#b45309;">' + bbEsc(w) + '</div>'; }).join('')) + '</td>'
+            + '<td data-l="판정">' + (ev.visit.go ? '<span class="bb2-go">🚶 임장</span>' : (ev.visit.watch ? '<span class="bb2-pass" style="color:#92400e;">🤝 양보</span>' : '<span class="bb2-pass">패스</span>')) + (ev.visit.watch && ev.visit.why ? villaWatchHtml(ev.visit.why) : (ev.visit.why ? '<div class="bb-sub"' + (ev.issue ? ' style="color:#b91c1c;"' : '') + '>' + bbEsc(ev.visit.why) + '</div>' : '')) + ((ev.visit.warns || []).map(function(w) { return '<div class="bb-sub" style="color:#b45309;">' + bbEsc(w) + '</div>'; }).join('')) + '</td>'
             + '<td data-l="입찰일">' + (r.dday ? '<span class="bb-dday' + (r.dday.diffDays >= 0 && r.dday.diffDays <= 3 ? ' soon' : '') + '">' + bbEsc(r.dday.label) + '</span>' : '-') + '<div class="bb-sub">' + bbEsc(r.a.bidDate || '') + '</div>' + bidResultChip(r) + '</td>'
             + '<td class="bb2-name">' + favStar(r.a, idJs) + '<b>' + bbEsc(villaNameFor(r)) + '</b>' + top10Badge(r) + '<div class="bb-sub">' + bbEsc(r.region) + (r.pyung ? ' · ' + r.pyung + '평' : '') + (r.floor ? ' · ' + r.floor + '층' : '') + '</div><div>' + villaWarnPill(r.a) + permitPill(r) + (rightsNeeded(r, ev.visit.go) ? ' ' + rightsNeedPill() : '') + (bldUseWarn(st.info && st.info.title) ? ' <span class="bb-pill" style="background:#fef2f2;color:#b91c1c;border:1px solid #fca5a5;" title="' + bbEsc(bldUseWarn(st.info.title)) + '">⚠️ 비주택 용도</span>' : '') + '</div><div>' + listingPillHtml(r.a) + '</div></td>'
             + '<td class="r" data-l="최저가">' + money(r.minBid) + '</td><td class="r" data-l="감정가">' + money(r.appraisal) + '</td>'
