@@ -23,6 +23,15 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
     steps:
+      - name: 저장소 응답 속도 확인(2026-12-23 - 느려지면 미리 알림)
+        run: |
+          for i in 1 2 3; do
+            r=$(curl -s -o /dev/null -w "%{http_code} %{time_total}" --max-time 40 "https://1234auction.vercel.app/api/data-coverage?mode=boardCacheMeta&nocache=$RANDOM$i"); echo "응답 $r"
+            code=${r%% *}; t=${r##* }
+            if [ "$code" = "200" ] && [ "$(echo "$t < 5" | bc -l)" = "1" ]; then ok=1; break; fi
+            sleep 20
+          done
+          if [ -z "$ok" ]; then echo "::error::저장소(Supabase)가 느리거나 응답하지 않아요 - 서버 규모·작업 겹침을 확인하세요"; exit 1; fi
       - name: 이번 주 계산이 저장돼 있는지 확인
         run: |
           meta=$(curl -s --max-time 60 "https://1234auction.vercel.app/api/data-coverage?mode=boardCacheMeta&nocache=$(date +%s)")

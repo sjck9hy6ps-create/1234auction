@@ -536,6 +536,12 @@ for (let i = 0; i * CH < ids.length; i++) {
 for (const r of rows) {
   if (!(await upsertPatient(r))) { console.error('❌ 저장 실패 - 반쪽 결과를 확정하지 않고 끝냄(직전 완성본 유지):', r.id); process.exit(RETRYABLE); }
 }
+try { // 2026-12-23: 저장 직전에 지난 저장과 비교 - 행 수가 30% 넘게 줄면 이상 신호로 알림(저장은 막지 않음: 지난 입찰이 빠져서 줄 수도 있음)
+  const { data: pm } = await supabase.from('leader_follower_cache').select('payload').eq('id', 'board|cache|meta').maybeSingle();
+  const pc = pm && pm.payload && pm.payload.count;
+  if (pc > 0) { const chg = Math.round((ids.length / pc - 1) * 100); console.log(`📊 지난 저장 대비 행 수 ${pc} → ${ids.length}건(${chg >= 0 ? '+' : ''}${chg}%)`); if (ids.length < pc * 0.7) console.log(`::warning::저장 행 수가 지난 저장보다 ${-chg}% 줄었어요(${pc} → ${ids.length}) - 수집 누락인지 확인이 필요해요`); }
+  if (ids.length < 500) console.log(`::warning::저장 행 수가 ${ids.length}건으로 너무 적어요 - 물건 목록을 못 받았을 수 있어요`);
+} catch (e) { console.log('지난 저장 비교를 건너뜀: ' + (e.message || e)); }
 if (!(await upsertPatient({ id: 'board|cache|meta', payload: { n: rows.length, count: ids.length, at: Date.now(), goN, goChunks: Math.max(1, Math.ceil(goN / CH)) }, fetched_at: now }))) { console.error('❌ 저장 확인용 meta 저장 실패 - 이번 결과를 확정하지 못함'); process.exit(RETRYABLE); }
 console.log(`✅ 올림: ${rows.length}묶음 / ${ids.length}건`);
 // 서버 캐시 미리 데우기(2026-10-21): 앱이 쓰는 주소(v=저장 시각)로 한 번씩 받아 두면 첫 사용자도 빠름

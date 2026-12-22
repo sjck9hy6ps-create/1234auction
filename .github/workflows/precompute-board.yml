@@ -64,11 +64,19 @@ jobs:
             dl=$(date -u -d 'next sunday 22:00' +%s); [ "$(date -u +%u)" = "7" ] && [ "$(date -u +%H)" -lt 22 ] && dl=$(date -u -d 'today 22:00' +%s)
             echo "⏰ 마감(월 07:00 KST)까지 $(( (dl - $(date -u +%s)) / 60 ))분 남음"
             echo "::group::계산 시도 $i/$max"
-            node scripts/precompute-board.mjs && { echo "::endgroup::"; echo "✅ 계산·저장 성공(시도 $i/$max)"; exit 0; }
+            # 2026-12-23: ① 시작 전 저장소가 건강한지 확인(안 되면 최대 20분 기다림, 그래도 안 되면 이번 시도를 접고 다음 시도로) ② 마감(월 07:00 KST) 안에 시작한 계산은 마감 시각에 강제 종료
+            if [ -z "$NO_RETRY" ]; then
+              node scripts/db-health-gate.mjs || { echo "::endgroup::"; echo "⚠️ 시도 $i/$max: 저장소가 정상이 아니라 계산을 시작하지 않음"; [ $i -lt $max ] && sleep 180; continue; }
+            fi
+            remain=$(( dl - $(date -u +%s) )); lim=""
+            if [ -z "$NO_RETRY" ] && [ $remain -gt 0 ] && [ $remain -le 57600 ]; then lim="timeout ${remain}s"; fi
+            [ -n "$lim" ] && [ $remain -le 0 ] && { echo "::error::마감이 지나 계산을 시작하지 않아요"; exit 1; }
+            $lim node scripts/precompute-board.mjs && { echo "::endgroup::"; echo "✅ 계산·저장 성공(시도 $i/$max)"; exit 0; }
             code=$?
             echo "::endgroup::"
             echo "⚠️ 시도 $i/$max 실패(종료 코드 $code)"
             [ "$code" -eq 2 ] && exit $code
+            [ "$code" -eq 124 ] && { echo "::error::마감(월 07:00 KST)에 도달해 계산을 중단했어요"; exit 1; }
             [ $i -lt $max ] && sleep 180
           done
           echo "::error::계산·저장이 $max번 모두 실패했습니다"
