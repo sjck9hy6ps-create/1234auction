@@ -9449,6 +9449,18 @@ async function deleteAuctionAPI(id) {
 // "경매물건이 다 사라졌다"로 보였음 - 서버가 이제 503 오류를 주므로, 화면 위에 "데이터는 그대로지만 지금
 // 불러올 수 없음 - 저장하지 마세요" 안내 띠를 띄움(한 번만).
 var storageErrorBannerShown = false;
+/* 2026-12-23: 내 자산·거래 장부는 저장 열쇠가 없으면 서버가 401로 잠가 둠 - 그동안은 아무 안내 없이 '비어 있는' 것처럼 보였음 → 잠겼다는 것을 알림(자료는 지워진 게 아님) */
+var lockedNoticeShown = false;
+function showLockedNotice(kind) {
+    if (kind !== 'myAssets' && kind !== 'ledger') return;
+    if (lockedNoticeShown) return; lockedNoticeShown = true;
+    var bar = document.createElement('div');
+    bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:100001;background:#fff8e1;color:#6d4c00;border-bottom:2px solid #f9a825;padding:10px 40px 10px 14px;font-size:13px;line-height:1.5;';
+    bar.innerHTML = '<b>🔑 내 자산·거래 장부가 잠겨 있어요</b><div>이 기기에 저장 열쇠가 없어서 불러오지 못했어요. 자료가 지워진 게 아니에요. ☰ 메뉴 → 🔑 저장 열쇠에서 입력하면 열려요. 그 전에는 세금·내 자산 계산이 비어 있는 것으로 나올 수 있어요.</div>'
+        + '<button style="position:absolute;top:6px;right:8px;border:none;background:none;font-size:20px;cursor:pointer;color:#6d4c00">×</button>';
+    bar.querySelector('button').onclick = function() { bar.remove(); };
+    document.body.appendChild(bar);
+}
 function showStorageErrorBanner(msg) {
     if (storageErrorBannerShown) return;
     storageErrorBannerShown = true;
@@ -9498,7 +9510,7 @@ async function fetchStoredListPaged(kind, cached) {
         var url = base + '&cursor=' + encodeURIComponent(cursor) + (first && cached && cached.ver ? '&since=' + encodeURIComponent(cached.ver) : '');
         var r, data;
         try { r = await fetch(url); data = await r.json(); } catch (e) { r = { ok: false }; data = { error: e.message }; }
-        if (r && r.status === 401) { window.__storedLocked = window.__storedLocked || {}; window.__storedLocked[kind || 'auctions'] = true; return []; }   // 저장 열쇠가 없어 잠긴 목록 - '비어 있음'과 구분(내 자산이 비었다고 보고 초기값을 만들지 않게)
+        if (r && r.status === 401) { window.__storedLocked = window.__storedLocked || {}; window.__storedLocked[kind || 'auctions'] = true; showLockedNotice(kind); return []; }   // 저장 열쇠가 없어 잠긴 목록 - '비어 있음'과 구분(내 자산이 비었다고 보고 초기값을 만들지 않게)
         if (!r.ok || !data) { showStorageErrorBanner(data && data.error); return cached && Array.isArray(cached.list) ? cached.list : []; }
         if (first && data.unchanged && cached && Array.isArray(cached.list)) return cached.list;
         first = false;
@@ -9524,7 +9536,7 @@ async function fetchStoredList(kind) {
     var url = '/api/auction?withVer=1' + (kind ? '&kind=' + kind : '') + (cached && cached.ver ? '&since=' + encodeURIComponent(cached.ver) : '');
     var r, data;
     try { r = await fetch(url); data = await r.json(); } catch (e) { r = { ok: false }; data = { error: e.message }; }
-    if (r && r.status === 401) { window.__storedLocked = window.__storedLocked || {}; window.__storedLocked[kind || 'auctions'] = true; return cached && Array.isArray(cached.list) ? cached.list : []; }   // 저장 열쇠가 없어 잠김(오류 배너·초기값 생성 없이 조용히)
+    if (r && r.status === 401) { window.__storedLocked = window.__storedLocked || {}; window.__storedLocked[kind || 'auctions'] = true; showLockedNotice(kind); return cached && Array.isArray(cached.list) ? cached.list : []; }   // 저장 열쇠가 없어 잠김(오류 배너·초기값 생성 없이 조용히)
     if (!r.ok || !data || (!data.unchanged && !Array.isArray(data.list))) {
         showStorageErrorBanner(data && data.error);
         return cached && Array.isArray(cached.list) ? cached.list : [];
