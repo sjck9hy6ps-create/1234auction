@@ -10,7 +10,19 @@ import fs from 'node:fs';
 const FAILS = [];   // 일부 저장·계산 실패를 모아 실행을 실패로 끝냄(2026-12-06: 예전에는 기록만 하고 성공 처리)
 process.on('exit', () => { if (FAILS.length) { console.log('::error::일부 실패: ' + [...new Set(FAILS)].join(' / ')); process.exitCode = 1; } });
 const SITE = process.env.SITE_URL || 'https://1234auction.vercel.app';
-const supabase = createClient(process.env.SUPABASE_URL?.trim(), process.env.SUPABASE_SERVICE_ROLE_KEY?.trim(), { auth: { persistSession: false }, realtime: { transport: ws } });
+/* 2026-12-22: 계산을 다 마치고도 데이터베이스가 몇 분 응답하지 않아(520·525·시간 초과) 저장을 못 하고 끝난 적이 있음 → 서버 오류·연결 실패는 간격을 늘려 가며 약 3분까지 다시 시도(바깥 4번 재시도와 합쳐 10분 이상 버팀) */
+const dbFetch = async (url, init) => {
+  const waits = [5, 10, 20, 40, 60];
+  for (let i = 0; ; i++) {
+    let r = null, err = null;
+    try { r = await fetch(url, { ...init, signal: AbortSignal.timeout(90000) }); } catch (e) { err = e; }
+    if (r && r.status < 500) return r;
+    if (i >= waits.length) { if (r) return r; throw err; }
+    console.log(`데이터베이스 응답 이상(${r ? r.status : String(err).slice(0, 60)}) - ${waits[i]}초 뒤 다시`);
+    await new Promise((z) => setTimeout(z, waits[i] * 1000));
+  }
+};
+const supabase = createClient(process.env.SUPABASE_URL?.trim(), process.env.SUPABASE_SERVICE_ROLE_KEY?.trim(), { auth: { persistSession: false }, realtime: { transport: ws }, global: { fetch: dbFetch } });
 
 const browser = await chromium.launch(process.env.USE_SYSTEM_CHROME === '1' ? { channel: 'chrome' } : {});   // 2026-12-16: 한 사건 계산은 실행 환경에 깔린 크롬을 써서 브라우저 설치(45초)를 건너뜀
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, timezoneId: 'Asia/Seoul', locale: 'ko-KR' }); // 한국 시각 기준(입찰일 지남 여부·남은 일수가 사용자 화면과 같게, 2026-10-15)
