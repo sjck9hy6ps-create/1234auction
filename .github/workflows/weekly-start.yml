@@ -1,11 +1,11 @@
 name: 주간 계산 정시 시작
 
 # 2026-12-14: GitHub 예약 실행은 3~8시간씩 늦게 시작함(12-07은 07:13, 그 전 주들도 02:31~03:58). 그래서 미리(일요일 15:07 KST) 깨워 두고
-# 월요일 0시(KST)까지 기다렸다가 주간 파이프라인을 시작함. 두 번째 예약은 첫 번째가 누락될 때의 예비 - 이미 시작됐으면 아무것도 안 함.
+# 일요일 15:00(KST)까지 기다렸다가 주간 파이프라인을 시작함. [2026-12-22 사용자: 월요일 오전 9시 전에 모든 계산이 끝나야 함 → 월 07:00 KST를 종료 기준으로 잡고 시작을 월요일 0시 → 일요일 15시로 9시간 앞당김. 정상이면 약 11시간(일 22시경) 끝, 재시도 여유 약 9시간] 두 번째 예약은 첫 번째가 누락될 때의 예비 - 이미 시작됐으면 아무것도 안 함.
 on:
   schedule:
-    - cron: '7 6 * * 0'    # 일요일 15:07 KST
-    - cron: '37 9 * * 0'   # 일요일 18:37 KST (예비)
+    - cron: '7 18 * * 6'   # 토요일 18:07 UTC = 일요일 03:07 KST (시작 시각 11시간 전부터 깨워 둠 - GitHub 예약 지연 대비)
+    - cron: '37 0 * * 0'   # 일요일 09:37 KST (예비)
   workflow_dispatch:
 
 permissions:
@@ -26,8 +26,8 @@ jobs:
     steps:
       - id: t
         run: |
-          # 지금과 가장 가까운 '일요일 15:00 UTC'(= 월요일 00:00 KST)
-          now=$(date -u +%s); base=$(date -u -d 'last sunday 15:00' +%s); next=$((base + 604800))
+          # 지금과 가장 가까운 '일요일 06:00 UTC'(= 일요일 15:00 KST)
+          now=$(date -u +%s); base=$(date -u -d 'last sunday 06:00' +%s); next=$((base + 604800))
           if [ $((next - now)) -lt $((now - base)) ]; then target=$next; else target=$base; fi
           echo "target=$target" >> "$GITHUB_OUTPUT"
           left=$((target - now)); [ $left -gt 20700 ] && left=20700

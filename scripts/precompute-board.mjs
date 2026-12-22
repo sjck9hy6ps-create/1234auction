@@ -622,7 +622,8 @@ try {
 
 // 지난주 첫 계산(base)과 이번 주 첫 계산(week)을 관리. 주 = 한국 시간 월요일 날짜
 function rollSnapshots(base, week, cur) {
-  const mondayKst = (iso) => { const d = new Date(new Date(iso).getTime() + 9 * 3600000); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
+  const mondayKst = (iso) => { const d = new Date(new Date(iso).getTime() + 21 * 3600000);   // 2026-12-22: 계산이 일요일 15시(KST)에 시작해 일요일 밤에 끝나므로 '일요일 낮 12시 이후'는 다음 주로 셈(+9h+12h)
+    d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
   const now = mondayKst(cur.at);
   const prev = week || (base ? { week: mondayKst(base.at), at: base.at, items: base.items } : null); // 첫 전환: 예전 기준을 지난 저장본으로 봄
   if (prev && prev.week === now) return { base, week: prev, weekChanged: false };

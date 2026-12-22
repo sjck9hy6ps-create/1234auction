@@ -21374,7 +21374,7 @@ function withLawdOnly(a, fn) {
    이제 사용자 브라우저는 저장 결과를 그대로 보여 줌. 저장 결과가 없거나 '이 물건에 직접 넣은 값'이 저장 때와 다르면 월요일 새벽 계산 대기.
    계산하는 곳: 사전 계산·검증 스크립트(자동화 브라우저: navigator.webdriver / __forceLiq). __viewerOnly는 자동 시험에서 사용자 화면을 흉내낼 때 */
 function deviceCalcOn() { return !window.__viewerOnly && (!!window.__forceLiq || !!navigator.webdriver); }
-var DAWN_WAIT_TEXT = '월요일 새벽 계산 뒤에 표시돼요 (바로 보려면 ⚡ 지금 계산)';
+var DAWN_WAIT_TEXT = '다음 주간 계산 뒤에 표시돼요(일요일 오후 3시 시작, 월요일 오전 7시 전 완료) · 바로 보려면 ⚡ 지금 계산';
 /* ⚡ 지금 계산(2026-12-13 사용자 승인): 화면은 계산하지 않고, 서버에 '바뀐 것만 계산'을 요청함(precompute-board.yml quick) - 끝나면 새로고침해 저장 결과를 다시 받음 */
 function calcNowStatus(t) { var el = document.getElementById('bb-calcnow-st'); if (el) el.textContent = t || ''; Array.prototype.forEach.call(document.querySelectorAll('.calc-one-st'), function(e) { e.textContent = t ? ' ' + t : ''; }); }
 /* 2026-12-13(사용자: 추후 유료화 걱정 없는 방식): 호스팅 서버를 거치지 않고 이 브라우저가 GitHub(공개 저장소 - 실행 무료)를 직접 부름 → 호스팅·요금제를 바꿔도 그대로.
@@ -21402,7 +21402,7 @@ async function requestServerCalc() {
         var act = runs.filter(function(x) { return x.status !== 'completed'; })[0];
         if (act) { calcNowStatus('이미 계산 중이에요…'); try { localStorage.setItem('calcReqAt', String(Date.parse(act.created_at))); } catch (e) {}   /* 그 계산의 시작 시각으로 지켜봄(지금 시각을 쓰면 끝나도 '계산 중'이 남음) */ watchServerCalc(); return; }
         if (log.length && now - log[log.length - 1] < CALC_MIN_GAP) { alert('방금 계산을 요청했어요. ' + Math.ceil((CALC_MIN_GAP - (now - log[log.length - 1])) / 60000) + '분 뒤에 다시 눌러 주세요.'); return; }
-        if (log.length >= CALC_DAY_MAX) { alert('오늘 요청 횟수(' + CALC_DAY_MAX + '번)를 다 썼어요. 월요일 새벽에는 자동으로 계산돼요.'); return; }
+        if (log.length >= CALC_DAY_MAX) { alert('오늘 요청 횟수(' + CALC_DAY_MAX + '번)를 다 썼어요. 다음 주간 계산(일요일 오후 3시 시작)에서 자동으로 계산돼요.'); return; }
         var d = await calcGh('/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { quick: '1' } }) });
         if (calcBadToken(d.status)) return;
         if (!d.ok) throw new Error('GitHub 응답 ' + d.status);
@@ -21447,7 +21447,7 @@ async function requestCaseCalc(id) {
         var act = runs.filter(function(x) { return x.status !== 'completed'; })[0];
         if (act) { calcNowStatus('다른 계산이 진행 중이에요. 끝난 뒤 다시 눌러 주세요'); try { localStorage.setItem('calcReqAt', String(Date.parse(act.created_at))); } catch (e) {} watchServerCalc(); return; }
         if (log.length && now - log[log.length - 1] < CALC_ONE_GAP) { alert('방금 계산을 요청했어요. 1분 뒤에 다시 눌러 주세요.'); return; }
-        if (log.length >= CALC_ONE_DAY_MAX) { alert('오늘 요청 횟수(' + CALC_ONE_DAY_MAX + '번)를 다 썼어요. 월요일 새벽에는 자동으로 계산돼요.'); return; }
+        if (log.length >= CALC_ONE_DAY_MAX) { alert('오늘 요청 횟수(' + CALC_ONE_DAY_MAX + '번)를 다 썼어요. 다음 주간 계산(일요일 오후 3시 시작)에서 자동으로 계산돼요.'); return; }
         var d = await calcGh('/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { quick: '1', only: id } }) });
         if (calcBadToken(d.status)) return;
         if (!d.ok) throw new Error('GitHub 응답 ' + d.status);
@@ -26561,7 +26561,7 @@ function loadPriorityRegions() {
         el.innerHTML = '<span class="ok" title="' + bbEsc(tip(d.priority)) + '">우선 지역</span> ' + names(d.priority) + ' <span style="color:#9ca3af;">(경쟁 약하고 잘 팔림)</span><br>'
             + (d.border && d.border.length ? '<span style="color:#b45309;font-weight:700;" title="' + bbEsc(tip(d.border)) + '">경계</span> ' + names(d.border) + ' <span style="color:#9ca3af;">(조건에 조금 못 미침)</span><br>' : '')
             + (d.avoid && d.avoid.length ? '<span class="no" title="' + bbEsc(tip(d.avoid)) + '">피할 지역</span> ' + names(d.avoid) + ' <span style="color:#9ca3af;">(응찰자 7명 이상 또는 되판 비율 50% 미만)</span><br>' : '')
-            + '<span style="color:#9ca3af;font-size:11px;">' + bbEsc(d.asOf) + ' 기준 · 매주 월요일 새벽 자동 갱신 · 이름에 마우스(손가락)를 올리면 숫자</span><br>';
+            + '<span style="color:#9ca3af;font-size:11px;">' + bbEsc(d.asOf) + ' 기준 · 매주 일요일 오후 자동 갱신(월요일 오전 7시 전 완료) · 이름에 마우스(손가락)를 올리면 숫자</span><br>';
     }).catch(function() {});
 }
 setTimeout(loadPriorityRegions, 3500);
@@ -32806,7 +32806,7 @@ function computeReminders() {
                     out.push({ key: 'prio-' + cur.asOf, pri: 2, icon: '🧭', title: '우선 지역이 바뀌었어요 (' + cur.asOf + ' 기준)',
                         sub: (addP.length ? '➕ 새로 우선: ' + addP.join(' · ') : '') + (addP.length && (delP.length || addA.length) ? '\n' : '') + (delP.length ? '➖ 우선에서 빠짐: ' + delP.join(' · ') : '')
                             + ((addP.length || delP.length) && addA.length ? '\n' : '') + (addA.length ? '⚠️ 새로 피할 지역: ' + addA.join(' · ') : '')
-                            + '\n매주 월요일 새벽 낙찰사례·실거래로 다시 계산한 결과예요(📘 사용법에서 전체 목록)',
+                            + '\n매주 일요일 오후~월요일 아침 낙찰사례·실거래로 다시 계산한 결과예요(📘 사용법에서 전체 목록)',
                         btn: '📘 사용법', act: 'openGuide()', prio: cur });
                 }
             }
@@ -32888,7 +32888,7 @@ function renderRemindUi() {
             + '<details class="rm-sched"><summary>📆 정기 일정 보기</summary>' + REMIND_RECUR.map(function(rc) {
                 var when = rc.every === 'month' ? '매월 ' + rc.from + '~' + rc.to + '일' : (rc.every === 'quarter' ? rc.months.join('·') + '월 ' + rc.from + '~' + rc.to + '일' : rc.months.join('·') + '월 ' + rc.from + '~' + rc.to + '일');
                 return '<div class="rm-sc"><b>' + when + '</b> ' + rc.icon + ' ' + bbEsc(rc.title) + '</div>';
-            }).join('') + '<div class="rm-sc"><b>매주 토·일</b> 📄 새 경매 물건·결과 CSV + ⚖️ 낙찰사례 올리기(월요일 새벽 분석 전)</div><div class="rm-sc"><b>평일</b> 📄 오늘·내일 입찰인데 4일 넘게 안 올렸을 때만</div>'
+            }).join('') + '<div class="rm-sc"><b>매주 토·일</b> 📄 새 경매 물건·결과 CSV + ⚖️ 낙찰사례 올리기(일요일 오후 3시 주간 계산 시작 전까지)</div><div class="rm-sc"><b>평일</b> 📄 오늘·내일 입찰인데 4일 넘게 안 올렸을 때만</div>'
             + '<div class="rm-sc"><b>매도 후</b> 📅 매매차익 예정신고(양도월 말일부터 2개월 안)</div></details>';
         try { floatWin(p, 'remind', '.rm-h'); } catch (e) {}
     }
@@ -33632,7 +33632,7 @@ function openFavWeekly(week) {
     var loader = week ? function(cb) { fetch('/api/data-coverage?mode=favWeekly&week=' + encodeURIComponent(week)).then(function(r) { return r.json(); }).then(cb).catch(function() { cb(null); }); } : loadFavWeekly;
     loader(function(d) {
         var b = p.querySelector('.wr-b'); if (!b) return;
-        if (!d || !d.generatedAt) { b.innerHTML = '<div class="pn-muted">아직 결과가 없어요. 매주 월요일 새벽 분석이 끝나면 만들어져요.</div>'; return; }
+        if (!d || !d.generatedAt) { b.innerHTML = '<div class="pn-muted">아직 결과가 없어요. 매주 일요일 오후 시작하는 분석이 끝나면 만들어져요.</div>'; return; }
         var f = function(v) { return v == null ? '-' : toEok(String(Math.round(v))); };
         var pc = function(v, plus) { return v == null ? '-' : (plus && v > 0 ? '+' : '') + (v * 100).toFixed(1) + '%'; };
         var p0 = function(v) { return v == null ? '-' : Math.round(v * 100) + '%'; };
@@ -33694,7 +33694,7 @@ function openWeeklyReport(week) {
     var loader = week ? function(cb) { fetch('/api/data-coverage?mode=weeklyReport&week=' + encodeURIComponent(week)).then(function(r) { return r.json(); }).then(cb).catch(function() { cb(null); }); } : loadWeeklyReport;
     loader(function(d) {
         var b = p.querySelector('.wr-b'); if (!b) return;
-        if (!d || !d.generatedAt) { b.innerHTML = '<div class="pn-muted">아직 리포트가 없어요. 매주 월요일 새벽 분석이 끝나면 만들어져요.</div>'; return; }
+        if (!d || !d.generatedAt) { b.innerHTML = '<div class="pn-muted">아직 리포트가 없어요. 매주 일요일 오후 시작하는 분석이 끝나면 만들어져요.</div>'; return; }
         var f = function(v) { return v == null ? '-' : toEok(String(Math.round(v))); };
         var pc = function(v, plus) { return v == null ? '-' : (plus && v > 0 ? '+' : '') + v + '%'; };
         var h = '<div class="pn-muted">' + wrYmd(d.windowFrom) + ' ~ ' + wrYmd(d.windowTo) + ' 낙찰 ' + d.n + '건 (아파트) · ' + String(d.generatedAt).slice(0, 10) + ' 계산 · 이 주 이전 사례만으로 만든 모델로 맞혀 본 결과(학습에 안 쓴 사례)</div>';

@@ -61,6 +61,8 @@ jobs:
           trap 'kill $MEMPID 2>/dev/null; echo "── 서버 메모리 기록(마지막 25줄) ──"; tail -25 /tmp/sysmem.log; echo "── 서버가 메모리 부족으로 프로세스를 끈 기록 ──"; sudo dmesg 2>/dev/null | grep -iE "out of memory|oom|killed process" | tail -10 || true' EXIT
           max=3; [ -n "$NO_RETRY" ] && max=1
           for i in $(seq 1 $max); do
+            dl=$(date -u -d 'next sunday 22:00' +%s); [ "$(date -u +%u)" = "7" ] && [ "$(date -u +%H)" -lt 22 ] && dl=$(date -u -d 'today 22:00' +%s)
+            echo "⏰ 마감(월 07:00 KST)까지 $(( (dl - $(date -u +%s)) / 60 ))분 남음"
             echo "::group::계산 시도 $i/$max"
             node scripts/precompute-board.mjs && { echo "::endgroup::"; echo "✅ 계산·저장 성공(시도 $i/$max)"; exit 0; }
             code=$?
