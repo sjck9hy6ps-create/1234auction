@@ -25,7 +25,7 @@ on:
         default: ''
 
 concurrency:
-  group: precompute-board
+  group: precompute-board${{ inputs.dry != '' && '-dry' || '' }}   # 시험(dry) 실행은 정식 계산과 동시에 돌 수 있게 따로 줄을 세움
   cancel-in-progress: false
 jobs:
   precompute:
@@ -55,6 +55,10 @@ jobs:
         # 2026-12-22(사용자: 계산·저장이 다시는 안 끊기게): 주 1회 전체 계산은 중간에 끊겨도(브라우저 탭 죽음·저장소 일시 오류) 처음부터 최대 3번 자동으로 다시 실행.
         # 저장은 '완전히 끝났을 때만' 확정되므로(meta 마지막) 중간에 끊긴 시도는 직전 완성본을 건드리지 않음. 한 사건·⚡ 지금 계산·시험(dry) 실행은 사람이 보고 있으니 다시 시도하지 않음.
         run: |
+          # 2026-12-22: 끊김 원인 확정용 - 1분마다 이 서버의 메모리·가장 큰 프로세스를 기록(브라우저가 메모리 한도로 죽는지 확인)
+          ( while true; do echo "📟 $(date +%H:%M:%S) $(free -m | awk 'NR==2{print "전체 "$2"MB 사용 "$3"MB 여유 "$7"MB"}') | $(ps -eo rss,comm --sort=-rss | awk 'NR>1 && NR<=4{printf "%s %dMB · ", $2, $1/1024}')"; sleep 60; done ) > /tmp/sysmem.log 2>&1 &
+          MEMPID=$!
+          trap 'kill $MEMPID 2>/dev/null; echo "── 서버 메모리 기록(마지막 25줄) ──"; tail -25 /tmp/sysmem.log; echo "── 서버가 메모리 부족으로 프로세스를 끈 기록 ──"; sudo dmesg 2>/dev/null | grep -iE "out of memory|oom|killed process" | tail -10 || true' EXIT
           max=3; [ -n "$NO_RETRY" ] && max=1
           for i in $(seq 1 $max); do
             echo "::group::계산 시도 $i/$max"

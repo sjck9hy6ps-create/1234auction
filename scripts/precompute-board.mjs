@@ -62,6 +62,7 @@ page.setDefaultTimeout(60000);
 let tabCrashed = false;
 page.on('crash', () => { tabCrashed = true; console.log('❌ 검사 브라우저 탭이 멈춤(crash)'); });
 page.on('close', () => console.log('검사 브라우저 탭이 닫힘'));
+browser.on('disconnected', () => console.log('❌ 검사 브라우저 프로그램이 종료됨(disconnected)'));
 const memLog = async (label) => { try { const m = await page.evaluate(() => { const p = performance.memory || {}; return { used: Math.round((p.usedJSHeapSize || 0) / 1048576), limit: Math.round((p.jsHeapSizeLimit || 0) / 1048576) }; }); console.log(`🧠 메모리(${label}): 쓰는 중 ${m.used}MB / 한도 ${m.limit}MB`); } catch (e) { console.log(`🧠 메모리(${label}) 읽기 실패: ${String(e).slice(0, 80)} · 탭 멈춤 ${tabCrashed} · 닫힘 ${page.isClosed()}`); } };
 const RETRYABLE = 75;   // 워크플로가 이 코드로 끝나면 처음부터 다시 실행(탭이 죽거나 화면이 끊긴 경우)
 const guard = async (label, fn) => { try { return await fn(); } catch (e) { const msg = String(e); if (/Execution context was destroyed|Target (page, context or browser )?has been closed|Target crashed|Page crashed|browser has been closed/i.test(msg)) { console.error(`❌ 계산 중 브라우저 화면이 끊김(${label}) - 탭 멈춤 ${tabCrashed} · 닫힘 ${page.isClosed()} · ${msg.slice(0, 160)}`); process.exit(RETRYABLE); } throw e; } };
@@ -116,6 +117,7 @@ for (;;) {
   const line = `${Math.round((Date.now() - t0) / 1000)}s · ${st.prog || '(진행 표시 없음)'} · 행 ${st.rows} · 대기 ${st.pending} · 실행중 ${st.running}`;
   if (line !== last) console.log(line);
   last = line;
+  if (Date.now() - (globalThis.__lastMem || 0) > 120000) { globalThis.__lastMem = Date.now(); await memLog('계산 중 ' + Math.round((Date.now() - t0) / 1000) + 's'); }
   if (!st.running && !st.prog && st.rows > 0 && st.pending === 0) break;
   /* 2026-11-22: 11/21 밤 정기 실행이 앱을 열었는데 물건 목록이 0건인 채(실행중 false·행 0)로 80분을 기다리다 실패함 → 5분 동안 시작도 안 하면 앱을 다시 열어 처음부터(최대 3번), 그래도 안 되면 바로 실패(원인 로그 남김) */
   if (!st.running && !st.prog && st.rows === 0 && Date.now() - tRetry > (kakaoFail ? 90 * 1000 : 5 * 60 * 1000)) {   // 카카오 SDK 실패가 보이면 90초만 기다리고 다시 엽니다
