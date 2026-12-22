@@ -24,7 +24,13 @@ jobs:
           SITE_URL: https://1234auction.vercel.app
           LAWD_PREFIX: ${{ matrix.prefix }}
           OUT_FILE: rows.json
-        run: node scripts/validate-app-asof-cases.mjs > log.txt 2>&1 || (tail -30 log.txt; exit 1)
+        # 2026-12-22: 12-20 정기 계산에서 3개 묶음이 사이트 자료(경매·낙찰사례)를 4분×5번 못 받아 30분 만에 실패(같은 묶음이 나중에 1.5분에 성공) → 일시 오류에 대비해 2번까지 시도
+        run: |
+          for i in 1 2; do
+            node scripts/validate-app-asof-cases.mjs > log.txt 2>&1 && exit 0
+            echo "⚠️ 시도 $i/2 실패"; tail -8 log.txt; [ $i -lt 2 ] && sleep 120
+          done
+          exit 1
       - run: tail -4 log.txt || true
         if: always()
       - id: nm
@@ -51,6 +57,10 @@ jobs:
         with:
           pattern: aptcases-*
           path: aptcases
+      - name: 묶음이 모두 왔는지 확인(빠진 묶음이 있으면 반쪽 값을 저장하지 않고 멈춤)
+        run: |
+          n=$(ls aptcases | wc -l); echo "받은 묶음 $n/18"
+          [ "$n" -ge 18 ] || { echo "::error::낙찰사례 계산 묶음이 $n/18개만 와서 보정 값을 저장하지 않습니다(직전 값 유지)"; exit 1; }
       - env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

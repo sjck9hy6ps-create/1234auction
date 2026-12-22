@@ -8,11 +8,14 @@ import ws from 'ws';
 import fs from 'node:fs';
 
 const FAILS = [];   // 일부 저장·계산 실패를 모아 실행을 실패로 끝냄(2026-12-06: 예전에는 기록만 하고 성공 처리)
-process.on('exit', () => { if (FAILS.length) { console.log('::error::일부 실패: ' + [...new Set(FAILS)].join(' / ')); process.exitCode = 1; } });
+process.on('exit', () => { if (FAILS.length) { console.log('::error::일부 실패: ' + [...new Set(FAILS)].join(' / ')); process.exitCode = 75; } });   // 75 = 워크플로가 처음부터 다시 실행하는 실패
 const SITE = process.env.SITE_URL || 'https://1234auction.vercel.app';
 const supabase = createClient(process.env.SUPABASE_URL?.trim(), process.env.SUPABASE_SERVICE_ROLE_KEY?.trim(), { auth: { persistSession: false }, realtime: { transport: ws } });
 
-const browser = await chromium.launch(process.env.USE_SYSTEM_CHROME === '1' ? { channel: 'chrome' } : {});   // 2026-12-16: 한 사건 계산은 실행 환경에 깔린 크롬을 써서 브라우저 설치(45초)를 건너뜀
+/* 2026-12-22(사용자: 계산·저장이 다시는 안 끊기게): 12-21·12-22 정기 계산이 '수리비 비교' 직후 같은 자리에서 'Execution context was destroyed'로 끊김 - 물건·실거래 자료가 해마다 늘어
+   브라우저 탭이 메모리 한도에 닿아 죽었을 가능성이 높아(탭 죽음은 로그에 안 남았음) ① 탭 메모리 한도를 키우고 ② 단계마다 메모리를 기록하고 ③ 끊기면 원인을 남기고 '다시 시도할 수 있는 실패(코드 75)'로 끝냄(워크플로가 처음부터 다시 실행) */
+const CHROME_ARGS = ['--js-flags=--max-old-space-size=6144', '--disable-dev-shm-usage'];
+const browser = await chromium.launch(process.env.USE_SYSTEM_CHROME === '1' ? { channel: 'chrome', args: CHROME_ARGS } : { args: CHROME_ARGS });   // 2026-12-16: 한 사건 계산은 실행 환경에 깔린 크롬을 써서 브라우저 설치(45초)를 건너뜀
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, timezoneId: 'Asia/Seoul', locale: 'ko-KR' }); // 한국 시각 기준(입찰일 지남 여부·남은 일수가 사용자 화면과 같게, 2026-10-15)
 // 빌라 월세 시세는 매주 새 신고로 다시 계산(2026-10-11) - 단, 서버에 저장된 빌라 계산이 5일 안이면 다시 계산하지 않음(2026-10-18: 월세 강제 재계산이 빌라 단계 15분 이상의 대부분이었고, 아파트 규칙만 바뀐 재실행에서도 매번 돌았음). RC_FORCE=1이면 항상 강제
 const ONLY = String(process.env.ONLY || '').trim();   // ⚡ 이 사건만 지금 계산(2026-12-15): 한 사건의 값만 같은 빠른 계산 경로로 다시 계산하고 그 사건 한 줄만 저장본에 바꿔 끼움(나머지 저장본·순위·그래프는 그대로)
@@ -56,7 +59,12 @@ if (!useStub) { // 🛡 2026-12-16 카카오 연결 사전 점검: 지도 SDK(da
   else console.log('⚠️ 카카오 연결이 확인되지 않았지만 주간 전체 계산은 계속 시도합니다');
 }
 page.setDefaultTimeout(60000);
-page.on('crash', () => console.log('❌ 검사 브라우저 탭이 멈춤(crash)'));
+let tabCrashed = false;
+page.on('crash', () => { tabCrashed = true; console.log('❌ 검사 브라우저 탭이 멈춤(crash)'); });
+page.on('close', () => console.log('검사 브라우저 탭이 닫힘'));
+const memLog = async (label) => { try { const m = await page.evaluate(() => { const p = performance.memory || {}; return { used: Math.round((p.usedJSHeapSize || 0) / 1048576), limit: Math.round((p.jsHeapSizeLimit || 0) / 1048576) }; }); console.log(`🧠 메모리(${label}): 쓰는 중 ${m.used}MB / 한도 ${m.limit}MB`); } catch (e) { console.log(`🧠 메모리(${label}) 읽기 실패: ${String(e).slice(0, 80)} · 탭 멈춤 ${tabCrashed} · 닫힘 ${page.isClosed()}`); } };
+const RETRYABLE = 75;   // 워크플로가 이 코드로 끝나면 처음부터 다시 실행(탭이 죽거나 화면이 끊긴 경우)
+const guard = async (label, fn) => { try { return await fn(); } catch (e) { const msg = String(e); if (/Execution context was destroyed|Target (page, context or browser )?has been closed|Target crashed|Page crashed|browser has been closed/i.test(msg)) { console.error(`❌ 계산 중 브라우저 화면이 끊김(${label}) - 탭 멈춤 ${tabCrashed} · 닫힘 ${page.isClosed()} · ${msg.slice(0, 160)}`); process.exit(RETRYABLE); } throw e; } };
 page.on('framenavigated', (f) => { if (f === page.mainFrame()) console.log('화면 이동:', f.url().slice(0, 120)); });
 page.on('pageerror', (e) => console.log('페이지 오류:', String(e).slice(0, 200)));
 console.log('앱 여는 중…');
@@ -137,7 +145,7 @@ await page.waitForTimeout(3000);
 }
 let repMap = {};
 { // 상세 창의 수리비 3단계 비교도 서버에서(2026-12-13) - 입찰일이 남은 아파트
-  const rs = await page.evaluate(async () => {
+  const rs = await guard('수리비 비교', () => page.evaluate(async () => {
     const start = performance.now(), map = {}; let n = 0, t = performance.now();
     for (const r of bidBoardRows) {
       if (r.type !== 'apt' || r.pending || r.skippedPast || !r.dday || r.dday.diffDays < 0) continue;
@@ -150,22 +158,24 @@ let repMap = {};
       if (performance.now() - t > 200) { await new Promise((z) => setTimeout(z, 0)); t = performance.now(); }
     }
     return { n, map };
-  });
+  }));
   repMap = rs.map;
   console.log(`수리비 3단계 비교 ${rs.n}건`);
+  await memLog('수리비 비교 뒤');
 }
 /* 2026-12-16: 다시 계산한 행은 브라우저 저장소에 썼다가 읽지 않고 직접 담음 - 그 사이 앱의 자체 저장이 예전 값으로 덮어 저장본에 하나도 반영되지 않았음 */
-const latest = await page.evaluate(() => {
+const latest = await guard('다시 계산한 행 모으기', () => page.evaluate(() => {
   const rows = [];
   bidBoardRows.forEach(function (r) {
     if (r.a && !r.pending && !r.skippedPast && r.type && !(r.verdict === 'nodata' && !r.loaded && r.a.lat)) { const row = boardRowForCache(r); if (row) rows.push([r.id, { sig: boardBaseSig(r.a), at: Date.now(), row: row }]); }
   });
   window.__latestRows = rows;
   return { sig: boardFinalSig(), n: rows.length };
-});
+}));
+await memLog('행 모은 뒤');
 latest.rows = {};
-for (let i = 0; i < latest.n; i += 1000) {   // 1만 건이 넘어 한 번에 넘기면 브라우저가 끊김 → 나눠 받음
-  for (const [id, ent] of await page.evaluate((from) => window.__latestRows.slice(from, from + 1000), i)) latest.rows[id] = ent;
+for (let i = 0; i < latest.n; i += 300) {   // 1만 건이 넘어 한 번에 넘기면 브라우저가 끊김 → 나눠 받음(2026-12-22: 1000→300건씩)
+  for (const [id, ent] of await guard('행 나눠 받기', () => page.evaluate((from) => window.__latestRows.slice(from, from + 300), i))) latest.rows[id] = ent;
 }
 await page.evaluate(() => { window.__latestRows = null; });
 const cache = (await page.evaluate(async () => await listIdbOp('readonly', function (st) { return st.get(BOARD_CACHE_KEY); }))) || {};
@@ -502,6 +512,18 @@ if (process.env.DRY === '1') {   // 시험 실행: 저장본과 건별 비교만
   if (sw.length) { console.log(`【삼킨 예외】 실제로 예외가 난 자리 ${sw.length}곳, 합계 ${sw.reduce((t, e) => t + e[1].n, 0)}번`); sw.slice(0, 40).forEach(([l, c]) => console.log(`  줄 ${l} · ${c.n}번 · ${c.m}`)); }
   console.log(`시험 실행: ${ids.length}건 · 아무것도 저장하지 않고 끝`); process.exit(0);
 }
+/* 2026-12-22(사용자: 저장이 안 되는 일이 다시는 없어야): 12-22 정기 계산이 Supabase 일시 오류(525)로 33번째 묶음에서 저장 실패 → 한 번 실패에 포기하지 않고 최대 약 11분(5·10·20·40·60초…) 기다리며 다시 시도 */
+const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+async function upsertPatient(row, label) {
+  let wait = 5000;
+  for (let a = 0; a < 14; a++) {
+    const { error } = await supabase.from('leader_follower_cache').upsert(row, { onConflict: 'id' });
+    if (!error) return true;
+    console.log(`저장 재시도 ${label || row.id} (${a + 1}/14): ${String(error.message || error).slice(0, 80)}`);
+    await sleepMs(wait); wait = Math.min(wait * 2, 60000);
+  }
+  return false;
+}
 const CH = 150, now = new Date().toISOString();
 const rows = [];
 for (let i = 0; i * CH < ids.length; i++) {
@@ -510,15 +532,9 @@ for (let i = 0; i * CH < ids.length; i++) {
   rows.push({ id: `board|cache|${i}`, payload: { items }, fetched_at: now });
 }
 for (const r of rows) {
-  for (let a = 0; a < 4; a++) {
-    const { error } = await supabase.from('leader_follower_cache').upsert(r, { onConflict: 'id' });
-    if (!error) break;
-    console.log('저장 재시도', r.id, error.message);
-    await new Promise((res) => setTimeout(res, 3000 * (a + 1)));
-    if (a === 3) { console.error('❌ 저장 실패 - 반쪽 결과를 확정하지 않고 끝냄(직전 완성본 유지):', r.id); process.exit(1); }
-  }
+  if (!(await upsertPatient(r))) { console.error('❌ 저장 실패 - 반쪽 결과를 확정하지 않고 끝냄(직전 완성본 유지):', r.id); process.exit(RETRYABLE); }
 }
-await supabase.from('leader_follower_cache').upsert({ id: 'board|cache|meta', payload: { n: rows.length, count: ids.length, at: Date.now(), goN, goChunks: Math.max(1, Math.ceil(goN / CH)) }, fetched_at: now }, { onConflict: 'id' });
+if (!(await upsertPatient({ id: 'board|cache|meta', payload: { n: rows.length, count: ids.length, at: Date.now(), goN, goChunks: Math.max(1, Math.ceil(goN / CH)) }, fetched_at: now }))) { console.error('❌ 저장 확인용 meta 저장 실패 - 이번 결과를 확정하지 못함'); process.exit(RETRYABLE); }
 console.log(`✅ 올림: ${rows.length}묶음 / ${ids.length}건`);
 // 서버 캐시 미리 데우기(2026-10-21): 앱이 쓰는 주소(v=저장 시각)로 한 번씩 받아 두면 첫 사용자도 빠름
 try {
@@ -544,15 +560,9 @@ if (villa && villaFull) {
     vrows.push({ id: `board|villa|${i}`, payload: part, fetched_at: now });
   }
   for (const r of vrows) {
-    for (let a = 0; a < 4; a++) {
-      const { error } = await supabase.from('leader_follower_cache').upsert(r, { onConflict: 'id' });
-      if (!error) break;
-      console.log('빌라 저장 재시도', r.id, error.message);
-      await new Promise((res) => setTimeout(res, 3000 * (a + 1)));
-      if (a === 3) { console.error('❌ 빌라 저장 실패 - 반쪽 결과를 확정하지 않고 끝냄(직전 완성본 유지):', r.id); process.exit(1); }
-    }
+    if (!(await upsertPatient(r, '빌라 ' + r.id))) { console.error('❌ 빌라 저장 실패 - 반쪽 결과를 확정하지 않고 끝냄(직전 완성본 유지):', r.id); process.exit(RETRYABLE); }
   }
-  await supabase.from('leader_follower_cache').upsert({ id: 'board|villa|meta', payload: { n: vrows.length, count: vids.length, at: Date.now() }, fetched_at: now }, { onConflict: 'id' });
+  if (!(await upsertPatient({ id: 'board|villa|meta', payload: { n: vrows.length, count: vids.length, at: Date.now() }, fetched_at: now }))) { console.error('❌ 빌라 meta 저장 실패'); process.exit(RETRYABLE); }
   console.log(`✅ 빌라 올림: ${vrows.length}묶음 / ${vids.length}건 (생활권 ${Object.keys(villa.liq).length}, 대장 ${Object.keys(villa.hs).length})`);
 } else console.log('빌라 계산이 너무 적어 올리지 않음');
 
@@ -563,43 +573,32 @@ try {
     const parts = Array.from({ length: NCH }, () => ({ items: {} }));
     Object.keys(charts).forEach((id) => { parts[hashOf(id)].items[id] = charts[id]; });
     for (let i = 0; i < NCH; i++) {
-      for (let t = 0; t < 4; t++) {
-        const { error } = await supabase.from('leader_follower_cache').upsert({ id: `board|chart|${i}`, payload: parts[i], fetched_at: now }, { onConflict: 'id' });
-        if (!error) break;
-        console.log('그래프 점 저장 재시도', i, error.message);
-        await new Promise((res) => setTimeout(res, 3000 * (t + 1)));
-      }
+      if (!(await upsertPatient({ id: `board|chart|${i}`, payload: parts[i], fetched_at: now }))) throw new Error('그래프 점 저장 실패 ' + i);
     }
     const cat = Date.now();
-    await supabase.from('leader_follower_cache').upsert({ id: 'board|chart|meta', payload: { n: NCH, count: Object.keys(charts).length, at: cat }, fetched_at: now }, { onConflict: 'id' });
+    if (!(await upsertPatient({ id: 'board|chart|meta', payload: { n: NCH, count: Object.keys(charts).length, at: cat }, fetched_at: now }))) throw new Error('그래프 점 meta 저장 실패');
     console.log(`✅ 가격 그래프 점 올림: ${NCH}묶음 / ${Object.keys(charts).length}건`);
     let okN = 0;   // 서버 캐시 미리 데우기
     for (let i = 0; i < NCH; i += 8) await Promise.all(Array.from({ length: Math.min(8, NCH - i) }, (_, k) => fetch(`${SITE}/api/data-coverage?mode=boardCacheChunk&kind=chart&i=${i + k}&v=${cat}`).then((r) => { if (r.ok) okN++; return r.arrayBuffer(); }).catch(() => {})));
     console.log(`그래프 점 캐시 데우기 ${okN}/${NCH}`);
   } else console.log('가격 그래프 점이 너무 적어 올리지 않음');
-} catch (e) { FAILS.push('가격 그래프 점 올리기 실패(무시):'); console.log('가격 그래프 점 올리기 실패(무시):', String(e).slice(0, 200)); }
+} catch (e) { FAILS.push('가격 그래프 점 올리기 실패:'); console.log('❌ 가격 그래프 점 올리기 실패:', String(e).slice(0, 200)); }
 
 // ── 단지 안 잘 거래되는 평형 요약 올리기(2026-11-21): 입찰후보 목록 간단 표기용 - 한 줄(board|band|0)
 try {
   if (Object.keys(band).length >= 100) {
-    for (let t = 0; t < 4; t++) {
-      const { error } = await supabase.from('leader_follower_cache').upsert({ id: 'board|band|0', payload: { items: band, at: Date.now() }, fetched_at: now }, { onConflict: 'id' });
-      if (!error) { console.log(`✅ 평형 활발도 올림: ${Object.keys(band).length}건`); console.log('평형 활발도 사유별 건수:', JSON.stringify(bandWhy)); break; }
-      console.log('평형 활발도 저장 재시도', error.message); await new Promise((res) => setTimeout(res, 3000 * (t + 1)));
-    }
+    if (!(await upsertPatient({ id: 'board|band|0', payload: { items: band, at: Date.now() }, fetched_at: now }))) throw new Error('평형 활발도 저장 실패');
+    console.log(`✅ 평형 활발도 올림: ${Object.keys(band).length}건`); console.log('평형 활발도 사유별 건수:', JSON.stringify(bandWhy));
   } else console.log('평형 활발도 계산이 너무 적어 올리지 않음');
-} catch (e) { FAILS.push('평형 활발도 올리기 실패(무시):'); console.log('평형 활발도 올리기 실패(무시):', String(e).slice(0, 200)); }
+} catch (e) { FAILS.push('평형 활발도 올리기 실패:'); console.log('❌ 평형 활발도 올리기 실패:', String(e).slice(0, 200)); }
 
 // ── 추천 TOP 10 올리기: 한 줄(board|top10|0)
 try {
   if (top10 && (top10.apt.length || top10.villa.length)) {
-    for (let t = 0; t < 4; t++) {
-      const { error } = await supabase.from('leader_follower_cache').upsert({ id: 'board|top10|0', payload: { ...top10, ...(mine ? { mine } : {}), at: Date.now() }, fetched_at: now }, { onConflict: 'id' });
-      if (!error) { console.log(`✅ TOP 10 올림: 아파트 ${top10.apt.length} · 빌라 ${top10.villa.length}`); break; }
-      console.log('TOP 10 저장 재시도', error.message); await new Promise((res) => setTimeout(res, 3000 * (t + 1)));
-    }
+    if (!(await upsertPatient({ id: 'board|top10|0', payload: { ...top10, ...(mine ? { mine } : {}), at: Date.now() }, fetched_at: now }))) throw new Error('TOP 10 저장 실패');
+    console.log(`✅ TOP 10 올림: 아파트 ${top10.apt.length} · 빌라 ${top10.villa.length}`);
   } else console.log('TOP 10 결과가 없어 올리지 않음');
-} catch (e) { FAILS.push('TOP 10 올리기 실패(무시):'); console.log('TOP 10 올리기 실패(무시):', String(e).slice(0, 200)); }
+} catch (e) { FAILS.push('TOP 10 올리기 실패:'); console.log('❌ TOP 10 올리기 실패:', String(e).slice(0, 200)); }
 
 // ── 10년 그래프 미리 계산본 올리기(단지 키 해시로 40묶음)
 try {
@@ -608,21 +607,16 @@ try {
     const parts = Array.from({ length: NCH }, () => ({ items: {} }));
     Object.keys(hist).forEach((k) => { parts[hashOf(k)].items[k] = hist[k]; });
     for (let i = 0; i < NCH; i++) {
-      for (let t = 0; t < 4; t++) {
-        const { error } = await supabase.from('leader_follower_cache').upsert({ id: `board|hist|${i}`, payload: parts[i], fetched_at: now }, { onConflict: 'id' });
-        if (!error) break;
-        console.log('10년 그래프 저장 재시도', i, error.message);
-        await new Promise((res) => setTimeout(res, 3000 * (t + 1)));
-      }
+      if (!(await upsertPatient({ id: `board|hist|${i}`, payload: parts[i], fetched_at: now }))) throw new Error('10년 그래프 저장 실패 ' + i);
     }
     const hat = Date.now();
-    await supabase.from('leader_follower_cache').upsert({ id: 'board|hist|meta', payload: { n: NCH, count: Object.keys(hist).length, at: hat }, fetched_at: now }, { onConflict: 'id' });
+    if (!(await upsertPatient({ id: 'board|hist|meta', payload: { n: NCH, count: Object.keys(hist).length, at: hat }, fetched_at: now }))) throw new Error('10년 그래프 meta 저장 실패');
     console.log(`✅ 10년 그래프 올림: ${NCH}묶음 / ${Object.keys(hist).length}개 단지`);
     let okN = 0;
     for (let i = 0; i < NCH; i += 8) await Promise.all(Array.from({ length: Math.min(8, NCH - i) }, (_, k) => fetch(`${SITE}/api/data-coverage?mode=boardCacheChunk&kind=hist&i=${i + k}&v=${hat}`).then((r) => { if (r.ok) okN++; return r.arrayBuffer(); }).catch(() => {})));
     console.log(`10년 그래프 캐시 데우기 ${okN}/${NCH}`);
   } else console.log('10년 그래프 미리 계산이 너무 적어 올리지 않음');
-} catch (e) { FAILS.push('10년 그래프 올리기 실패(무시):'); console.log('10년 그래프 올리기 실패(무시):', String(e).slice(0, 200)); }
+} catch (e) { FAILS.push('10년 그래프 올리기 실패:'); console.log('❌ 10년 그래프 올리기 실패:', String(e).slice(0, 200)); }
 
 // 지난주 첫 계산(base)과 이번 주 첫 계산(week)을 관리. 주 = 한국 시간 월요일 날짜
 function rollSnapshots(base, week, cur) {

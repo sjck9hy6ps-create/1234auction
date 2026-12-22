@@ -1,0 +1,52 @@
+# 계산 감시(2026-12-22 사용자: 주말에 계산해 두고 평일에 입찰하는 구조인데 12-21·12-22 계산이 저장되지 못했음 - 다시는 없어야 함)
+# 매주 월요일 새벽 계산이 끝나 있어야 할 시각(월 14:00 KST)이 지나도 이번 주 계산이 저장돼 있지 않으면 스스로 다시 실행하고,
+# 이 감시 작업을 '실패'로 끝내 GitHub 메일 알림이 가게 함. 이미 계산 중이면 기다림. 화~일에도 4시간마다 확인(그 사이 저장본이 사라지거나 늦어지는 경우 대비).
+on:
+  schedule:
+    - cron: '17 5,9,13,17,21 * * *'   # 한국 14:17 · 18:17 · 22:17 · 02:17 · 06:17 (GitHub 예약 지연이 있어 정각을 피함)
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: board-watchdog
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: 이번 주 계산이 저장돼 있는지 확인
+        run: |
+          meta=$(curl -s --max-time 60 "https://1234auction.vercel.app/api/data-coverage?mode=boardCacheMeta&nocache=$(date +%s)")
+          at=$(echo "$meta" | python3 -c "import sys,json; print(int(json.load(sys.stdin).get('at',0))//1000)" 2>/dev/null || echo 0)
+          now=$(date -u +%s)
+          # 이번 주 월요일 00:00 KST (= 일요일 15:00 UTC)
+          weekstart=$(date -u -d 'last sunday 15:00' +%s); [ $weekstart -gt $now ] && weekstart=$((weekstart - 604800))
+          if [ "$(date -u +%u)" = "7" ] && [ "$(date -u +%H)" -ge 15 ]; then weekstart=$(date -u -d 'today 15:00' +%s); fi
+          echo "저장된 계산: $( [ $at -gt 0 ] && TZ=Asia/Seoul date -d @$at '+%m-%d %H:%M' || echo 없음) KST · 이번 주 시작: $(TZ=Asia/Seoul date -d @$weekstart '+%m-%d %H:%M') KST · 지금: $(TZ=Asia/Seoul date -d @$now '+%m-%d %H:%M') KST"
+          if [ $at -ge $weekstart ]; then echo "✅ 이번 주 계산이 저장돼 있어요"; exit 0; fi
+          if [ $now -lt $((weekstart + 14*3600)) ]; then echo "아직 이번 주 계산 시간 안(월 14:00 전)이라 기다려요"; exit 0; fi
+          # 이번 주 계산이 늦었음 - 진행 중인 실행이 있으면 기다림
+          busy=0
+          for wf in weekly-pipeline.yml precompute-board.yml; do
+            n=$(gh run list --repo "$REPO" --workflow $wf --limit 10 --json status -q '[.[]|select(.status=="in_progress" or .status=="queued" or .status=="pending")]|length')
+            echo "$wf 진행 중 $n건"; [ "${n:-0}" -gt 0 ] && busy=1
+          done
+          if [ $busy -eq 1 ]; then echo "::warning::이번 주 계산이 아직 저장되지 않았지만 계산이 진행 중이에요(끝나면 저장됨)"; exit 0; fi
+          # 이번 주 주간 파이프라인이 아예 시작되지 않았으면 처음부터, 시작했는데 후보 계산만 실패했으면 후보 계산만 다시
+          started=$(gh run list --repo "$REPO" --workflow weekly-pipeline.yml --limit 5 --json createdAt -q "[.[]|select((.createdAt|fromdateiso8601) >= $((weekstart - 7200)))]|length")
+          if [ "${started:-0}" -eq 0 ]; then
+            echo "::error::이번 주 주간 파이프라인이 시작되지 않았어요 - 지금 처음부터 실행합니다"
+            gh workflow run weekly-pipeline.yml --repo "$REPO"
+          else
+            echo "::error::이번 주 주간 파이프라인은 끝났지만 입찰후보 계산이 저장되지 않았어요 - 후보 계산만 다시 실행합니다"
+            gh workflow run precompute-board.yml --repo "$REPO"
+          fi
+          exit 1   # 실패로 끝내 메일 알림이 가게 함(자동 재실행은 이미 요청됨)

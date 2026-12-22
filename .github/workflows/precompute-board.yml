@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       WRITE_KEY: ${{ secrets.WRITE_KEY || secrets.COLLECT_PROXY_SECRET }}   # 저장 열쇠(없으면 빈 값 - 강제 단계 전까지는 없어도 동작)
-    timeout-minutes: 120
+    timeout-minutes: 330   # 2026-12-22: 한 번 계산 약 1~1.5시간 × 최대 3번(아래 다시 시도) + 여유
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -51,7 +51,22 @@ jobs:
           LOCAL_HTML: ${{ inputs.local }}
           SWALLOW: ${{ inputs.swallow }}
           USE_SYSTEM_CHROME: ${{ inputs.only != '' && '1' || '' }}
-        run: node scripts/precompute-board.mjs
+          NO_RETRY: ${{ (inputs.only != '' || inputs.quick != '' || inputs.dry != '') && '1' || '' }}
+        # 2026-12-22(사용자: 계산·저장이 다시는 안 끊기게): 주 1회 전체 계산은 중간에 끊겨도(브라우저 탭 죽음·저장소 일시 오류) 처음부터 최대 3번 자동으로 다시 실행.
+        # 저장은 '완전히 끝났을 때만' 확정되므로(meta 마지막) 중간에 끊긴 시도는 직전 완성본을 건드리지 않음. 한 사건·⚡ 지금 계산·시험(dry) 실행은 사람이 보고 있으니 다시 시도하지 않음.
+        run: |
+          max=3; [ -n "$NO_RETRY" ] && max=1
+          for i in $(seq 1 $max); do
+            echo "::group::계산 시도 $i/$max"
+            node scripts/precompute-board.mjs && { echo "::endgroup::"; echo "✅ 계산·저장 성공(시도 $i/$max)"; exit 0; }
+            code=$?
+            echo "::endgroup::"
+            echo "⚠️ 시도 $i/$max 실패(종료 코드 $code)"
+            [ "$code" -eq 2 ] && exit $code
+            [ $i -lt $max ] && sleep 180
+          done
+          echo "::error::계산·저장이 $max번 모두 실패했습니다"
+          exit 1
   # 2026-12-12: 계산 결과를 정적 파일로도 올려 Supabase가 멈춰도 앱이 받게 함(Cloudflare 비밀값이 없으면 건너뜀)
   publish-static:
     needs: precompute
