@@ -13216,11 +13216,12 @@ function renderCurCalcSummary(id) {
     var box = document.getElementById('cur-calc-summary'), g1 = document.getElementById('mg-estimate'), g2 = document.getElementById('mg-estimate-detail');
     if (!box) return;
     var row = null; try { row = id ? (bidBoardRows || []).filter(function(r) { return r.a && String(r.a.id) === String(id) && !r.pending; })[0] : null; } catch (e) { row = null; }
+    var vtxt = function(v, n) { return v && v.go ? '🚶 임장 후보' : (v && v.watch ? String(v.why || '🤝 양보 후보').slice(0, n + 40) : null); };   /* 양보 후보는 '후보 아님'이 아니라 양보 후보로(why가 이미 '🤝 양보 후보 - …'로 시작) */
     var rec = null, net = null, sale = null, margin = null, p = null, verdict = '';
-    if (row && row.type === 'apt' && row.pick && row.pick.ev) { rec = row.recBid; net = shownPe(row, row.pick.ev).net; sale = row.sale; margin = row.margin; p = row.pick.ev.p; verdict = row.visit && row.visit.go ? '🚶 임장 후보' : ('후보 아님 - ' + String((row.visit && row.visit.why) || '').slice(0, 70)); }
-    else if (row && row.type === 'villa' && row._vev && !row._vev.pending && row._vev.pn && row._vev.pn.ev) { var e = row._vev; rec = e.pn.ev.bid; net = shownPe(row, e.pn.ev).net; sale = e.ve && e.ve.est; margin = e.mp && e.mp.margin; p = e.pn.ev.p; verdict = e.visit && e.visit.go ? '🚶 임장 후보' : ('후보 아님 - ' + String((e.visit && e.visit.why) || '').slice(0, 70)); }
-    else if (row && row.type === 'villa' && row._vev && !row._vev.pending && !row._vev.dawnWait) { var e2 = row._vev; sale = e2.ve && e2.ve.est; margin = e2.mp && e2.mp.margin; verdict = e2.visit && e2.visit.go ? '🚶 임장 후보' : ('후보 아님 - ' + String((e2.visit && e2.visit.why) || (e2.pn && e2.pn.infeasible ? '최저가로도 마진 부족' : '추천가 없음')).slice(0, 80)); }   // 빌라는 계산을 마쳤는데 추천가가 없는 경우(아파트 방식 문구 '빌라는 아직 계산하지 않아요'가 나오던 것 수정)
-    else if (row && row.visit && !row.visit.go) { verdict = '후보 아님 - ' + String(row.visit.why || '').slice(0, 80); }
+    if (row && row.type === 'apt' && row.pick && row.pick.ev) { rec = row.recBid; net = shownPe(row, row.pick.ev).net; sale = row.sale; margin = row.margin; p = row.pick.ev.p; verdict = vtxt(row.visit, 70) || ('후보 아님 - ' + String((row.visit && row.visit.why) || '').slice(0, 70)); }
+    else if (row && row.type === 'villa' && row._vev && !row._vev.pending && row._vev.pn && row._vev.pn.ev) { var e = row._vev; rec = e.pn.ev.bid; net = shownPe(row, e.pn.ev).net; sale = e.ve && e.ve.est; margin = e.mp && e.mp.margin; p = e.pn.ev.p; verdict = vtxt(e.visit, 70) || ('후보 아님 - ' + String((e.visit && e.visit.why) || '').slice(0, 70)); }
+    else if (row && row.type === 'villa' && row._vev && !row._vev.pending && !row._vev.dawnWait) { var e2 = row._vev; sale = e2.ve && e2.ve.est; margin = e2.mp && e2.mp.margin; verdict = vtxt(e2.visit, 80) || ('후보 아님 - ' + String((e2.visit && e2.visit.why) || (e2.pn && e2.pn.infeasible ? '최저가로도 마진 부족' : '추천가 없음')).slice(0, 80)); }   // 빌라는 계산을 마쳤는데 추천가가 없는 경우(아파트 방식 문구 '빌라는 아직 계산하지 않아요'가 나오던 것 수정)
+    else if (row && row.visit && !row.visit.go) { verdict = vtxt(row.visit, 80) || '후보 아님 - ' + String(row.visit.why || '').slice(0, 80); }
     if (!row) { box.style.display = 'none'; if (g1) g1.style.display = ''; if (g2) g2.style.display = ''; return; }
     var f = function(v) { return v != null && !isNaN(v) ? toEok(String(Math.round(v))) : '-'; };
     /* 추천가가 없으면 목록 '순이익' 칸과 같이 최저가 입찰 시 순이익을 보여 줌(2026-12-23 화면별 대조: 목록은 금액, 상세는 '-'였음) */
