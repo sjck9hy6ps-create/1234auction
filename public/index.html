@@ -4515,6 +4515,16 @@ function passWhyHtml(why, bad) {
     return '<div class="vw-watch" style="color:' + c + ';font-size:11px;line-height:1.4;">' + bbEsc(x.s) + ' <details class="ui-info" style="display:inline-block;" onclick="event.stopPropagation()"><summary style="color:' + c + ';font-weight:700;">! 설명</summary>'
         + '<div class="vw-watch-d" style="max-width:260px;white-space:normal;font-size:11px;line-height:1.5;color:#374151;">' + bbEsc(x.d) + '</div></details></div>';
 }
+/* 🔎 사유별 필터(2026-12-23, 사용자 요청) - 패스 탭에서 사유 요약(passWhySimple·villaWatchSimple의 한 줄)별로 모아 봄. 표시 전용(판정·값 불변) */
+function passWhyKey(why, watch, apt) { if (watch) return '🤝 ' + villaWatchSimple(why, apt).s; var x = passWhySimple(why); return x ? x.s : '기타'; }
+function passWhyBar(kind, keys) {
+    var cnt = {}; keys.forEach(function(k) { cnt[k] = (cnt[k] || 0) + 1; });
+    var list = Object.keys(cnt).sort(function(a, b) { return cnt[b] - cnt[a]; }); window.__pwKeys = window.__pwKeys || {}; window.__pwKeys[kind] = list;
+    var sel = bidBoardState[kind + 'Why'] || ''; if (sel && !cnt[sel]) sel = '';
+    var chip = function(on, i, t, n) { return '<button class="bb-tab' + (on ? ' on' : '') + '" style="font-size:11.5px;padding:3px 8px;" onclick="setPassWhy(\'' + kind + '\',' + i + ')">' + bbEsc(t) + ' <b>' + n + '</b></button>'; };
+    return { sel: sel, html: '<div class="pw-bar" style="padding:2px 4px 6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center;"><span style="font-size:11px;color:#6b7280;">사유별</span>' + chip(!sel, -1, '전체', keys.length) + list.map(function(k, i) { return chip(sel === k, i, k, cnt[k]); }).join('') + '</div>' };
+}
+function setPassWhy(kind, i) { var s = bidBoardState; s[kind + 'Why'] = i < 0 ? '' : ((window.__pwKeys && window.__pwKeys[kind] || [])[i] || ''); s.liteLimit = pageN(); s.villaLimit = pageN(); renderBidBoard(); }
 function verdictText(go, watch, full) { return go ? '🚶 임장' + (full ? ' 추천' : '') : (watch ? '🤝 양보' : '패스'); }
 function verdictCls(go, watch) { return go ? 'go' : (watch ? 'watch' : 'pass'); }
 /* 빌라 유찰 횟수(2026-12-13): 예전엔 20% 저감 비율 구간으로만 추정해 30% 저감 법원의 2회가 3회가 됐음 → 아파트와 같은 방식(법원 저감 단계 → 등록 자료 → 비율 구간).
@@ -5679,7 +5689,7 @@ function renderVillaLite(body) {
     if (all.some(function(r) { return !hsBld[r.id]; })) all.slice().sort(function(x, y) { return (x.dday ? x.dday.diffDays : 9999) - (y.dday ? y.dday.diffDays : 9999); }).forEach(ensureHomestayCheck); // 입찰이 가까운 물건부터 조회(이미 다 조회했으면 건너뜀)
     var evs = {}; window.__villaEvDeadline = performance.now() + 14; all.forEach(function(r) { evs[r.id] = villaEval(r); }); window.__villaEvDeadline = 0;
     var evPendN = all.filter(function(r) { return evs[r.id].pending; }).length;
-    var vKey = [vv, s.villaCol || '', s.villaDir || '', s.villaCash ? 1 : 0, s.listLite ? 1 : 0, s.rightsNeed ? 1 : 0, s.goodOnly ? 1 : 0, s.vqOnly ? 1 : 0, villaGdSel().join(','), bbCardMode() ? 'c' : 't'].join('|');
+    var vKey = [vv, s.villaCol || '', s.villaDir || '', s.villaCash ? 1 : 0, s.listLite ? 1 : 0, s.rightsNeed ? 1 : 0, s.goodOnly ? 1 : 0, s.vqOnly ? 1 : 0, villaGdSel().join(','), s.villaWhy || '', bbCardMode() ? 'c' : 't'].join('|');
     if (evPendN) {
         clearTimeout(window.__villaEvT); window.__villaEvT = setTimeout(function() { if (bidBoardState.visit === 'villa') renderBidBoard(); }, 20);
         var pTxt = '⏳ 빌라 ' + (all.length - evPendN) + '/' + all.length + '건 새로 계산 중 (' + Math.floor((all.length - evPendN) / all.length * 100) + '%) - 끝나면 아래 목록이 갱신돼요';
@@ -5698,7 +5708,9 @@ function renderVillaLite(body) {
     var vcol = s.villaCol || 'verdict', vdir = s.villaDir || 1, vdef = VILLA_COLS[vcol] || VILLA_COLS.verdict;
     var gdSel = villaGdSel();
     var baseRows = all.filter(function(r) { return (vv === 'all' || (vv === 'watch' ? !!evs[r.id].visit.watch : (vv === 'go') === evs[r.id].visit.go)) && (!s.listLite || listingStatus(r.a).st === 'yes') && (!s.rightsNeed || rightsNeeded(r, evs[r.id].visit.go)) && (!s.villaCash || (function(c) { return c && c.ok; })(villaRentCash(r, evs[r.id]))) && (!s.goodOnly || goodVillaRow(r, evs[r.id])) && (!s.vqOnly || vqTop(r.a) <= VQ_TOP_MAX); });   // 2026-12-02: 좋은 집 단계 숫자는 지금 보는 탭·필터 기준(단계 필터만 뺀 목록)
-    var rows = baseRows.filter(function(r) { return !gdSel.length || gdSel.indexOf(villaGdIdx(evs[r.id])) >= 0; }).sort(function(x, y) {
+    var pwBar = '', pwSel = '';
+    if (vv === 'pass') { var pwb = passWhyBar('villa', baseRows.map(function(r) { var v0 = evs[r.id].visit; return passWhyKey(v0.why, v0.watch, false); })); pwBar = pwb.html; pwSel = pwb.sel; }
+    var rows = baseRows.filter(function(r) { return !gdSel.length || gdSel.indexOf(villaGdIdx(evs[r.id])) >= 0; }).filter(function(r) { var v1 = evs[r.id].visit; return !pwSel || passWhyKey(v1.why, v1.watch, false) === pwSel; }).sort(function(x, y) {
         var ex = evs[x.id], ey = evs[y.id];
         if (vcol !== 'verdict' && vdef.val) {
             var ax = vdef.val(x, ex), ay = vdef.val(y, ey), nx = ax == null || (typeof ax === 'number' && !isFinite(ax)), ny = ay == null || (typeof ay === 'number' && !isFinite(ay));
@@ -5715,7 +5727,7 @@ function renderVillaLite(body) {
     var money = function(v) { return v ? toEok(String(Math.round(v))) : '-'; };
     var tabs = [['go', '🚶 임장 후보', goN], ['watch', '🤝 양보 후보', watchVN], ['pass', '패스', passN], ['all', '전체', all.length]].map(function(t) { return '<button class="bb-tab' + (vv === t[0] ? ' on' : '') + '" onclick="setVillaVisit(\'' + t[0] + '\')">' + t[1] + ' <b>' + t[2] + '</b></button>'; }).join(' ');
     var h = '<div style="padding:6px 4px;">' + tabs + ' <button class="bb-tab' + (s.villaCash ? ' on' : '') + '" title="추천가(없으면 최저가)로 사서 대출을 받고 월세를 놓았을 때 월세 − 이자가 월 20만원 이상 남는 물건만" onclick="setVillaCash()">💰 월세 20만+ <b>' + all.filter(function(r) { var c = villaRentCash(r, evs[r.id]); return c && c.ok; }).length + '</b></button>' + ' <button class="bb-tab' + (s.vqOnly ? ' on' : '') + '" title="같은 법정동 연립·다세대 건물 중 연식·승강기·전월세 활발도 점수가 상위 ' + VQ_TOP_MAX + '% 안인 물건만(표시용, 판정과 무관)" onclick="toggleVqOnly()">🏅 동네 상위 ' + VQ_TOP_MAX + '%만 <b>' + all.filter(function(r) { return vqTop(r.a) <= VQ_TOP_MAX; }).length + '</b></button>' + ' <span class="bb-sub">수도권 빌라 · 🏠 도시민박 검토 가능 <b>' + okN + '건</b> · 행을 누르면 건물 상세(대장·도시민박·수리 가정)'
-        + (homestayAgg && !homestayAgg.empty ? '' : ' · 도시민박 지역 집계 불러오는 중…') + '</span></div>' + villaGdBarHtml(baseRows, evs);
+        + (homestayAgg && !homestayAgg.empty ? '' : ' · 도시민박 지역 집계 불러오는 중…') + '</span></div>' + villaGdBarHtml(baseRows, evs) + pwBar;
     if (!rows.length) { h += '<div class="bb-empty">' + (all.length ? '이 목록에는 물건이 없어요.' : '수도권 빌라 입찰후보가 없어요.') + '</div>'; window.__villaLastHtml = h; window.__villaLastKey = vKey; body.innerHTML = h; return; }
     var lim = s.villaLimit || pageN();
     if (bbCardMode()) {
@@ -24136,6 +24148,7 @@ function renderBidBoardLite() {
         s.__ownRows = rowsO;
     } else s.__ownRows = null;
     var rows = s.__ownRows || cur.filter(function(r) { return !r.pending && r.visit && (s.visit === 'all' || (s.visit === 'opp1' ? !!r.visit.opp1 : (s.visit === 'watch' ? !!r.visit.watch : (s.visit === 'go') === r.visit.go))) && (!s.nicheLite || r.niche) && (!s.listLite || listingStatus(r.a).st === 'yes') && (!s.rightsNeed || rightsNeeded(r, r.visit.go)) && (!s.goodOnly || goodAptRow(r)) && (!s.uvOnly || uvOf(r)) && (!s.ovOnly || ovOf(r)); });
+    if (s.visit === 'pass' && !s.__ownRows) { var pwa = passWhyBar('apt', rows.map(function(r) { return passWhyKey(r.visit.why, r.visit.watch, true); })); subRow += pwa.html; if (pwa.sel) rows = rows.filter(function(r) { return passWhyKey(r.visit.why, r.visit.watch, true) === pwa.sel; }); }
     var colDef = LITE_COLS[s.liteCol] || LITE_COLS.verdict;
     if (!s.__ownRows || s.liteCol !== 'verdict') rows.sort(function(x, y) {
         var vx = colDef.val(x), vy = colDef.val(y);
