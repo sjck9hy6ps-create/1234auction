@@ -8369,10 +8369,12 @@ function searchKey(x) { return String(x == null ? '' : x).normalize('NFD').repla
 function auctionCaseKey(c) { var m = String(c || '').match(/(\d{4})\s*(?:타경|-)\s*(\d+)/); return m ? m[1] + '-' + m[2] : ''; }
 function searchAuctionItems(query) {
     var q = String(query || '').trim(); if (!q || typeof auctionList === 'undefined') return [];
+    /* 2026-12-27(사용자: 메인 검색칸으로 사건번호 검색): 법원 사이트에서 복사한 '2025타경 805'·'2025 타경 805'·'2025 - 805'처럼 띄어쓰기가 낀 사건번호도 한 덩어리로 보고 찾음 */
+    q = q.replace(/(\d{2,4})\s*타경\s*(\d+)/g, '$1타경$2').replace(/(\d{4})\s*-\s*(\d+)/g, '$1-$2');
     var toks = q.split(/\s+/).filter(Boolean), tests = toks.map(function(t) {
         var cm = t.match(/^(\d{2}|\d{4})\s*(?:타경|-)\s*(\d+)$/);
         if (cm) { var y = cm[1].length === 2 ? '20' + cm[1] : cm[1]; return { c: y + '-' + cm[2] }; }
-        if (/^\d{4,}$/.test(t)) return { n: t };
+        if (/^\d{4,}$/.test(t) || (toks.length === 1 && /^\d{1,3}$/.test(t))) return { n: t };
         return { k: searchKey(t) };
     }).filter(function(t) { return t.c || t.n || t.k; });
     if (!tests.length) return [];
@@ -33925,6 +33927,7 @@ async function savePredSnapshots() {
             if ((r.type !== 'apt' && !(r.type === 'villa' && r.metro)) || r.pending || r.skippedPast || !r.a || !wbx || !r.dday || r.dday.diffDays < 0 || r.dday.diffDays > 21) return;
             var sn = r.a.predSnap, age = sn && sn.at ? (Date.now() - new Date(sn.at + 'T00:00:00').getTime()) / 86400000 : 99, stamp = predCalcStamp(r.type);
             if (sn && age < 3 && sn.minBid === r.minBid && sn.go !== undefined && (r.type !== 'villa' || sn.vv === 2) && r.dday.diffDays > 1 && sn.cv && stamp && sn.cv.at === stamp.at && sn.cv.ver === stamp.ver) return;   // 계산이 새로 바뀌었거나 계산 시각 기록이 없으면 다시 저장   // 입찰 하루 전·당일은 매일 다시 저장(2026-11-18, 사용자: 입찰 전날 값을 성적표 기준으로)
+            if (r.a.bidDate && today > String(r.a.bidDate).slice(0, 10)) return;   // 2026-12-27: 입찰일이 지난 물건은 예측을 새로 저장하지 않음(입찰 직전 값 고정 - 입찰 뒤 값이 섞이면 결과 채점이 어긋남)
             var snapNew = { at: today, cv: stamp, minBid: r.minBid, fails: r.fails, sale: Math.round(r.sale), recBid: r.recBid ? Math.round(r.recBid) : null, aggr: r.recAggr ? Math.round(r.recAggr) : null,
                 win: Math.round(wbx.price), rg: (r.type === 'apt' ? (function() { var g = winbidRangeFor(r.winbid, r); return g ? [g.p25, g.p75] : null; })() : null), prob: r.type === 'villa' ? (r.recBid ? (function() { var pv = villaProbAt(wbx, r.recBid); return pv != null ? Math.round(pv * 100) / 100 : null; })() : null) : (function() { var pr = r.winbid.probRecRaw != null ? r.winbid.probRecRaw : r.winbid.probRec; return pr != null ? Math.round(pr * 100) / 100 : null; })(), probC: r.type === 'villa' ? null : (r.winbid.probRec != null && r.winbid.probCal2 ? Math.round(r.winbid.probRec * 100) / 100 : null), own: r.own, type: r.type,   // 2026-11-14 probC = 보정된 낙찰 가능성(prob는 보정 학습용 원래 값 그대로)
                 go: !!(r.visit && r.visit.go), net: (function() { var c0 = canonCost(r); return c0 ? c0.net : (r.type === 'villa' ? (r._vev && r._vev.pn && r._vev.pn.ev ? Math.round(r._vev.pn.ev.net) : null) : (r.pick && r.pick.ev ? Math.round(r.pick.ev.net) : null)); })(), nv: r.noVisit ? r.noVisit.lvl : null, why: r.visit && r.visit.go ? '' : String((r.visit && r.visit.why) || '').slice(0, 60),

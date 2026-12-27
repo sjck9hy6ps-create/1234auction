@@ -298,14 +298,15 @@ try {
 let mine = null;
 try {
   let prevMine = {};   // ⚡ 지금 계산: 물건 값이 그대로인 것은 직전 값을 그대로 씀(지역 자료를 다시 받지 않음)
-  if (QUICK) { const { data: pt } = await supabase.from('leader_follower_cache').select('payload').eq('id', 'board|top10|0').maybeSingle(); prevMine = (pt && pt.payload && pt.payload.mine) || {}; }
+  { const { data: pt } = await supabase.from('leader_follower_cache').select('payload').eq('id', 'board|top10|0').maybeSingle(); prevMine = (pt && pt.payload && pt.payload.mine) || {}; }   // 2026-12-27: 빠른 계산 때만이 아니라 주간 계산에서도 직전 값을 읽음 - 낙찰 결과가 나온 사건은 처음 계산한 값을 그대로 둠(아래)
   mine = await page.evaluate(async ({ prev, quick }) => {
     const out = {}, byL = {}, start = performance.now();
     // 입찰후보에 예상매도가가 있는 물건은 화면이 그 값을 그대로 쓰므로 다시 계산하지 않음(2026-12-13: 전 물건 1.7만 건을 다시 계산해 빠른 계산이 20분 넘게 걸림)
     const inBoard = new Set(bidBoardRows.filter((r) => r.a && r.sale && !r.awaitingDawn).map((r) => String(r.a.id)));
     const needs = (a) => parseFloat(a.actualBid) > 0 || (a.isBidTarget && !inBoard.has(String(a.id)) && !(villaVeCache[a.id] && villaVeCache[a.id].ve) && (!quick || prev[a.id]));
+    // 낙찰 결과가 있는 사건은 입력값(sig)이 같으면 처음 계산한 예상매도가·역산매도가·고가낙찰 표시를 매주 새로 만들지 않고 그대로 둠(2026-12-27)
     auctionList.filter((a) => !a.isBacktest && (a.propType === 'apt' || a.propType === 'villa') && a.lat && a.lon && needs(a))
-      .forEach((a) => { if (prev[a.id] && prev[a.id].sig === auctionWonEstSignature(a)) { out[a.id] = prev[a.id]; return; } const k = bidBoardLawdOf(a); if (k) (byL[k] = byL[k] || []).push(a); });
+      .forEach((a) => { if (prev[a.id] && prev[a.id].sig === auctionWonEstSignature(a) && (quick || parseFloat(a.actualBid) > 0)) { out[a.id] = prev[a.id]; return; } const k = bidBoardLawdOf(a); if (k) (byL[k] = byL[k] || []).push(a); });
     for (const k of Object.keys(byL)) {
       if (performance.now() - start > 10 * 60 * 1000) break;
       const had = !!dataCache[k];

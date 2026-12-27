@@ -23,6 +23,16 @@ def load():
     return au, bc
 
 
+
+def pre_bid_snap(x):
+    """입찰일 이전(당일 포함)에 저장된 마지막 예측. 입찰 뒤에 저장된 값이 섞이면 결과 채점이 어긋나므로 거름(2026-12-27)"""
+    bd = str(x.get("bidDate") or "")[:10]
+    h = [s for s in (x.get("predHist") or []) if isinstance(s, dict) and s.get("at")]
+    if x.get("predSnap") and not any(s.get("at") == x["predSnap"].get("at") for s in h): h.append(x["predSnap"])
+    h = [s for s in h if not bd or str(s["at"])[:10] <= bd]
+    return sorted(h, key=lambda s: str(s["at"]))[-1] if h else None
+
+
 def match(au, bc, kind):
     sold = collections.defaultdict(list)
     for c in bc:
@@ -30,7 +40,8 @@ def match(au, bc, kind):
     rows = []
     for x in au:
         if not isinstance(x, dict) or x.get("isBacktest") or not x.get("predSnap"): continue
-        ps = x["predSnap"]
+        ps = pre_bid_snap(x)
+        if not ps: continue
         is_villa = x.get("propType") == "villa" or ps.get("vv") == 2
         if (kind == "villa") != bool(is_villa): continue
         cands = [c for c in sold.get(nc(x.get("caseNo")), []) if str(c.get("dong")) == str(x.get("dong")) and str(c.get("saleDate")) >= str(ps.get("at"))]

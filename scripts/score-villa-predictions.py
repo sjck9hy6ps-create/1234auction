@@ -9,6 +9,16 @@ SITE = sys.argv[1] if len(sys.argv) > 1 else "https://1234auction.vercel.app"
 nc = lambda c: re.sub(r"타경\s*", "-", str(c)).replace(" ", "")
 
 
+
+def pre_bid_snap(x):
+    """입찰일 이전(당일 포함)에 저장된 마지막 예측. 입찰 뒤에 저장된 값이 섞이면 결과 채점이 어긋나므로 거름(2026-12-27)"""
+    bd = str(x.get("bidDate") or "")[:10]
+    h = [s for s in (x.get("predHist") or []) if isinstance(s, dict) and s.get("at")]
+    if x.get("predSnap") and not any(s.get("at") == x["predSnap"].get("at") for s in h): h.append(x["predSnap"])
+    h = [s for s in h if not bd or str(s["at"])[:10] <= bd]
+    return sorted(h, key=lambda s: str(s["at"]))[-1] if h else None
+
+
 def main():
     au = requests.get(SITE + "/api/auction", timeout=180).json(); bc = requests.get(SITE + "/api/auction?kind=bidCases", timeout=180).json()
     V = [x for x in au if isinstance(x, dict) and x.get("propType") == "villa" and not x.get("isBacktest") and x.get("predSnap")]
@@ -17,7 +27,8 @@ def main():
         if c.get("status") == "매각" and c.get("finalBidPrice") and re.search("다세대|연립|빌라|도시형", str(c.get("propertyType"))): sold[nc(c.get("caseNo"))].append(c)
     rows = []
     for x in V:
-        ps = x["predSnap"]
+        ps = pre_bid_snap(x)
+        if not ps: continue
         cands = [c for c in sold.get(nc(x.get("caseNo")), []) if str(c.get("dong")) == str(x.get("dong")) and str(c.get("saleDate")) >= str(ps.get("at"))]
         if not cands: continue
         c = cands[0]; ap = float(x.get("appraisal") or 0) * 1e4; ca = float(c.get("appraisalPrice") or 0)
