@@ -50,6 +50,17 @@
     return found;
   };
   const moreButtons = () => [...document.querySelectorAll('button,a,div,span')].filter((e) => e.children.length <= 2 && /(매물\s*)?더\s*보기|더\s*많은\s*매물|매물\s*더/.test(String(e.innerText || '').trim()) && String(e.innerText || '').trim().length < 14);
+  // 2026-12-27(새 네이버부동산: 일반 스크롤로는 29건에서 멈춤) - 멈췄을 때 돌려 가며 쓰는 펼치기 방식들. 방식별로 늘어난 건수를 기록해 앱에 보고(어느 방식이 먹는지 확인용)
+  const scrollers = () => { const el = lastItemEl(), out = []; for (let p = el && el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) if (p.scrollHeight > p.clientHeight + 5) out.push(p); return out; };
+  const sentinelEl = () => { let f = null; document.querySelectorAll('div,span,p,li').forEach((e) => { if (e.children.length === 0 && String(e.textContent || '').trim() === '로딩중') f = e; }); return f; };
+  const STRATS = [
+    ['센티널보기', async () => { const e = sentinelEl(); if (e) { try { e.scrollIntoView({ block: 'center' }); } catch (x) {} for (const p of scrollers()) { try { p.scrollTop = p.scrollHeight; } catch (x) {} } } }],
+    ['휠이벤트', async () => { for (const p of scrollers().slice(0, 2)) { const r = p.getBoundingClientRect(), t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) || p; for (let k = 0; k < 6; k++) { try { t.dispatchEvent(new WheelEvent('wheel', { deltaY: 300, bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); } catch (x) {} await sleep(80); } } }],
+    ['조금씩내리기', async () => { for (const p of scrollers().slice(0, 1)) { for (let k = 0; k < 10; k++) { try { p.scrollTop = p.scrollTop + 180; p.dispatchEvent(new Event('scroll', { bubbles: true })); } catch (x) {} await sleep(90); } } }],
+    ['위로갔다내리기', async () => { for (const p of scrollers().slice(0, 1)) { try { p.scrollTop = Math.max(0, p.scrollHeight * 0.5); } catch (x) {} await sleep(500); try { p.scrollTop = p.scrollHeight; p.dispatchEvent(new Event('scroll', { bubbles: true })); } catch (x) {} } }],
+    ['키보드끝', async () => { for (const p of scrollers().slice(0, 1)) { try { p.setAttribute('tabindex', '-1'); p.focus({ preventScroll: true }); for (const key of ['PageDown', 'End']) { p.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); await sleep(120); } } catch (x) {} } }],
+  ];
+  const stratGain = {};
   const expandList = async (onProgress) => {
     resetIfMoved();
     const expected = expectedOf();
@@ -75,12 +86,22 @@
       await sleep(1300);
       let n = harvest();
       // 2026-12-27(새 네이버부동산): 목록 맨 아래에 '로딩중'이 떠 있는 동안은 더 불러오는 중이라 끝난 게 아님 - 최대 약 15초씩 더 기다린 뒤 다시 셈
-      for (let w = 0; w < 10 && /(^|\n)\s*로딩중\s*(\n|$)/.test(document.body.innerText || ''); w++) { loadWaits++; await sleep(1500); n = harvest(); }
+      for (let w = 0; w < 2 && /(^|\n)\s*로딩중\s*(\n|$)/.test(document.body.innerText || ''); w++) { loadWaits++; await sleep(1500); n = harvest(); }
+      // 건수가 안 늘면 다른 펼치기 방식을 차례로 써 보고, 방식별로 늘어난 건수를 기록
+      if (n === last && same >= 1) {
+        for (const [nm, fn] of STRATS) {
+          const before = harvest();
+          try { await fn(); } catch (x) {}
+          await sleep(1500); n = harvest();
+          stratGain[nm] = (stratGain[nm] || 0) + (n - before);
+          if (n > before) break;
+        }
+      }
       same = n === last ? same + 1 : 0; last = n;
       if (onProgress) onProgress(n, expected, i);
       if (expected && n >= expected) break;
     }
-    return { n: last, expected, info: info || '스크롤 영역 못 찾음', rounds, loadWaits };
+    return { n: last, expected, info: info || '스크롤 영역 못 찾음', rounds, loadWaits, strat: Object.keys(stratGain).map((k) => k + '+' + stratGain[k]).join(' ') };
   };
 
   // 읽은 매물 글(덩어리) → { text, n }
@@ -94,7 +115,7 @@
   const collectListings = async (onProgress) => {
     const ex = await expandList(onProgress);
     const r = readListings();
-    return { text: r.text, n: r.n, expected: ex.expected, info: ex.info, rounds: ex.rounds, loadWaits: ex.loadWaits };
+    return { text: r.text, n: r.n, expected: ex.expected, info: ex.info, rounds: ex.rounds, loadWaits: ex.loadWaits, strat: ex.strat };
   };
   window.hgCollect = collectListings;   // 시험(tests/listing-collect.test.cjs)용
   window.hgExpand = expandList;
@@ -124,7 +145,7 @@
       toast('매물 읽는 중…');
       // 이미 화면에 다 불러와져 있으면(읽은 건수가 화면 표시 건수에 닿았으면) 다시 내리지 않고 바로 읽음
       resetIfMoved(); let exp = expectedOf(), got = harvest(), n, text, expected = exp, dg = '';
-      if (!exp || got < exp) { const c = await collectListings((nn, ee) => toast('매물 펼치는 중 ' + nn + (ee ? '/' + ee : '') + '건')); text = c.text; n = c.n; expected = c.expected; dg = '펼침 ' + c.rounds + '회 · 로딩대기 ' + c.loadWaits + '회 · 스크롤영역 ' + c.info; if (expected && n < expected * 0.9) { toast('↻ ' + n + '/' + expected + '건만 읽혀 한 번 더 내려요…'); const c2 = await collectListings(); if (c2.n > n) { text = c2.text; n = c2.n; } } }
+      if (!exp || got < exp) { const c = await collectListings((nn, ee) => toast('매물 펼치는 중 ' + nn + (ee ? '/' + ee : '') + '건')); text = c.text; n = c.n; expected = c.expected; dg = '펼침 ' + c.rounds + '회 · 로딩대기 ' + c.loadWaits + '회 · 스크롤영역 ' + c.info + ' · 방식별 늘어난 건수 ' + (c.strat || '없음'); if (expected && n < expected * 0.9) { toast('↻ ' + n + '/' + expected + '건만 읽혀 한 번 더 내려요…'); const c2 = await collectListings(); if (c2.n > n) { text = c2.text; n = c2.n; } } }
       else { const r = readListings(); text = r.text; n = r.n; }
       if (!n) {
         toast('매매 매물을 못 찾았어요 - 화면 구조를 앱에 보고하는 중…', false); showDiag(); btn.disabled = false;
