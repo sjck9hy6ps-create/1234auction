@@ -98,6 +98,20 @@
 
   const idleLabel = () => { btn.textContent = '📤 호가 보내기'; btn.style.background = '#1e5eff'; };
 
+  // ---- 🔍 화면 글자 복사 (2026-12-27) - 네이버 새 화면(fin.land)에서 '매매 매물을 못 찾았어요'가 나올 때, 이 화면의 글자를 한 번에 복사해 개발 쪽에 붙여 줄 수 있게 함(읽는 방식을 새 화면에 맞추기 위한 진단용, 보내는 곳 없음·클립보드에만 복사)
+  let diagBtn = null;
+  const showDiag = () => {
+    if (diagBtn) return;
+    diagBtn = mkBtn('hg-diag-btn', '🔍 화면 글자 복사 (진단)', 64, '#6d4c41');
+    diagBtn.onclick = async () => {
+      const txt = '[주소] ' + location.href.replace(/(layer|center)=[^&]*/g, '$1=…') + '\n[화면 글자]\n' + String(document.body.innerText || '').slice(0, 60000);
+      let ok = false;
+      try { await navigator.clipboard.writeText(txt); ok = true; } catch (e) {}
+      if (!ok) { try { const ta = document.createElement('textarea'); ta.value = txt; ta.style.cssText = 'position:fixed;left:-9999px;top:0;'; document.body.appendChild(ta); ta.select(); ok = document.execCommand('copy'); ta.remove(); } catch (e) {} }
+      diagBtn.textContent = ok ? '✅ 복사됨 (' + txt.length + '자) - 채팅에 붙여 넣어 주세요' : '❌ 복사 실패 - 화면에서 Cmd+A, Cmd+C 해 주세요';
+    };
+  };
+
   // ---- 📤 호가 보내기 ----
   let closePending = false;   // 보낸 뒤 창 닫기 카운트다운 중(이때 버튼은 '닫기 취소'로만 동작)
   btn.onclick = async () => {
@@ -109,7 +123,7 @@
       resetIfMoved(); let exp = expectedOf(), got = harvest(), n, text, expected = exp;
       if (!exp || got < exp) { const c = await collectListings((nn, ee) => toast('매물 펼치는 중 ' + nn + (ee ? '/' + ee : '') + '건')); text = c.text; n = c.n; expected = c.expected; if (expected && n < expected * 0.9) { toast('↻ ' + n + '/' + expected + '건만 읽혀 한 번 더 내려요…'); const c2 = await collectListings(); if (c2.n > n) { text = c2.text; n = c2.n; } } }
       else { const r = readListings(); text = r.text; n = r.n; }
-      if (!n) { toast('매매 매물을 못 찾았어요', false); return; }
+      if (!n) { toast('매매 매물을 못 찾았어요', false); showDiag(); btn.disabled = false; return; }
       toast('보내는 중… (' + n + '건' + (expected ? ' / 화면 표시 ' + expected + '건' : '') + ')');
       chrome.runtime.sendMessage({ type: 'send', text, url: location.href }, (res) => {
         if (!res || !res.ok) toast('❌ 보내기 실패', false);
