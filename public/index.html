@@ -5732,7 +5732,7 @@ function renderVillaLite(body) {
     });
     var okN = all.filter(function(r) { return hsBld[r.id] && hsBld[r.id].chk && hsBld[r.id].chk.verdict === 'ok'; }).length;
     var money = function(v) { return v ? toEok(String(Math.round(v))) : '-'; };
-    var tabs = [['go', '🚶 임장 후보', goN], ['watch', '🤝 양보 후보', watchVN], ['pass', '패스', passN], ['all', '전체', all.length]].map(function(t) { return '<button class="bb-tab' + (vv === t[0] ? ' on' : '') + '" onclick="setVillaVisit(\'' + t[0] + '\')">' + t[1] + ' <b>' + t[2] + '</b></button>'; }).join(' ');
+    var tabs = [['go', '🚶 임장 후보', goN], ['watch', '🤝 양보 후보', watchVN], ['pass', '패스(양보 포함)', passN], ['all', '전체', all.length]].map(function(t) { return '<button class="bb-tab' + (vv === t[0] ? ' on' : '') + '" onclick="setVillaVisit(\'' + t[0] + '\')">' + t[1] + ' <b>' + t[2] + '</b></button>'; }).join(' ');
     var h = '<div style="padding:6px 4px;">' + tabs + ' <button class="bb-tab' + (s.villaCash ? ' on' : '') + '" title="추천가(없으면 최저가)로 사서 대출을 받고 월세를 놓았을 때 월세 − 이자가 월 20만원 이상 남는 물건만" onclick="setVillaCash()">💰 월세 20만+ <b>' + all.filter(function(r) { var c = villaRentCash(r, evs[r.id]); return c && c.ok; }).length + '</b></button>' + ' <button class="bb-tab' + (s.vqOnly ? ' on' : '') + '" title="같은 법정동 연립·다세대 건물 중 연식·승강기·전월세 활발도 점수가 상위 ' + VQ_TOP_MAX + '% 안인 물건만(표시용, 판정과 무관)" onclick="toggleVqOnly()">🏅 동네 상위 ' + VQ_TOP_MAX + '%만 <b>' + all.filter(function(r) { return vqTop(r.a) <= VQ_TOP_MAX; }).length + '</b></button>' + ' <span class="bb-sub">수도권 빌라 · 🏠 도시민박 검토 가능 <b>' + okN + '건</b> · 행을 누르면 건물 상세(대장·도시민박·수리 가정)'
         + (homestayAgg && !homestayAgg.empty ? '' : ' · 도시민박 지역 집계 불러오는 중…') + '</span></div>' + villaGdBarHtml(baseRows, evs) + pwBar;
     if (!rows.length) { h += '<div class="bb-empty">' + (all.length ? '이 목록에는 물건이 없어요.' : '수도권 빌라 입찰후보가 없어요.') + '</div>'; window.__villaLastHtml = h; window.__villaLastKey = vKey; body.innerHTML = h; return; }
@@ -12370,7 +12370,7 @@ function detectNumericAuctionRisk(a) {
     var officialPriceWon = parseFloat(a && a.officialPriceWon) || 0;
     // 2026-10(사용자: "감정가는 최대 1년 전 금액, 최저가는 감정가×비율이라 금액 산정에 무의미") - 보증금 ÷ 감정가 대신 보증금 ÷ 예상매도가(실거래 기반)
     var saleManwon = (a && a._saleManwon) || parseInt(a && a.target) || 0;
-    if (!saleManwon && a && a.lat && (a.propType === 'apt' || a.propType === 'villa')) { try { var _e = getAuctionWonEstimates(a); saleManwon = _e && _e.predictedSale || 0; } catch (e) {} }
+    if (!saleManwon && a && a.lat && (a.propType === 'apt' || a.propType === 'villa')) { try { var _e = villaSaleShown(a, getAuctionWonEstimates(a)); saleManwon = _e && _e.predictedSale || 0; } catch (e) {} }
     var saleValueWon = saleManwon * 10000;
     var ratioOfficial = officialPriceWon > 0 ? depositWon / officialPriceWon : null;
     var ratioSale = saleValueWon > 0 ? depositWon / saleValueWon : null;
@@ -18313,7 +18313,7 @@ function placeAuctionMarker(a, hidden) {
         auctionMarkers[a.id] = { overlay: null, suppressed: true };
         return;
     }
-    awEst = (isWon || isBidTarget) ? getAuctionWonEstimates(a, true) : null;
+    awEst = (isWon || isBidTarget) ? villaSaleShown(a, getAuctionWonEstimates(a, true)) : null;
     // 시간 예산을 넘겨 계산을 미룬 경우(null) 빈 값으로 먼저 그리고 곧 다시 그림 - null을 그대로 쓰면 아래 awEst.predictedSale에서 오류가 났음(2026-10-18 수정)
     if ((isWon || isBidTarget) && !awEst) awEst = { predictedSale: null, impliedTarget: null, pyung: parseFloat(a.pyung) || null, inferredBuildYear: a.buildYear || null, buildYearConfirmed: !!a.buildYear, ageTier: null, highBidFlag: null, _pending: true };
     var surgeRank = a.dong ? surgeRankMap[a.dong] : null;
@@ -21241,7 +21241,7 @@ function computeBidBoardRowRaw(a) {
     //  결과: 예상매도가 오차 중앙 8.2% → 7.2%, 앱 추천가 낙찰 시 순이익 중앙(수리 전) −259 → −82만(전체 사례 기준).
     var simApplied = false;
     var osr = row.ownStats;
-    row.regionCls = aptRegionClass(lawd);
+    row.regionCls = lawd ? aptRegionClass(lawd) : aptRegionClassByLabel(row.region);   // 법정동 코드가 없으면 주소 앞 글자로 구분(2026-12-27 전수점검: 코드 없는 경기·인천 사건이 '지방'으로 잡혀 후보 기준이 낮게 적용됨)
     try { row.jLeader = null; if (type === 'apt' && row.regionCls === '지방') { var jr0 = jibangLeaderRank(lawd, a.dong, bunjiFull); if (jr0 && jr0.rank >= 0.9) row.jLeader = jr0; } } catch (e) { row.jLeader = null; }
     // 2026-10-17 지역별 예상매도가(전국 아파트 실거래 9.4만 건 백테스트, 직전 같은 단지·평형 거래로 다음 거래가 맞히기): 서울 = 최근 3건 중위값(오차 3.3%·치우침 +1.4%, 이전 규칙 4.1%·+2.9%) /
     // 경기·인천 = 최근 6개월 최근가중 중위값, 반감 1개월(3.3%·+0.8%, 이전 3.4%·+1.3%) / 지방 = 반감 2개월(4.2%·+0.4%, 이전 4.2%·+0.8%). 위험은 예상매도가를 낮추지 않고 목표마진(riskMarginFor)에서 반영
@@ -21587,6 +21587,16 @@ function srvWonEstimate(a) {
     var by = base.inferredBuildYear;
     return Object.assign({}, base, { predictedSale: saved > 0 ? saved : (board || (sv && sv.predictedSale) || null), predictedSaleSource: saved > 0 ? 'saved' : 'recalc', ageTier: base.ageTier || (by ? getAgeTierByYear(by) : null) });
 }
+/* 빌라 예상매도가는 한 값으로(2026-12-27 전수점검: 지도 마커·보증금 비율 경고가 아파트식 기본값을 읽어 빌라 탭 값과 287건 전부 달랐음) -
+   사용자가 직접 정한 값(saved)이 없고 빌라 계산(예상매도가)이 있으면 그 값을 보여 줌. 목록 계산(row.sale)에는 쓰지 않아 주간 계산 결과는 그대로 */
+function villaSaleShown(a, e) {
+    try {
+        if (!e || !a || a.propType !== 'villa' || e.predictedSaleSource === 'saved') return e;
+        var vc = villaVeCache[a.id];
+        if (vc && vc.ve && vc.ve.est > 0 && villaVeOk(vc, a)) return Object.assign({}, e, { predictedSale: vc.ve.est, predictedSaleSource: 'villa' });
+    } catch (x) {}
+    return e;
+}
 function getAuctionWonEstimates(a, budgeted) { if (!deviceCalcOn()) return srvWonEstimate(a); return withLawdOnly(a, function() { return getAuctionWonEstimatesRaw(a, budgeted); }); }
 function aptRuleSale(a) {
     if (!a || a.propType !== 'apt') return null;
@@ -21758,6 +21768,7 @@ function aptSaleFallback(a, bunjiFull, pyung, lawd) {
     return out;
 }
 // 지역 구분(2026-10-17, 사용자: 지역별로 다른 규칙): 법정동코드 앞 2자리 - 11 서울 / 41 경기·28 인천 / 그 밖은 지방
+function aptRegionClassByLabel(label) { var h = String(label || '').slice(0, 2); return h === '서울' ? '서울' : (h === '경기' || h === '인천' ? '경기·인천' : '지방'); }
 function aptRegionClass(lawd) { var c = String(lawd || '').slice(0, 2); return c === '11' ? '서울' : (c === '41' || c === '28' ? '경기·인천' : '지방'); }
 function weightedMedianByAge(items, halfLifeMonths, nearFloor) {
     if (!items || !items.length) return null;
@@ -24138,7 +24149,7 @@ function renderBidBoardLite() {
         return '<button class="bb-tab' + (!isFavTab && (t[0] === 'villa') === isVillaTab ? ' on' : '') + '" style="font-weight:700;" onclick="setLiteVisit(\'' + (t[0] === 'villa' ? 'villa' : (s.aptVisit || 'go')) + '\')">' + t[1] + ' <b>' + t[2] + '</b></button>';
     }).join('') + ' <button class="bb-tab fav' + (isFavTab ? ' on' : '') + '" style="font-weight:700;" onclick="setLiteVisit(\'fav\')">⭐ 즐겨찾기 <b>' + favN + '</b></button>';
     // 2026-11-15(사용자: 아파트도 빌라처럼) - 임장 후보·패스·전체는 위 탭 옆이 아니라 목록 맨 위 새 줄에 둠(빌라와 같은 위치·모양)
-    var subRow = (isVillaTab || isFavTab) ? '' : '<div style="padding:6px 4px;">' + [['go', '🚶 임장 후보', goN], ['watch', '🤝 양보 후보', watchN], ['opp1', '🎯 1회 유찰 기회', opp1N], ['pass', '패스', passN], ['all', '전체', aptTotal]].map(function(t) {
+    var subRow = (isVillaTab || isFavTab) ? '' : '<div style="padding:6px 4px;">' + [['go', '🚶 임장 후보', goN], ['watch', '🤝 양보 후보', watchN], ['opp1', '🎯 1회 유찰 기회', opp1N], ['pass', '패스(양보 포함)', passN], ['all', '전체', aptTotal]].map(function(t) {
         return '<button class="bb-tab' + (s.visit === t[0] ? ' on' : '') + '" onclick="setLiteVisit(\'' + t[0] + '\')"' + (t[0] === 'opp1' ? ' title="수도권·같은 평형 6개월 거래 3건+·예상 낙찰가 순이익 5%+ 인 1회 유찰 아파트(과거 시험: 손해 8~10%, 실현 순이익 중앙 3,000~5,250만). 판정과 별도로 모아 봄"' : '') + '>' + t[1] + ' <b>' + t[2] + '</b></button>';
     }).join(' ') + '</div>';
     var sub = '';
