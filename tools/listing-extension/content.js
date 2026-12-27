@@ -148,6 +148,26 @@
   };
   window.hgAutoRunOnce = autoRunOnce;
 
+  // ---- 빌라 지도 화면 판별·좌표(0.9.2) ----
+  // 빌라 지도: 주소에 realEstateTypes=A05-A06-A07-C02(빌라류)가 있고 아파트 A01은 없음. 좌표: center=경도-위도(숫자)면 그대로, 네이버가 암호처럼 바꿨으면 처음 열 때 기억해 둔 값(content-villa-early.js, 같은 탭 sessionStorage).
+  // 처음 열고 3초 뒤의 center와 지금 center가 다르면(지도를 움직임) 기억해 둔 좌표가 맞지 않아 보내지 않음.
+  const centerParam = () => { try { return new URL(location.href).searchParams.get('center') || ''; } catch (e) { return ''; } };
+  const parseCenter = (c) => { const mm = String(c).match(/^(1[2-3]\d\.\d+)[-,:](3[3-9]\.\d+)$/); return mm ? { lon: +mm[1], lat: +mm[2] } : null; };
+  let center0 = null; setTimeout(() => { center0 = centerParam(); }, 3000);
+  const villaMapInfo = () => {
+    let rt = ''; try { rt = new URL(location.href).searchParams.get('realEstateTypes') || ''; } catch (e) {}
+    if (!/A0[567]|C02/.test(rt) || /A01/.test(rt)) return null;
+    const cur = centerParam(); let pos = parseCenter(cur), z = 0;
+    try { z = +(new URL(location.href).searchParams.get('zoom') || 0); } catch (e) {}
+    if (!pos) {
+      if (center0 !== null && cur !== center0) return { err: '지도를 움직였어요 - 앱의 네이버 링크로 다시 열어 처음 화면에서 눌러 주세요' };
+      let st = null; try { st = JSON.parse(sessionStorage.getItem('hg_ms0') || 'null'); } catch (e) {}
+      if (st && st.lat) pos = { lat: st.lat, lon: st.lon }; if (st && st.z && !z) z = st.z;
+    }
+    if (!pos) return { err: '지도 좌표를 못 찾았어요 - 앱의 네이버 링크로 열어 주세요' };
+    return { lat: pos.lat, lon: pos.lon, z: z, enc: cur };
+  };
+
   // ---- 📤 호가 보내기 ----
   let closePending = false;   // 보낸 뒤 창 닫기 카운트다운 중(이때 버튼은 '닫기 취소'로만 동작)
   btn.onclick = async () => {
@@ -166,6 +186,18 @@
           const rep = '[네이버부동산 화면 구조 보고 ' + chrome.runtime.getManifest().version + ']\n[주소] ' + location.href.replace(/(layer|center)=[^&]*/g, '$1=…') + '\n[읽은 매물 0건 / 화면 표시 ' + expectedOf() + '건]\n' + String(document.body.innerText || '').slice(0, 100000);
           chrome.runtime.sendMessage({ type: 'send', kind: 'probe', text: rep, url: location.href }, () => { void chrome.runtime.lastError; toast('매매 매물을 못 찾았어요 - 화면 구조를 앱에 보냈어요(개발 쪽에서 확인)', false); });
         } catch (e) {}
+        return;
+      }
+      // 2026-12-27 빌라 호가(0.9.2): 새 지도 주소(realEstateTypes에 빌라 코드 A05·A06·A07·C02, 아파트 A01 없음)에서 누르면 지도 목록 전체를 빌라 호가로 보냄(서버 api/villa-asks). 좌표는 주소의 center=경도-위도(숫자일 때) 또는 처음 열었을 때 기억해 둔 값
+      const vm = villaMapInfo();
+      if (vm) {
+        if (vm.err) { toast(vm.err, false); btn.disabled = false; setTimeout(idleLabel, 6000); return; }
+        toast('빌라 호가 보내는 중… (' + n + '건)');
+        chrome.runtime.sendMessage({ type: 'sendVillaAsks', lat: vm.lat, lon: vm.lon, zoom: vm.z || null, enc: vm.enc, url: location.href.replace(/(layer)=[^&]*/g, '$1=…'), items: [...blocks.keys()] }, (res) => {
+          if (!res || !res.ok) toast('❌ 빌라 호가 보내기 실패' + (res && res.error ? ': ' + res.error : ''), false);
+          else toast('✅ 빌라 호가 저장됨: ' + res.n + '건', true);
+          setTimeout(() => { idleLabel(); btn.disabled = false; }, 8000);
+        });
         return;
       }
       toast('보내는 중… (' + n + '건' + (expected ? ' / 화면 표시 ' + expected + '건' : '') + ')');
