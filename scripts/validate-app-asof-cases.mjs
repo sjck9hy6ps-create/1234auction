@@ -10,6 +10,13 @@ const OUT = process.env.OUT_FILE || 'rows.json';
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 }, timezoneId: 'Asia/Seoul', locale: 'ko-KR' });
 page.on('pageerror', (e) => console.log('페이지 오류:', String(e).slice(0, 160)));
+// 2026-12-28: 앱은 카카오 지도 SDK가 받아져야 시작함. 실행 서버에 따라 dapi.kakao.com 연결이 통째로 안 되는 경우가 있어(같은 서버에서 1시간 내내 실패), 3분 안에 연결이 안 되면 바로 끝내고 워크플로가 새 서버에서 다시 함
+for (const t0k = Date.now(); ;) {
+  if (await fetch('https://dapi.kakao.com/v2/maps/sdk.js', { signal: AbortSignal.timeout(10000) }).then(() => true).catch(() => false)) break;
+  if (Date.now() - t0k > 3 * 60 * 1000) { console.log('❌ 이 실행 서버에서 카카오 지도 서버에 연결되지 않음 - 새 서버에서 다시 해야 함'); await browser.close(); process.exit(3); }
+  await page.waitForTimeout(20000);
+}
+page.on('requestfailed', (q) => { if (/dapi\.kakao\.com/.test(q.url())) console.log('카카오 요청 실패:', q.failure() && q.failure().errorText); });
 for (let t = 1; ; t++) {   // 화면이 늦게 열리면 다시 연다(2026-12-06: 한 번의 시간 초과로 지역 전체가 빠졌음)
   try {
     await page.goto(SITE, { waitUntil: 'load', timeout: 180000 });

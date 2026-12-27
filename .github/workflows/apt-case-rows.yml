@@ -11,6 +11,7 @@ on:
 jobs:
   collect:
     runs-on: ubuntu-latest
+    continue-on-error: true   # 실패한 묶음은 아래 retry가 새 서버에서 다시 함
     timeout-minutes: 330
     strategy:
       fail-fast: false
@@ -39,5 +40,67 @@ jobs:
         with:
           name: aptrows-${{ steps.nm.outputs.n }}
           path: rows.json
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: 성공 표시
+        run: echo ok > done-aptrows-${{ steps.nm.outputs.n }}.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: done-aptrows-${{ steps.nm.outputs.n }}
+          path: done-aptrows-${{ steps.nm.outputs.n }}.txt
+          retention-days: 1
+  missing:
+    needs: collect
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      list: ${{ steps.m.outputs.list }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: done-aptrows-*
+          path: done
+      - id: m
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          need = ['11', '12', '26', '27', '28', '30', '31', '36', '41', '42,51', '43', '44', '45,52', '47', '48', '50']
+          got = {f[:-4] for _, _, fs in os.walk('done') for f in fs}
+          print('list=' + json.dumps([p for p in need if 'done-aptrows-' + p.replace(',', '_') not in got]))
+          PY
+  retry:
+    needs: missing
+    if: ${{ !cancelled() && needs.missing.outputs.list != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 4   # 실제 앱 서버에 동시에 부담을 주지 않게(2026-11-14 사용자: 작업이 도는 동안 앱 로딩이 느림)
+      matrix:
+        prefix: ${{ fromJSON(needs.missing.outputs.list) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install playwright
+      - run: npx playwright install --with-deps chromium
+      - env:
+          SITE_URL: https://1234auction.vercel.app
+          LAWD_PREFIX: ${{ matrix.prefix }}
+          OUT_FILE: rows.json
+          SALE_FROM: ${{ inputs.sale_from }}
+        run: node scripts/validate-app-asof-cases.mjs > log.txt 2>&1 || (tail -30 log.txt; exit 1)
+      - run: tail -4 log.txt || true
+        if: always()
+      - id: nm
+        run: echo "n=$(echo '${{ matrix.prefix }}' | tr ',' '_')" >> $GITHUB_OUTPUT
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aptrows-${{ steps.nm.outputs.n }}
+          path: rows.json
+          overwrite: true
           if-no-files-found: ignore
           retention-days: 14
