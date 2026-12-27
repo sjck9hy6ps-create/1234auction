@@ -8414,12 +8414,22 @@ function searchAuctionsNear(lat, lon, meters) {
     });
     return out.sort(function(x, y) { return x._d - y._d; }).slice(0, 8);
 }
+var bbSearchPinned = {};   // 검색으로 연 행(입찰후보 목록을 다시 만들어도 상세 창이 닫히지 않게 다시 붙임)
 function openAuctionFromSearch(a) {
     var la = parseFloat(a.lat), lo = parseFloat(a.lon);
     try { if (la && lo && map) { map.setCenter(new kakao.maps.LatLng(la, lo)); map.setLevel(3); } } catch (e) {}
     /* 입찰후보 화면에 없는 물건(입찰일이 지났거나 후보에서 빠진 물건)은 경매물건 상세(수정 화면)로 열어 사건 정보를 바로 보여 줌 */
-    var fallback = function() { try { linkToast('입찰후보 화면에는 없는 물건이에요(입찰일 ' + (a.bidDate || '-') + ' 등) - 경매물건 상세로 열어요'); } catch (e) {} if (typeof openAuctionModal === 'function') openAuctionModal(a.id); };
-    var bd = document.getElementById('bid-board'); if (!bd || bd.style.display === 'none') openBidBoard();
+    /* 2026-12-27(사용자: 검색으로 연 사건이 옛 '경매 물건 수정' 창으로 열림 → 지금 화면과 같은 상세 창으로): 입찰후보에 없는 아파트·빌라 사건(결과가 나온 사건 등)도 같은 상세 창(오른쪽)에 열고, 목록에는 섞이지 않게 '검색으로 연 행'으로만 둠. 저장된 계산이 있으면 그 값, 없으면 '다음 주간 계산 뒤 표시' + ⚡ 이 사건만 지금 계산 */
+    var fallback = function() {
+        var pt = a.propType === 'villa' ? 'villa' : (a.propType === 'apt' ? 'apt' : null);
+        if (!pt) { try { linkToast('입찰후보 화면에는 없는 물건이에요(입찰일 ' + (a.bidDate || '-') + ' 등) - 경매물건 상세로 열어요'); } catch (e) {} if (typeof openAuctionModal === 'function') openAuctionModal(a.id); return; }
+        var row = Object.assign({}, savedBoardRow(a), { searchOnly: true, skippedPast: true, pending: false });
+        if (!row.type) row.type = pt;
+        bbSearchPinned[a.id] = row;
+        if (!bidBoardRows.some(function(r) { return String(r.id) === String(a.id); })) bidBoardRows.push(row);
+        openBidDrawer(a.id);
+    };
+    var bd = document.getElementById('bid-board'); if (!bd || getComputedStyle(bd).display === 'none') openBidBoard();
     var n = 0, iv = setInterval(function() {
         n++;
         if (bidBoardRows.some(function(r) { return r.id === a.id; })) { clearInterval(iv); openBidDrawer(a.id); return; }
@@ -23527,6 +23537,7 @@ async function refreshBidBoard() {
     var rowsById = {};
     bidBoardRows.forEach(function(r) { rowsById[r.id] = r; });
     bidBoardRows = cands.map(function(a) { return rowsById[a.id] || { id: a.id, a: a, pending: true, region: bidBoardRegionLabel(a.addr), name: cleanField(a.name) || cleanField(a.addr) || '', dday: a.bidDate ? calcAuctionDday(a.bidDate) : null, verdict: 'nodata', reasons: ['계산 중...'], warns: [] }; });
+    Object.keys(bbSearchPinned).forEach(function(k) { if (!bidBoardRows.some(function(r) { return String(r.id) === String(k); })) bidBoardRows.push(rowsById[k] && rowsById[k].searchOnly ? rowsById[k] : bbSearchPinned[k]); });
     renderBidBoard();
     var isPast = function(a) { var d = a.bidDate ? calcAuctionDday(a.bidDate) : null; return !!(d && d.diffDays < -BID_RESULT_WAIT_DAYS); };
     var work = bidBoardState.showPast ? cands : cands.filter(function(a) { return !isPast(a); });
@@ -25051,6 +25062,36 @@ async function renderBidDrawer() {
 /* 🎯 입찰 경쟁·등수·환금성(2026-10-14, 사용자: 모든 입찰건 상세에 ① 생활반경 기준 잘 팔리는 평형인지 추천/비추천 ② 생활반경 기준 최근 입찰 인원으로 예상 입찰자 수 → 구간별 낙찰가 ③ 입찰자 수 구간별 낙찰가·1등 확률·격차)
    서버(score-bid-objects.py)가 매주 계산해 저장 → 앱은 물건 상세를 열 때 그 물건이 든 묶음만 받아서 표시. 시험으로 확인한 한계(아파트: 입찰자 수는 반경 정보보다 가격 매력·유찰이 더 크게 좌우, 빌라: 사전 예측이 거의 안 돼 유찰별 평균)도 화면에 적음 */
 var bidScoreMeta = null, bidScoreChunks = {}, bidScorePend = {};
+
+/* 검색으로 연 사건(결과가 나온 사건 등) 상세 창 맨 위에 '낙찰 결과·입찰 전 예측' 카드(2026-12-27) - 저장된 값만 보여 줌(앱이 새로 계산하지 않음) */
+function bbSearchBanner() {
+    var d = document.getElementById('bb-drawer'); if (!d || bidDrawerId == null) return;
+    var old = document.getElementById('bb-search-banner'); if (old) old.remove();
+    var row = bidBoardRows.filter(function(r) { return String(r.id) === String(bidDrawerId); })[0];
+    if (!row || !row.searchOnly || !row.a) return;
+    var a = row.a, E = bbEsc, m = function(v) { v = parseFloat(v); return v > 0 ? toEok(String(Math.round(v))) : '-'; };
+    var act = parseFloat(a.actualBid) || 0, mn = parseFloat(a.minBid) || 0, ap = parseFloat(a.appraisal) || 0, cells = [];
+    var c = function(t, v, sub) { cells.push('<div style="flex:1 1 130px;min-width:120px;background:#f8f9fb;border-radius:10px;padding:8px 10px;"><div style="font-size:11px;color:#6b7280;">' + t + '</div><div style="font-size:15px;font-weight:800;color:#111;">' + v + '</div>' + (sub ? '<div style="font-size:10.5px;color:#9ca3af;">' + sub + '</div>' : '') + '</div>'); };
+    var est = null; try { est = getAuctionWonEstimates(a); } catch (e) {}
+    var h = (Array.isArray(a.predHist) ? a.predHist : []).filter(function(x) { return x && x.at && (!a.bidDate || String(x.at) <= String(a.bidDate).slice(0, 10)); }).sort(function(x, y) { return String(x.at) < String(y.at) ? -1 : 1; });
+    var sn = h.length ? h[h.length - 1] : null;
+    var done = act > 0 || a.courtResult;
+    if (act > 0) c('낙찰가', m(act), (mn ? '최저가 대비 ' + Math.round(act / mn * 1000) / 10 + '%' : '') + (ap ? ' · 감정가 대비 ' + Math.round(act / ap * 100) + '%' : ''));
+    else if (a.courtResult) c('결과', E(String(a.courtResult)), '');
+    if (est && est.predictedSale) c('예상매도가' + (est.asOf ? ' (입찰일 기준)' : (est.predictedSaleSource === 'saved' ? ' (저장한 목표매도가)' : '')), m(est.predictedSale), act > 0 ? '낙찰가÷예상매도가 ' + Math.round(act / est.predictedSale * 1000) / 10 + '%' : '');
+    if (est && est.impliedTarget && est.impliedTarget.target) c('역산매도가', m(est.impliedTarget.target), '낙찰가로 거꾸로 본 값');
+    if (sn) {
+        if (sn.recBid) c('입찰 전 추천가', m(sn.recBid), '저장 ' + E(String(sn.at)));
+        if (sn.win) c('입찰 전 예상 낙찰가', m(sn.win), act > 0 ? '실제 ÷ 예상 ' + Math.round(act / sn.win * 1000) / 10 + '%' : '');
+        if (sn.sale && !(est && est.predictedSale)) c('입찰 전 예상매도가', m(sn.sale), '저장 ' + E(String(sn.at)));
+        if (sn.prob != null) c('입찰 전 낙찰 가능성', Math.round(sn.prob * 100) + '%', '');
+    }
+    if (!cells.length) return;
+    var html = '<div id="bb-search-banner" style="margin:8px 0 10px;"><div style="font-size:12px;font-weight:800;color:#374151;margin-bottom:6px;">' + (done ? '📌 결과가 나온 사건' : '🔎 검색으로 연 사건') + ' <span style="font-weight:400;color:#9ca3af;">저장된 값 기준 · 입찰일 ' + E(String(a.bidDate || '-')) + '</span></div><div style="display:flex;flex-wrap:wrap;gap:8px;">' + cells.join('') + '</div></div>';
+    var hd = d.querySelector('.dr-h'); if (hd) hd.insertAdjacentHTML('afterend', html); else d.insertAdjacentHTML('afterbegin', html);
+}
+(function() { var _rbd = renderBidDrawer; renderBidDrawer = async function() { var r = await _rbd.apply(this, arguments); try { bbSearchBanner(); } catch (e) {} return r; }; })();
+
 function bidScoreFor(id) {
     id = String(id);
     if (bidScoreMeta && bidScoreMeta.idx) { var ci = bidScoreMeta.idx[id]; if (ci == null) return null; var ch = bidScoreChunks[ci]; return ch && ch.items ? ch.items[id] || null : undefined; }
