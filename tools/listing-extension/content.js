@@ -123,7 +123,15 @@
       resetIfMoved(); let exp = expectedOf(), got = harvest(), n, text, expected = exp;
       if (!exp || got < exp) { const c = await collectListings((nn, ee) => toast('매물 펼치는 중 ' + nn + (ee ? '/' + ee : '') + '건')); text = c.text; n = c.n; expected = c.expected; if (expected && n < expected * 0.9) { toast('↻ ' + n + '/' + expected + '건만 읽혀 한 번 더 내려요…'); const c2 = await collectListings(); if (c2.n > n) { text = c2.text; n = c2.n; } } }
       else { const r = readListings(); text = r.text; n = r.n; }
-      if (!n) { toast('매매 매물을 못 찾았어요', false); showDiag(); btn.disabled = false; return; }
+      if (!n) {
+        toast('매매 매물을 못 찾았어요 - 화면 구조를 앱에 보고하는 중…', false); showDiag(); btn.disabled = false;
+        // 2026-12-27(사용자: 문제마다 스크린샷을 보내는 건 비효율) - 못 읽으면 이 화면의 글자를 앱 수신함에 '참고자료(probe)'로 자동 보관해 개발 쪽이 직접 확인(권리분석·호가에는 반영 안 됨). 사용자가 누른 이 한 번의 클릭에서만 동작
+        try {
+          const rep = '[네이버부동산 화면 구조 보고 ' + chrome.runtime.getManifest().version + ']\n[주소] ' + location.href.replace(/(layer|center)=[^&]*/g, '$1=…') + '\n[읽은 매물 0건 / 화면 표시 ' + expectedOf() + '건]\n' + String(document.body.innerText || '').slice(0, 100000);
+          chrome.runtime.sendMessage({ type: 'send', kind: 'probe', text: rep, url: location.href }, () => { void chrome.runtime.lastError; toast('매매 매물을 못 찾았어요 - 화면 구조를 앱에 보냈어요(개발 쪽에서 확인)', false); });
+        } catch (e) {}
+        return;
+      }
       toast('보내는 중… (' + n + '건' + (expected ? ' / 화면 표시 ' + expected + '건' : '') + ')');
       chrome.runtime.sendMessage({ type: 'send', text, url: location.href }, (res) => {
         if (!res || !res.ok) toast('❌ 보내기 실패', false);
