@@ -20699,7 +20699,9 @@ function netAtBidFromRecord(a) {
     var preTaxCost = bid + acqTax + registryFee + evictionFee + agentFee + calcStampDuty(saleValue) + calcExtraCosts(bid, saleValue, recSaleYear(a, holdMonths)) + repair + etc + moving + cleaning + interestCost + prepayFee + assumed + unpaidMgmtFee + propertyTax + compTax + resaleVat;
     var preTaxProfit = saleValue - preTaxCost, taxResult = calcResaleIncomeTax(bidMethod, preTaxProfit, holdMonths, isAdjusted, houseRank, recSaleYear(a, holdMonths));
     var cash = bid + acqTax + registryFee + evictionFee + repair + etc + moving + cleaning + (assumed || 0) + unpaidMgmtFee + interestCost + propertyTax + compTax - loanAmount;   // 필요 현금 = 입찰가 − 대출 + 입찰 후~매도 전에 내 주머니에서 나가는 비용(취득·등기·명도·수리·이자·보유세 등). 비용표(bidCostLines)와 같은 정의(2026-12-18 전수조사: 전에는 이자·보유세를 빼서 두 화면 값이 달랐음). 중개·인지·중도상환·부가세는 매도대금에서 정산되므로 제외
-    return { net: Math.round(preTaxProfit - taxResult.totalTax), pre: Math.round(preTaxProfit), assumed: Math.round(assumed || 0), cash: Math.round(cash), loan: Math.round(loanAmount || 0), interest: Math.round(interestCost || 0) };
+    /* taxOf: 같은 물건의 세전 이익이 다른 값일 때 세금을 다시 구하는 함수(낙찰 후 시세 변화를 세전 이익에 반영하고 세금을 다시 계산할 때 씀) */
+    var taxOf = function(pre2) { return calcResaleIncomeTax(bidMethod, pre2, holdMonths, isAdjusted, houseRank, recSaleYear(a, holdMonths)).totalTax; };
+    return { taxOf: taxOf, net: Math.round(preTaxProfit - taxResult.totalTax), pre: Math.round(preTaxProfit), assumed: Math.round(assumed || 0), cash: Math.round(cash), loan: Math.round(loanAmount || 0), interest: Math.round(interestCost || 0) };
 }
 /* 추천가가 없는 물건의 '최저가 입찰 순이익'(권리분석 인수금 포함)을 필요할 때 계산해 물건에 저장 - 저장된 계산(서버·IDB)에서 불러온 물건은 computePick을 거치지 않아 목록에서 비어 있었음(2026-11-21). 입력값이 바뀌면 다시 계산 */
 function netMinFor(row) {
@@ -22637,7 +22639,10 @@ function bidPlanFor(row, fast) {
     // 2026-12-16: 입찰가별 순이익·세전이익은 그 입찰가로 직접 계산(전에는 마진 몇 지점 사이를 직선으로 잇고, 범위 밖은 연장해서 500만+ 어긋나는 물건이 있었음)
     var exactC = {}, exactAt = function(b) { var k = Math.round(b); return exactC[k] || (exactC[k] = netAtBidFromRecord(Object.assign({}, base, { actualBid: k })) || { net: 0, pre: 0 }); };
     var condOn = !!(winbidModel && winbidModel.riskTable && winbidModel.riskTable['낙찰조건'] && winbidModel.riskTable['낙찰조건'].useShift && row.sale > 0);
-    var at = function(b) { var ex = exactAt(b), n0 = ex.net, p0 = ex.pre, sh = condOn ? condShiftFor(row, b / row.sale) : 0; return { bid: Math.round(b), p: probCalFor(row, winbidProbAt(wb, b)), net: Math.round(n0 + row.sale * sh), netRaw: Math.round(n0), shift: sh, netQ: (function() { var q = condOn ? condQ25For(row, b / row.sale) : null; return q == null ? null : Math.round(n0 + row.sale * q); })(), pre: Math.round(p0 + row.sale * sh) }; };
+    /* 2026-12-27(사용자 승인 '새 방식'): 낙찰 뒤 시세 변화(shift)는 세금 내기 전 이익에 더하고 세금을 다시 계산 - 비용 상세 창(canonCost)과 같은 방식.
+       전에는 세금 낸 뒤 순이익에서 그대로 빼서, 시세가 빠질 때 줄어드는 세금만큼 순이익이 낮게 나왔음(과거 시험: 후보 +27%, 손해율 6→7%) */
+    var netShifted = function(ex, v) { return ex.taxOf ? Math.round(ex.pre + row.sale * v - ex.taxOf(ex.pre + row.sale * v)) : Math.round(ex.net + row.sale * v); };
+    var at = function(b) { var ex = exactAt(b), n0 = ex.net, p0 = ex.pre, sh = condOn ? condShiftFor(row, b / row.sale) : 0; return { bid: Math.round(b), p: probCalFor(row, winbidProbAt(wb, b)), net: netShifted(ex, sh), netRaw: Math.round(n0), shift: sh, netQ: (function() { var q = condOn ? condQ25For(row, b / row.sale) : null; return q == null ? null : netShifted(ex, q); })(), pre: Math.round(p0 + row.sale * sh) }; };
     var maxP = pts.filter(function(x) { return x.net === MINM; })[0];
     var bMax = maxP ? maxP.bid : interpBidForNet(pts, MINM);
     if (!bMax || bMax < row.minBid) return { infeasible: true, bMax: bMax, minBid: row.minBid, minM: MINM };
