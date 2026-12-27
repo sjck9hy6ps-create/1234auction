@@ -6894,6 +6894,8 @@ function initKakao() {
    document.getElementById('addr-input').addEventListener('input', function() {
         var q = this.value.trim();
         if (!q) { document.getElementById('autocomplete').style.display = 'none'; return; }
+        var caseOnly = caseOnlyResults(q);
+        if (caseOnly) { clearTimeout(searchDebounceTimer); showLocalDropdown(caseOnly); return; }
         var localResults = searchAuctionItems(q).concat(searchLocalComplexes(q));
         if (localResults.length) {
             showLocalDropdown(localResults);
@@ -8297,6 +8299,8 @@ function searchAddress() {
       // 있어서, 카카오 자체 색인에 깨끗하게 없는 단지(예: 안산현대1처럼 오래된/소규모 단지)를
     // 검색하면 우리 DB엔 정상적으로 있는데도 "검색 결과가 없습니다"가 떠버림. 카카오 검색이
     // 빈 결과일 때는 즉시 alert하지 않고 searchNationwide(우리 DB 검색)로 폴백하도록 수정.
+    var caseOnly = caseOnlyResults(query);
+    if (caseOnly) { showDropdown(caseOnly); return; }
     var addrResults = [], aptResults = [], done = 0;
     function onDone() {
         if (++done < 2) return;
@@ -8367,6 +8371,12 @@ function showDropdown(results) {
    - 도로명·지번 주소는 카카오가 찾은 위치 근처(60m)의 경매물건도 함께 보여 줌(searchAddress) */
 function searchKey(x) { return String(x == null ? '' : x).normalize('NFD').replace(/ᅢ/g, 'ᅦ').replace(/ᅤ/g, 'ᅨ').replace(/[\s\-_.,()·\/]/g, '').toLowerCase(); }
 function auctionCaseKey(c) { var m = String(c || '').match(/(\d{4})\s*(?:타경|-)\s*(\d+)/); return m ? m[1] + '-' + m[2] : ''; }
+/* 2026-12-27(사용자: 사건번호를 검색했는데 관련 없는 항목이 같이 나옴): 검색어가 사건번호 모양이고 그 사건이 있으면 그 사건만 보여 주고, 주변 물건·지도 장소·단지 검색을 섞지 않음 */
+function caseOnlyResults(query) {
+    var q = String(query || '').trim().replace(/(\d{2,4})\s*타경\s*(\d+)/g, '$1타경$2').replace(/(\d{4})\s*-\s*(\d+)/g, '$1-$2');
+    if (!/^((\d{2}|\d{4})(타경|-)\d+(\(\d+\))?|\d{5,})$/.test(q)) return null;
+    var r = searchAuctionItems(q.replace(/\(\d+\)$/, '')); return r.length ? r : null;
+}
 function searchAuctionItems(query) {
     var q = String(query || '').trim(); if (!q || typeof auctionList === 'undefined') return [];
     /* 2026-12-27(사용자: 메인 검색칸으로 사건번호 검색): 법원 사이트에서 복사한 '2025타경 805'·'2025 타경 805'·'2025 - 805'처럼 띄어쓰기가 낀 사건번호도 한 덩어리로 보고 찾음 */
@@ -8385,7 +8395,7 @@ function searchAuctionItems(query) {
         var hay = [a.addr, a.addrLabel, a.name, a.dong + (a.bunji || ''), a.dong, a.aptDong, a.unitNo, a.court].map(searchKey).join('|');
         var ok = tests.every(function(t) {
             if (t.c) return ck === t.c;
-            if (t.n) return cnum === t.n || (t.n.length >= 5 && cnum.indexOf(t.n) >= 0) || hay.indexOf(t.n) >= 0;
+            if (t.n) return cnum === t.n || (t.n.length >= 5 ? cnum.indexOf(t.n) >= 0 : hay.indexOf(t.n) >= 0);   // 2026-12-27: 5자리 이상 숫자는 사건번호로만 찾음(도로명·지번 숫자에 우연히 들어 있는 물건이 섞이던 문제)
             return hay.indexOf(t.k) >= 0;
         });
         if (ok) out.push({ label: (a.name || a.addr || a.caseNo) + (a.aptDong ? ' ' + a.aptDong : ''), sub: '사건 ' + (a.caseNo || '-') + (a.bidDate ? ' · 입찰 ' + a.bidDate : '') + ' · ' + (a.addr || ''), auction: a, type: '경매' });
