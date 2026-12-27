@@ -13492,6 +13492,11 @@ function inferNaverType(o) {
     if (aptTxt && !villaTxt) return 'apt'; if (villaTxt && !aptTxt) return 'villa';
     return null;
 }
+/* 네이버부동산 새 지도 주소(2026-12-27 확인): center=경도-위도, tradeTypes=A1(매매), realEstateTypes: 아파트 A01 / 빌라(연립·다세대·단독다가구·도시형) A05-A06-A07-C02. 네이버가 center를 자기 형식으로 바꿔 열어 줌. 종류 코드를 모르는 오피스텔은 종류 필터 없이 */
+function finLandUrl(lat, lon, type) {
+    var rt = type === 'apt' ? 'A01' : (type === 'villa' ? 'A05-A06-A07-C02' : '');
+    return 'https://fin.land.naver.com/map?center=' + lon + '-' + lat + '&zoom=17&tradeTypes=A1' + (rt ? '&realEstateTypes=' + rt : '');
+}
 function naverLandUrl(o) {
     var type = o.type || inferNaverType(o), code = type ? NAVER_PROP_TYPE_CODE[type] : null, q = code ? ('&a=' + code + '&b=A1' + (type === 'apt' ? '' : '&e=RETAIL')) : '';
     var py = parseFloat(o.pyung);
@@ -13499,9 +13504,8 @@ function naverLandUrl(o) {
     if (code && py > 0) q += '&h=' + Math.max(Math.round((py - 5) * 3.305785), 0) + '&i=' + Math.round((py + 5) * 3.305785);
     var by = parseInt(o.buildYear, 10);
     if (code && by > 1900) { var age = new Date().getFullYear() - by; q += '&j=' + (age + 5) + '&k=' + Math.max(age - 10, 0); }
-    /* 2026-11-12 수정 요청: 폰에서 네이버부동산(PC 주소 new.land)이 연결되지 않음 → 폰은 모바일 주소(m.land) 지도로 연결(종류별 필터는 종류 코드만) */
-    if (o.lat && o.lon && isPhoneDevice()) return { url: 'https://m.land.naver.com/map/' + o.lat + ':' + o.lon + ':17/' + (code || 'APT:VL') + '/A1', type: type };
-    if (o.lat && o.lon) return { url: 'https://new.land.naver.com/' + (NAVER_ROUTE[type] || 'houses') + '?ms=' + o.lat + ',' + o.lon + ',17' + q, type: type };
+    /* 2026-12-27(사용자: 호가 모으기 링크가 모바일 화면으로 열림): 네이버부동산이 새 주소(fin.land)로 옮겨 옛 주소(new.land·m.land)는 모두 새 주소 첫 화면/지도로만 이동하고 검색어·종류 필터가 사라짐 → 새 주소로 직접 연결(좌표·매매·종류) */
+    if (o.lat && o.lon) return { url: finLandUrl(o.lat, o.lon, type), type: type };
     var qq = [o.name, o.addr || o.dong].filter(Boolean).join(' ').trim();
     if (!qq) return null;
     return { url: 'https://search.naver.com/search.naver?query=' + encodeURIComponent(qq + ' 네이버부동산'), type: type };
@@ -13551,7 +13555,7 @@ function openNaverLandForModal() {
     }
     var url;
     if (ctx.lat && ctx.lon) {
-        url = 'https://new.land.naver.com/' + (NAVER_ROUTE[nvType || propType] || 'houses') + '?ms=' + ctx.lat + ',' + ctx.lon + ',17' + filterQuery;
+        url = finLandUrl(ctx.lat, ctx.lon, nvType || propType);
     } else {
         var addr = document.getElementById('a-addr').value.trim();
         var q = [ctx.name, addr || ctx.dong].filter(Boolean).join(' ').trim();
@@ -26119,13 +26123,13 @@ function lbKey(n) { return matchNormName(String(n || '').replace(/\([^)]*\)|（[
 function lbIds() { try { return JSON.parse(localStorage.getItem('naverIds') || '{}') || {}; } catch (e) { return {}; } }
 function lbLearnIds(url, names) {
     try {
-        var m = String(url || '').match(/\/complexes\/(\d+)/); if (!m) return 0; var ids = lbIds(), n = 0;
+        var m = String(url || '').match(/\/complexes\/(\d+)/) || String(url || '').match(/[?&]complexId=(\d+)/); if (!m) return 0; var ids = lbIds(), n = 0;
         (names || []).forEach(function(nm) { var k = lbKey(nm); if (k && ids[k] !== m[1]) { ids[k] = m[1]; n++; } });
         var ks = Object.keys(ids); if (ks.length > 3000) ks.slice(0, ks.length - 3000).forEach(function(k) { delete ids[k]; });
         if (n) localStorage.setItem('naverIds', JSON.stringify(ids)); return n;
     } catch (e) { return 0; }
 }
-function lbNaverUrl(r) { var id = lbIds()[lbKey(r.name)]; return id ? 'https://new.land.naver.com/complexes/' + id : null; }
+function lbNaverUrl(r) { var id = lbIds()[lbKey(r.name)]; return id ? 'https://fin.land.naver.com/complexes/' + id : null; }
 function listingBulkTargets() {
     return bidBoardRows.filter(function(r) { return r.type === 'apt' && r.a && !r.skippedPast && (lbAny || (r.visit && r.visit.go)) && (lbAll || (r.recBid && r.dday && r.dday.diffDays >= 0 && r.dday.diffDays <= 7)); }).sort(function(x, y) { return (x.dday ? x.dday.diffDays : 9999) - (y.dday ? y.dday.diffDays : 9999); });
 }
@@ -26210,7 +26214,7 @@ function openListingBulk() {
         + '<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="text-align:left;color:#666;"><th>입찰</th><th>단지 · 평형</th><th>마지막 수집</th><th>열기</th></tr></thead><tbody>'
         + rows.slice(0, 150).map(function(x) {
             var r = x.r, a = r.a, d = listingAgeDays(a), fresh = d != null && d <= 7, q = encodeURIComponent((r.name || '') + ' ' + (a.dong || ''));
-            return '<tr style="border-top:1px solid #eee;' + (fresh ? 'opacity:.5;' : '') + '"><td>' + (r.dday ? r.dday.label : '-') + '</td><td><b>' + bbEsc(r.name) + '</b> <span class="bb-sub">' + bbEsc(r.region || '') + ' · ' + (r.pyung || '') + '평' + (x.n > 1 ? ' · 물건 ' + x.n + '건' : '') + '</span></td><td>' + (d == null ? '<span style="color:#c62828;">없음</span>' : d + '일 전') + '</td><td>' + (lbNaverUrl(r) ? '<a href="' + lbNaverUrl(r) + '" target="_blank" rel="noopener" title="이전에 호가를 보낸 단지라 검색 없이 바로 열려요">네이버 열기 ⚡</a>' : '<a href="https://new.land.naver.com/search?sk=' + q + '" target="_blank" rel="noopener">네이버 열기</a>') + '</td></tr>';
+            return '<tr style="border-top:1px solid #eee;' + (fresh ? 'opacity:.5;' : '') + '"><td>' + (r.dday ? r.dday.label : '-') + '</td><td><b>' + bbEsc(r.name) + '</b> <span class="bb-sub">' + bbEsc(r.region || '') + ' · ' + (r.pyung || '') + '평' + (x.n > 1 ? ' · 물건 ' + x.n + '건' : '') + '</span></td><td>' + (d == null ? '<span style="color:#c62828;">없음</span>' : d + '일 전') + '</td><td>' + (lbNaverUrl(r) ? '<a href="' + lbNaverUrl(r) + '" target="_blank" rel="noopener" title="이전에 호가를 보낸 단지라 검색 없이 바로 열려요">네이버 열기 ⚡</a>' : '<a href="https://search.naver.com/search.naver?query=' + q + '%20%EB%84%A4%EC%9D%B4%EB%B2%84%EB%B6%80%EB%8F%99%EC%82%B0" target="_blank" rel="noopener" title="네이버 검색에서 단지의 네이버부동산 링크를 눌러 주세요">네이버 열기</a>') + '</td></tr>';
         }).join('') + '</tbody></table>' + (rows.length > 150 ? '<div class="bb-sub">앞의 150곳만 보여요.</div>' : '') + '</div>';
     box.innerHTML = h; box.style.display = 'flex';
 }
