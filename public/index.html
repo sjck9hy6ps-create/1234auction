@@ -25350,7 +25350,10 @@ function villaNearComps(row, tol) {
     list.forEach(function(ap) {
         if ((ap.buildingType || 'apt') !== 'villa') return;
         var l = ap.latest || {}, c = coordCache[[l.dong, l.name, l.bunji, l.road_name, l.main_num, l.sub_num].join('|').toLowerCase()];
-        if (!c || !c.lat) { noCoord++; return; }
+        if (!c || !c.lat) {   // 좌표 모르는 건물: 면적·기간이 맞는 거래가 있는 곳만 세어 '빠졌을 수 있는 건물' 수를 정확히 알림(시군구 전체 건물 수를 세지 않음)
+            if ((ap.trades || []).some(function(tr) { var ar = parseFloat(tr.area); return ar > 0 && Math.abs(ar - area) <= area * tol && tradeDate(tr).getTime() >= cut; })) noCoord++;
+            return;
+        }
         var dy = (c.lat - a.lat) * 111000, dx = (c.lon - a.lon) * 88000, dist = Math.sqrt(dx * dx + dy * dy); if (dist > R) return;
         (ap.trades || []).forEach(function(tr) {
             var ar = parseFloat(tr.area), p = parseInt(tr.amount); if (!(ar > 0 && p > 0) || Math.abs(ar - area) > area * tol) return;   // 비슷한 거래 면적 조건 ±10%(2026-11-15 사용자: 앱의 비슷한 거래 기본 조건)
@@ -25363,7 +25366,7 @@ function villaNearComps(row, tol) {
 }
 function villaCompsHtml(row) {
     var c = villaNearComps(row), E = bbEsc, fmt = function(x) { return x ? toEok(String(Math.round(x))) : '-'; };
-    var h = '<div class="dr-sec"><h4>📍 생활권 최근 거래 <span class="dr-sub" style="display:inline;">(반경 1km · 최근 18개월 · 면적 ±10% 안 거래를 모두 보여 줘요 - 준공연도·층은 거르지 않음)</span></h4>';
+    var h = '<div class="dr-sec"><h4>📍 생활권 최근 거래 <span class="dr-sub" style="display:inline;">(반경 1km · 최근 18개월 · 면적 ±10% 안 거래를 모두 보여 줘요 - 준공연도·층은 거르지 않고 비슷한 순으로 줄 세워요)</span></h4>';
     if (c.loading) return h + '<div class="dr-sub">지역 실거래를 불러오는 중이에요…</div></div>';
     if (c.err) return h + '<div class="dr-sub">' + E(c.err) + '</div></div>';
     var rows = c.rows, now = Date.now(), D = 86400000, yr = new Date().getFullYear(), isNew = function(r) { return r.by && r.by >= yr - 4; };
@@ -25380,6 +25383,16 @@ function villaCompsHtml(row) {
     h += '<div class="vc-app">비슷한 거래 <b>' + rows.length + '건</b> (반경 500m ' + n500 + '건 · 최근 6개월 ' + n6 + '건) · 가장 최근 <b>' + Math.max(0, Math.round((now - rows[0].ts) / D)) + '일 전</b>'
         + '<br><span class="dr-sub" style="display:inline;">연식·면적·층이 다르면 ㎡당 가격이 크게 달라서 평균·중앙값을 내지 않아요 - 아래 거래의 면적·준공연도·층을 이 물건과 하나씩 견주어 보세요.</span></div>';
     var BI = visitItems(row).B || [], shownP = {};
+    /* 2026-12-27(사용자 승인: 목록 위쪽이 가장 비슷한 거래가 되게): 직거래는 맨 아래, 나머지는 '다른 점'(층 구분·준공 ±3년 밖/모름·신축)이 적은 순, 같으면 최신순.
+       가격 카드의 최근거래가 비교 조건(직거래 제외·준공 ±3년·층 구분)과 같은 기준이며 값은 바뀌지 않고 순서만 바뀜 */
+    var diffN = function(r) {
+        var n = 0;
+        if (!(subjFl && !isNaN(r.floor) && (r.floor <= 1) === (subjFl <= 1))) n++;
+        if (!(subjBy && r.by && Math.abs(r.by - subjBy) <= 3)) n++;
+        if (isNew(r)) n++;
+        return n;
+    };
+    var sorted = rows.slice().sort(function(x, y) { return (x.direct ? 1 : 0) - (y.direct ? 1 : 0) || diffN(x) - diffN(y) || y.ts - x.ts; });
     var line = function(r) {
         var d = new Date(r.ts), ds = d.getFullYear().toString().slice(2) + '.' + ('0' + (d.getMonth() + 1)).slice(-2) + '.' + ('0' + d.getDate()).slice(-2);
         var tags = (r.same ? '<span style="color:#7c3aed;">같은 건물</span> ' : '') + (r.direct ? '<span style="color:#9ca3af;">직거래</span> ' : '') + (isNew(r) ? '<span style="color:#9ca3af;">신축</span> ' : '')
@@ -25389,9 +25402,9 @@ function villaCompsHtml(row) {
         var panel = (open && !shownP[ck]) ? '<tr class="vc-cp"><td colspan="6">' + compPanelHtml(row, r, BI) + '</td></tr>' : ''; if (open) shownP[ck] = true;
         return '<tr><td>' + ds + '</td><td class="r">' + r.dist + 'm</td><td>' + E((r.name ? r.name + ' ' : '') + r.dong + ' ' + r.bunji) + '<div class="bb-sub">' + tags + '</div><div>' + btn2 + '</div></td><td class="r">' + Math.round(r.area) + '㎡<div class="bb-sub">' + (c.area ? (r.area >= c.area ? '+' : '') + Math.round(r.area - c.area) + '㎡' : '') + '</div>' + (isNaN(r.floor) ? '-' : r.floor + '층') + '</td><td class="r">' + (r.by || '-') + (subjBy && r.by ? '<div class="bb-sub">' + (r.by >= subjBy ? '+' : '') + (r.by - subjBy) + '년</div>' : '') + '</td><td class="r"><b>' + fmt(r.price) + '</b><div class="bb-sub">' + (Math.round(r.ppm * 10) / 10) + '만/㎡</div></td></tr>' + panel;
     };
-    h += '<table class="vc-tbl"><tr><th>거래일</th><th class="r">거리</th><th>건물</th><th class="r">면적·층</th><th class="r">준공</th><th class="r">가격</th></tr>' + rows.slice(0, 8).map(line).join('') + '</table>';
-    if (rows.length > 8) h += '<details class="vc-nv"><summary>더 보기 (' + (rows.length - 8) + '건)</summary><table class="vc-tbl">' + rows.slice(8, 30).map(line).join('') + '</table></details>';
-    h += '<div class="dr-sub">같은 시군구 실거래 기준이에요(옆 시군구 거래는 빠져요)' + (c.noCoord ? ' · 좌표를 아직 모르는 건물 ' + c.noCoord + '곳은 거리 계산에서 빠졌어요' : '') + '. 면적·준공 칸 아래 숫자는 이 물건과의 차이예요 - 같은 층대·비슷한 연식 거래를 우선 비교하세요.</div></div>';
+    h += '<table class="vc-tbl"><tr><th>거래일</th><th class="r">거리</th><th>건물</th><th class="r">면적·층</th><th class="r">준공</th><th class="r">가격</th></tr>' + sorted.slice(0, 8).map(line).join('') + '</table>';
+    if (rows.length > 8) h += '<details class="vc-nv"><summary>더 보기 (' + (rows.length - 8) + '건)</summary><table class="vc-tbl">' + sorted.slice(8, 30).map(line).join('') + '</table></details>';
+    h += '<div class="dr-sub">같은 시군구 실거래 기준이에요(옆 시군구 거래는 빠져요)' + (c.noCoord ? ' · 좌표를 아직 모르는 건물 ' + c.noCoord + '곳은 거리를 몰라 빠졌어요(이 면적·기간 거래가 있는 곳만 센 수예요)' : '') + '. 면적·준공 칸 아래 숫자는 이 물건과의 차이예요. 위쪽일수록 이 물건과 비슷한 거래예요(직거래는 맨 아래 · 층 구분·준공 ±3년이 맞는 순 · 같으면 최신순).</div></div>';
     return h;
 }
 function visitChkGet(a) { return (a && a.visitCheck) || {}; }
