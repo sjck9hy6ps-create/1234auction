@@ -136,6 +136,18 @@
     };
   };
 
+  // ---- 자동 실행(사건별) ----
+  // 앱에서 물건 하나의 네이버 링크를 직접 눌렀을 때만(앱이 2분짜리 신호를 남김) 열린 화면에서 매물이 보이면 한 번 자동으로 펼치고 보냄. 신호는 읽는 즉시 지워 한 번만 쓰이고, 다른 단지로 이동하거나 여러 단지를 돌지 않음(일괄 자동 수집 아님)
+  const autoRunOnce = async () => {
+    let at = 0;
+    try { at = (await chrome.storage.local.get('autoRunAt')).autoRunAt || 0; } catch (e) { return; }
+    if (!at || Date.now() - at > 120000) return;
+    for (let w = 0; w < 60; w++) { if (harvest() > 0) break; await sleep(1000); }   // 최대 60초 동안 매물이 나타나길 기다림
+    try { const cur = (await chrome.storage.local.get('autoRunAt')).autoRunAt || 0; if (cur !== at) return; await chrome.storage.local.remove('autoRunAt'); } catch (e) { return; }
+    if (harvest() > 0) { await sleep(800); btn.click(); }
+  };
+  window.hgAutoRunOnce = autoRunOnce;
+
   // ---- 📤 호가 보내기 ----
   let closePending = false;   // 보낸 뒤 창 닫기 카운트다운 중(이때 버튼은 '닫기 취소'로만 동작)
   btn.onclick = async () => {
@@ -191,4 +203,5 @@
     } catch (e) { toast('오류: ' + e.message, false); }
     setTimeout(() => { idleLabel(); btn.disabled = false; }, 4000);
   };
+  autoRunOnce();
 })();

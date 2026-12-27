@@ -13522,8 +13522,11 @@ function openNaverMapForRow(id) {
     var q = naverMapQueryFor(row.a); if (!q) { alert('주소가 없어 네이버 지도를 열 수 없어요.'); return; }
     openLinkWindow('https://map.naver.com/p/search/' + encodeURIComponent(q), 'win-navermap');
 }
+/* 사건별 호가 모으기 자동 실행(2026-12-27, 사용자 정정): 일괄 모으기는 약관을 고려해 자동으로 하지 않지만, 사용자가 이 물건 하나의 네이버 링크를 직접 누른 경우는 열린 화면에서 목록 펼치기·보내기를 자동으로 진행(11-19에 같이 삭제됐던 것을 복원). 확장에 '지금 한 번' 신호만 보내며, 신호는 2분 안에 한 번만 쓰이고 다른 단지로 넘어가지 않음 */
+function hgArmAutoRun() { try { window.postMessage({ source: 'hg-app', type: 'autoRun' }, '*'); } catch (e) {} }
 function openNaverForRow(id) {
     var row = bidBoardRows.filter(function(r) { return String(r.id) === String(id); })[0]; if (!row) return;
+    hgArmAutoRun();
     var direct = row.type === 'apt' ? lbNaverUrl(row) : null; if (direct) { openLinkWindow(direct, 'win-naver'); return; }   // 한 번 호가를 보낸 단지는 네이버 단지 번호를 알아 지도 대신 단지 화면으로 바로(2026-11-19)
     var a = row.a, st = hsBld[row.id], title = st && st.info && st.info.title, m = null; try { m = findMatchedApt(a); } catch (e) {}
     var by = (title && title.useAprDay ? parseInt(String(title.useAprDay).slice(0, 4), 10) : null) || subjBuildYear(a) || row.estBuildYear || (m && m.latest && m.latest.build_year) || null;
@@ -13532,6 +13535,7 @@ function openNaverForRow(id) {
     openLinkWindow(r.url, 'win-naver');
 }
 function openNaverLandForModal() {
+    hgArmAutoRun();
     var ctx = getAuctionAddressContext();
     var propType = document.getElementById('a-prop-type').value;
     var nvType = inferNaverType({ propType: propType, name: ctx.name, addr: document.getElementById('a-addr').value, buildingType: null });
