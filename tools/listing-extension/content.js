@@ -54,7 +54,8 @@
     resetIfMoved();
     const expected = expectedOf();
     let same = 0, last = harvest(), info = '', rounds = 0;
-    for (let i = 0; i < 120 && same < 6; i++) {
+    let loadWaits = 0;
+    for (let i = 0; i < 200 && same < 6; i++) {
       rounds++;
       const el = lastItemEl(), used = [];
       if (el) {
@@ -72,12 +73,14 @@
       const mb = moreButtons()[0]; if (mb) { try { mb.click(); used.push('더보기 버튼'); } catch (e) {} }
       if (used.length) info = used.slice(0, 3).join(' > ');
       await sleep(1300);
-      const n = harvest();
+      let n = harvest();
+      // 2026-12-27(새 네이버부동산): 목록 맨 아래에 '로딩중'이 떠 있는 동안은 더 불러오는 중이라 끝난 게 아님 - 최대 약 15초씩 더 기다린 뒤 다시 셈
+      for (let w = 0; w < 10 && /(^|\n)\s*로딩중\s*(\n|$)/.test(document.body.innerText || ''); w++) { loadWaits++; await sleep(1500); n = harvest(); }
       same = n === last ? same + 1 : 0; last = n;
       if (onProgress) onProgress(n, expected, i);
       if (expected && n >= expected) break;
     }
-    return { n: last, expected, info: info || '스크롤 영역 못 찾음', rounds };
+    return { n: last, expected, info: info || '스크롤 영역 못 찾음', rounds, loadWaits };
   };
 
   // 읽은 매물 글(덩어리) → { text, n }
@@ -91,7 +94,7 @@
   const collectListings = async (onProgress) => {
     const ex = await expandList(onProgress);
     const r = readListings();
-    return { text: r.text, n: r.n, expected: ex.expected, info: ex.info };
+    return { text: r.text, n: r.n, expected: ex.expected, info: ex.info, rounds: ex.rounds, loadWaits: ex.loadWaits };
   };
   window.hgCollect = collectListings;   // 시험(tests/listing-collect.test.cjs)용
   window.hgExpand = expandList;
@@ -120,8 +123,8 @@
     try {
       toast('매물 읽는 중…');
       // 이미 화면에 다 불러와져 있으면(읽은 건수가 화면 표시 건수에 닿았으면) 다시 내리지 않고 바로 읽음
-      resetIfMoved(); let exp = expectedOf(), got = harvest(), n, text, expected = exp;
-      if (!exp || got < exp) { const c = await collectListings((nn, ee) => toast('매물 펼치는 중 ' + nn + (ee ? '/' + ee : '') + '건')); text = c.text; n = c.n; expected = c.expected; if (expected && n < expected * 0.9) { toast('↻ ' + n + '/' + expected + '건만 읽혀 한 번 더 내려요…'); const c2 = await collectListings(); if (c2.n > n) { text = c2.text; n = c2.n; } } }
+      resetIfMoved(); let exp = expectedOf(), got = harvest(), n, text, expected = exp, dg = '';
+      if (!exp || got < exp) { const c = await collectListings((nn, ee) => toast('매물 펼치는 중 ' + nn + (ee ? '/' + ee : '') + '건')); text = c.text; n = c.n; expected = c.expected; dg = '펼침 ' + c.rounds + '회 · 로딩대기 ' + c.loadWaits + '회 · 스크롤영역 ' + c.info; if (expected && n < expected * 0.9) { toast('↻ ' + n + '/' + expected + '건만 읽혀 한 번 더 내려요…'); const c2 = await collectListings(); if (c2.n > n) { text = c2.text; n = c2.n; } } }
       else { const r = readListings(); text = r.text; n = r.n; }
       if (!n) {
         toast('매매 매물을 못 찾았어요 - 화면 구조를 앱에 보고하는 중…', false); showDiag(); btn.disabled = false;
@@ -155,7 +158,11 @@
             })();
             return;
           }
-          else toast('⚠️ 받았지만 반영된 물건이 없어요 (' + ((res.result && res.result.text) || '대상 단지가 아니거나 같은 평형 없음') + ')', false);
+          else {
+            toast('⚠️ 받았지만 반영된 물건이 없어요 (' + ((res.result && res.result.text) || '대상 단지가 아니거나 같은 평형 없음') + ')', false);
+            // 2026-12-27: 반영이 안 됐을 때 읽은 건수·펼침 정보를 참고자료로 보관(원인 확인용, 호가·판정에는 반영 안 됨)
+            try { chrome.runtime.sendMessage({ type: 'send', kind: 'probe', text: '[읽기 결과 보고 ' + chrome.runtime.getManifest().version + '] 읽은 매물 ' + n + '건 / 화면 표시 ' + (expected || '알 수 없음') + ' · ' + dg + '\n[주소] ' + location.href.replace(/(layer|center)=[^&]*/g, '$1=…') + '\n' + String(document.body.innerText || '').slice(0, 20000), url: location.href }, () => { void chrome.runtime.lastError; }); } catch (e) {}
+          }
         } else toast(res.noApp ? '⏳ 앱 탭이 안 열려 있어요 - 앱을 열면 자동 반영돼요' : '⏳ 앱이 아직 처리 중이에요 - 앱 화면에서 확인하세요', null);
         setTimeout(() => { idleLabel(); btn.disabled = false; }, 8000);
       });
