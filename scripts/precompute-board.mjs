@@ -45,7 +45,7 @@ if (useStub) {
   console.log('가짜 카카오 SDK 사용(한 사건 계산) - 카카오 서버에 연결하지 않음');
 }
 if (!useStub) { // 🛡 2026-12-16 카카오 연결 사전 점검: 지도 SDK(dapi.kakao.com)가 이 실행 환경에서 안 열리면 앱이 시작하지 못해 27분을 기다리다 실패한 적이 있음. 열릴 때까지 20초 간격으로 확인(한 사건 계산·빠른 계산은 3분, 주간 전체는 10분까지)
-  const maxWait = (ONLY || QUICK ? 3 : 10) * 60 * 1000, t0k = Date.now(); let okK = false, nk = 0;
+  const maxWait = (ONLY || QUICK || process.env.NEW_RUNNER_OK === '1' ? 3 : 10) * 60 * 1000, t0k = Date.now(); let okK = false, nk = 0;
   for (;;) {
     nk++;
     okK = await fetch('https://dapi.kakao.com/v2/maps/sdk.js', { signal: AbortSignal.timeout(10000) }).then((r) => r.status > 0).catch(() => false);   // 401도 '연결됨'(키 없이 부른 응답)
@@ -56,6 +56,7 @@ if (!useStub) { // 🛡 2026-12-16 카카오 연결 사전 점검: 지도 SDK(da
   }
   if (okK) console.log(`카카오 연결 확인(${nk}번째 시도)`);
   else if (ONLY || QUICK) { console.error('❌ 카카오 지도 서버에 연결되지 않아 계산을 시작하지 않음 - 몇 분 뒤 다시 눌러 주세요(저장된 값은 그대로)'); await browser.close(); process.exit(2); }
+  else if (process.env.NEW_RUNNER_OK === '1') { console.log('❌ 이 실행 서버에서 카카오 지도 서버에 연결되지 않음 - 새 서버에서 다시 시작'); await browser.close(); process.exit(4); }   // 2026-12-28: 연결이 막힌 서버는 1시간 넘게 그대로였음
   else console.log('⚠️ 카카오 연결이 확인되지 않았지만 주간 전체 계산은 계속 시도합니다');
 }
 page.setDefaultTimeout(60000);

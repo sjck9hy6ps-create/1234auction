@@ -28,62 +28,44 @@ concurrency:
   group: precompute-board${{ inputs.dry != '' && '-dry' || '' }}   # 시험(dry) 실행은 정식 계산과 동시에 돌 수 있게 따로 줄을 세움
   cancel-in-progress: false
 jobs:
-  precompute:
-    runs-on: ubuntu-latest
-    env:
-      WRITE_KEY: ${{ secrets.WRITE_KEY || secrets.COLLECT_PROXY_SECRET }}   # 저장 열쇠(없으면 빈 값 - 강제 단계 전까지는 없어도 동작)
-    timeout-minutes: 330   # 2026-12-22: 한 번 계산 약 1~1.5시간 × 최대 3번(아래 다시 시도) + 여유
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-      - run: npm install @supabase/supabase-js ws playwright
-      - if: ${{ inputs.only == '' }}   # 한 사건 계산은 실행 환경에 깔린 크롬을 씀(설치 45초 절약)
-        run: npx playwright install --with-deps chromium
-      - env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          SITE_URL: https://1234auction.vercel.app
-          QUICK: ${{ inputs.quick }}
-          ONLY: ${{ inputs.only }}
-          DRY: ${{ inputs.dry }}
-          LOCAL_HTML: ${{ inputs.local }}
-          SWALLOW: ${{ inputs.swallow }}
-          USE_SYSTEM_CHROME: ${{ inputs.only != '' && '1' || '' }}
-          NO_RETRY: ${{ (inputs.only != '' || inputs.quick != '' || inputs.dry != '') && '1' || '' }}
-        # 2026-12-22(사용자: 계산·저장이 다시는 안 끊기게): 주 1회 전체 계산은 중간에 끊겨도(브라우저 탭 죽음·저장소 일시 오류) 처음부터 최대 3번 자동으로 다시 실행.
-        # 저장은 '완전히 끝났을 때만' 확정되므로(meta 마지막) 중간에 끊긴 시도는 직전 완성본을 건드리지 않음. 한 사건·⚡ 지금 계산·시험(dry) 실행은 사람이 보고 있으니 다시 시도하지 않음.
-        run: |
-          # 2026-12-22: 끊김 원인 확정용 - 1분마다 이 서버의 메모리·가장 큰 프로세스를 기록(브라우저가 메모리 한도로 죽는지 확인)
-          ( while true; do echo "📟 $(date +%H:%M:%S) $(free -m | awk 'NR==2{print "전체 "$2"MB 사용 "$3"MB 여유 "$7"MB"}') | $(ps -eo rss,comm --sort=-rss | awk 'NR>1 && NR<=4{printf "%s %dMB · ", $2, $1/1024}')"; sleep 60; done ) > /tmp/sysmem.log 2>&1 &
-          MEMPID=$!
-          trap 'kill $MEMPID 2>/dev/null; echo "── 서버 메모리 기록(마지막 25줄) ──"; tail -25 /tmp/sysmem.log; echo "── 서버가 메모리 부족으로 프로세스를 끈 기록 ──"; sudo dmesg 2>/dev/null | grep -iE "out of memory|oom|killed process" | tail -10 || true' EXIT
-          max=3; [ -n "$NO_RETRY" ] && max=1
-          for i in $(seq 1 $max); do
-            dl=$(date -u -d 'next sunday 22:00' +%s); [ "$(date -u +%u)" = "7" ] && [ "$(date -u +%H)" -lt 22 ] && dl=$(date -u -d 'today 22:00' +%s)
-            echo "⏰ 마감(월 07:00 KST)까지 $(( (dl - $(date -u +%s)) / 60 ))분 남음"
-            echo "::group::계산 시도 $i/$max"
-            # 2026-12-23: ① 시작 전 저장소가 건강한지 확인(안 되면 최대 20분 기다림, 그래도 안 되면 이번 시도를 접고 다음 시도로) ② 마감(월 07:00 KST) 안에 시작한 계산은 마감 시각에 강제 종료
-            if [ -z "$NO_RETRY" ]; then
-              node scripts/db-health-gate.mjs || { echo "::endgroup::"; echo "⚠️ 시도 $i/$max: 저장소가 정상이 아니라 계산을 시작하지 않음"; [ $i -lt $max ] && sleep 180; continue; }
-            fi
-            remain=$(( dl - $(date -u +%s) )); lim=""
-            if [ -z "$NO_RETRY" ] && [ $remain -gt 0 ] && [ $remain -le 57600 ]; then lim="timeout ${remain}s"; fi
-            [ -n "$lim" ] && [ $remain -le 0 ] && { echo "::error::마감이 지나 계산을 시작하지 않아요"; exit 1; }
-            $lim node scripts/precompute-board.mjs && { echo "::endgroup::"; echo "✅ 계산·저장 성공(시도 $i/$max)"; exit 0; }
-            code=$?
-            echo "::endgroup::"
-            echo "⚠️ 시도 $i/$max 실패(종료 코드 $code)"
-            [ "$code" -eq 2 ] && exit $code
-            [ "$code" -eq 124 ] && { echo "::error::마감(월 07:00 KST)에 도달해 계산을 중단했어요"; exit 1; }
-            [ $i -lt $max ] && sleep 180
-          done
-          echo "::error::계산·저장이 $max번 모두 실패했습니다"
-          exit 1
+  # 2026-12-28: 막힌 서버(카카오 연결 불가)면 새 서버에서 다시 - 마지막 시도는 예전처럼 연결이 안 돼도 계속 해 봄
+  try1:
+    uses: ./.github/workflows/precompute-run.yml
+    secrets: inherit
+    with:
+      quick: ${{ inputs.quick }}
+      dry: ${{ inputs.dry }}
+      local: ${{ inputs.local }}
+      swallow: ${{ inputs.swallow }}
+      only: ${{ inputs.only }}
+      new_runner_ok: '1'
+  try2:
+    needs: try1
+    if: ${{ !cancelled() && needs.try1.outputs.kakao_blocked == '1' }}
+    uses: ./.github/workflows/precompute-run.yml
+    secrets: inherit
+    with:
+      quick: ${{ inputs.quick }}
+      dry: ${{ inputs.dry }}
+      local: ${{ inputs.local }}
+      swallow: ${{ inputs.swallow }}
+      only: ${{ inputs.only }}
+      new_runner_ok: '1'
+  try3:
+    needs: try2
+    if: ${{ !cancelled() && needs.try2.outputs.kakao_blocked == '1' }}
+    uses: ./.github/workflows/precompute-run.yml
+    secrets: inherit
+    with:
+      quick: ${{ inputs.quick }}
+      dry: ${{ inputs.dry }}
+      local: ${{ inputs.local }}
+      swallow: ${{ inputs.swallow }}
+      only: ${{ inputs.only }}
+      new_runner_ok: ''
   # 2026-12-12: 계산 결과를 정적 파일로도 올려 Supabase가 멈춰도 앱이 받게 함(Cloudflare 비밀값이 없으면 건너뜀)
   publish-static:
-    needs: precompute
-    if: ${{ !cancelled() && needs.precompute.result == 'success' }}
+    needs: [try1, try2, try3]
+    if: ${{ !cancelled() && ((needs.try1.result == 'success' && needs.try1.outputs.kakao_blocked != '1') || (needs.try2.result == 'success' && needs.try2.outputs.kakao_blocked != '1') || (needs.try3.result == 'success' && needs.try3.outputs.kakao_blocked != '1')) }}
     uses: ./.github/workflows/publish-board-static.yml
     secrets: inherit
