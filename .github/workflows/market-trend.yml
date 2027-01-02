@@ -22,6 +22,13 @@ jobs:
           SAVE_REPORT: '1'
           PYTHONUNBUFFERED: '1'
         run: python compute-market-trend.py | tee trend-log.txt
+      - name: 빌라 생활권(500m) 흐름 격자
+        continue-on-error: true
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PYTHONUNBUFFERED: '1'
+        run: pip install scipy && python compute-villa-grid.py | tee -a trend-log.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -29,6 +36,7 @@ jobs:
           path: |
             market-trend.json
             market-trend-area.json
+            market-trend-villa-grid.json
             trend-log.txt
           if-no-files-found: ignore
           retention-days: 30
@@ -38,5 +46,6 @@ jobs:
           git fetch -q origin main && git checkout -qf -B main origin/main
           cp market-trend-area.json public/market-trend-area.json
           git config user.name "github-actions"; git config user.email "actions@github.com"
+          [ -s market-trend-villa-grid.json ] && cp market-trend-villa-grid.json public/market-trend-villa-grid.json && git add public/market-trend-villa-grid.json
           git add public/market-trend-area.json
           git diff --cached --quiet || (git commit -m "주간 시장 동향: 동·시군구 흐름 갱신" && git pull --rebase -q && git push)
