@@ -60,6 +60,7 @@ def panel():
 
 def main():
     PAN = panel(); tmax = max(PAN)
+    json.dump({"base": BASEY, "t": {str(t): {k: [None if not np.isfinite(v) else round(float(v), 5) for v in row] for k, row in zip(P.index, P[["px", "px1", "jpx", "tp", "nh"]].values)} for t, P in PAN.items() if t >= tmax - 16}}, open("newsig-panel.json", "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))   # 로컬 채점 사례와 붙여 보려고 동·월 신호표 저장(저장소 밖 산출물)
     cases = {c["id"]: c for c in requests.get(os.environ.get("SITE_URL", "https://1234auction.vercel.app") + "/api/auction?kind=bidCases", timeout=180).json() if isinstance(c, dict) and c.get("id")}
     rows = []
     for f in glob.glob(os.path.join(os.environ.get("ROWS_DIR", "."), "**", "rows.json"), recursive=True): rows += json.load(open(f))
