@@ -24145,6 +24145,7 @@ function areaVerdict(row) {
     var os = row.ownStats && row.ownStats.trend && typeof row.ownStats.trend.pct === 'number' ? row.ownStats.trend.pct : null;
     t = src + ' 가격 ' + mtPc(X.px) + ' ' + (b === '상승' ? '오름세' : (b === '하락' ? '내림세' : '보합')) + (vb2 ? ', 거래 ' + mtVolWord(vb2) + (vol != null && vb2 !== '비슷' ? ' ' + mtPc(vol) : '') : '') + (src === '동' && X.v28 != null && X.v28 < -30 ? ', 최근 4주 ' + mtPc(X.v28) : '');
     if (os != null && Math.abs(os) > 1) t += ', 이 단지 ' + mtPc(os);
+    if (X.jr != null) t += ', 전세가율 ' + X.jr + '%' + (X.jrd != null && Math.abs(X.jrd) >= 0.5 ? '(' + (X.jrd > 0 ? '+' : '') + X.jrd + '%p)' : '');
     t += ' · ' + (b === '하락' ? '내리는 동네 — 지난 시험에서 동 가격이 내리던 후보는 손해 비율이 높았어요' : (b === '상승' ? ((vb2 === '급감' || vb2 === '감소') ? '오르지만 거래가 줄어 되팔 기간 주의' : '가격·거래가 받쳐 줌') : '큰 변화 없음'));
     if (X.nk != null && X.nk < 5) t += ' (근거 단지·평형 ' + X.nk + '곳뿐, 참고만)';
     return { tone: b === '상승' ? 'up' : (b === '하락' ? 'down' : 'flat'), t: t };
@@ -24175,8 +24176,8 @@ function areaTrendHtml(row) {
         var px = x.px == null ? '<span class="pn-muted">가격 흐름 표본 부족</span>' : '가격 <b style="color:' + mtCol(x.px) + ';">' + mtPc(x.px) + '</b>(직전 6개월 대비, 같은 ' + (vil ? '번지·' : '단지·') + '평형 ' + x.nk + '곳)';
         var vol = x.vol == null ? '' : ' · 거래량 <b style="color:' + mtCol(x.vol / 5) + ';">' + mtPc(x.vol) + '</b>(직전 3개월 대비, 최근 3개월 ' + x.n3 + '건)';
         var wk = withWeek && x.v28 != null ? ' · 최근 4주 거래 <b style="color:' + mtCol(x.v28 / 5) + ';">' + mtPc(x.v28) + '</b>(전 4주 대비)' : '';
-        var j = x.jpx != null ? ' · 전세 ' + mtPc(x.jpx) : '';
-        var jw = withWeek && x.jv28 != null ? ' · 전세 거래 4주 ' + mtPc(x.jv28) : '';
+        var j = x.jr != null ? ' · 전세가율 <b>' + x.jr + '%</b>' + (x.jrd != null ? '(직전 6개월 대비 ' + (x.jrd > 0 ? '+' : '') + x.jrd + '%p, 같은 단지·평형 ' + x.jrn + '곳)' : '(같은 단지·평형 ' + x.jrn + '곳)') : ' · 전세가율 자료 부족';
+        var jw = '';
         return '<div class="dr-sub" style="margin:3px 0 0;">' + name + ': ' + px + vol + wk + j + jw + '</div>';
     };
     var tr = os && os.trend && typeof os.trend.pct === 'number' ? os.trend : null;

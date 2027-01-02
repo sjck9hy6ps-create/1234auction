@@ -145,6 +145,12 @@ def build_area(T):
         A = levels(S, "v"); Jr = R[R["mr"] == 0]; B = levels(Jr, "dep")
         def day28(df):
             a = df[df["dt"] > D - pd.Timedelta(days=28)].groupby("dk").size(); b = df[(df["dt"] > D - pd.Timedelta(days=56)) & (df["dt"] <= D - pd.Timedelta(days=28))].groupby("dk").size(); return a, b
+        # 전세가율(2027-01-02 사용자 지정: 전세 흐름은 전세가율로): 같은 단지·평형 최근 3개월 전세 중앙값 ÷ 같은 단지·평형 최근 3개월 매매 중앙값(둘 다 있는 단지·평형만), 동·시군구 안 중앙값. 변화=직전 6개월 대비 %p
+        Ms, Mr = piv(S, "v", "median"), piv(Jr, "dep", "median"); cm = Ms.index.intersection(Mr.index); cols_ = list(Ms.columns); ic = {m: cols_.index(m) for m in cols_}
+        sv, rv = Ms.loc[cm].values, Mr.loc[cm].values
+        cur_ = nmed(rv[:, ic[t - 2]:ic[t] + 1]) / nmed(sv[:, ic[t - 2]:ic[t] + 1]); prv_ = nmed(rv[:, ic[t - 8]:ic[t - 2]]) / nmed(sv[:, ic[t - 8]:ic[t - 2]])
+        RR = pd.DataFrame({"cur": cur_, "prv": prv_, "dk": A.reindex(cm)["dk"].values, "lawd": A.reindex(cm)["lawd"].values}, index=cm)
+        RR = RR[(RR["cur"] > 0) & (RR["cur"] < 1.5)].dropna(subset=["cur"])
         sa, sb = day28(S); ja, jb = day28(Jr)
         def fc(lawd, px, vol):
             if not fcon or px is None or vol is None: return None, None
@@ -153,6 +159,7 @@ def build_area(T):
             return g("활발"), g("보통")
         r = lambda v: None if v is None or pd.isna(v) else round(float(v) * 100, 1)
         for level, col in (("D", "dk"), ("L", "lawd")):
+            jr_ = RR.groupby(col)["cur"].agg(["median", "count"]); jd_ = RR.dropna(subset=["prv"]).assign(d=lambda z: z["cur"] - z["prv"]).groupby(col)["d"].median()
             x = A.dropna(subset=["px"]).groupby(col)["px"].agg(["median", "count"]); v = A.groupby(col)[["vn", "vo"]].sum(); jx = B.dropna(subset=["px"]).groupby(col)["px"].median()
             name = level if typ == "apt" else "V" + level; out[name] = {}
             for k in v.index:
@@ -162,6 +169,7 @@ def build_area(T):
                 fa, fnn = fc(str(k).split("|")[0], px, vol); n3 = round(float(v.loc[k, "vn"]))
                 if n3 < 3 and px is None: continue
                 e = {"px": r(px), "vol": r(vol), "n3": n3, "jpx": r(jx.get(k)) if k in jx.index else None, "nk": int(x.loc[k, "count"]) if k in x.index else 0}
+                if k in jr_.index and jr_.loc[k, "count"] >= 3: e["jr"] = r(jr_.loc[k, "median"]); e["jrn"] = int(jr_.loc[k, "count"]); e["jrd"] = r(jd_.get(k)) if k in jd_.index else None
                 if fcon: e["fa"], e["fn"] = fa, fnn
                 if level == "D":
                     a28, b28 = float(sa.get(k, 0)), float(sb.get(k, 0)); e["v28"] = round((a28 / b28 - 1) * 100, 1) if b28 >= 3 else None
