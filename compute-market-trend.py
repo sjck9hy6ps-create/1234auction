@@ -152,6 +152,24 @@ def build_area(T):
         cur_ = nmed(rv[:, ic[t - 2]:ic[t] + 1]) / nmed(sv[:, ic[t - 2]:ic[t] + 1]); prv_ = nmed(rv[:, ic[t - 8]:ic[t - 2]]) / nmed(sv[:, ic[t - 8]:ic[t - 2]])
         RR = pd.DataFrame({"cur": cur_, "prv": prv_, "dk": A.reindex(cm)["dk"].values, "lawd": A.reindex(cm)["lawd"].values}, index=cm)
         RR = RR[(RR["cur"] > 0) & (RR["cur"] < 1.5)].dropna(subset=["cur"])
+        # 세대수 대비 거래 회전율(2027-01-02 시험 통과: 같은 달 안 동끼리 순위상관 0.23, 동 가격 흐름을 빼도 0.15, 3기간 모두 양(+)): 최근 3개월 거래 건수(마지막 달은 수집 일수 환산) ÷ K-apt 세대수 연결 단지 세대수 합(300세대 미만 제외), 전국 동·시군구 안 백분위
+        TV = {"D": {}, "L": {}}
+        if typ == "apt":
+            import re
+            nmz = lambda x: re.sub(r"[^0-9A-Za-z가-힣]", "", avm.normalize_complex_name(x or "")).replace("아파트", "")
+            kp = avm.fetch_all_rows("kapt_complex_info", cols="kapt_code,kapt_name,as3,households", order_col="kapt_code", extra_filter="&households=gt.0"); hmap = {}
+            for r_ in kp.itertuples():
+                hmap.setdefault((str(r_.as3).strip().split()[-1] if r_.as3 else "", nmz(r_.kapt_name)), set()).add(int(r_.households))
+            cx = S.drop_duplicates("key2")[["key2", "dk", "lawd"]].copy()
+            def hh_of(k2):
+                p_ = k2.split("|"); v_ = hmap.get((p_[1], nmz(p_[2]))) if len(p_) >= 3 else None
+                return next(iter(v_)) if v_ and len(v_) == 1 else np.nan
+            cx["hh"] = cx["key2"].map(hh_of); cx = cx.dropna(subset=["hh"]); ok2 = set(cx["key2"])
+            R3 = S[(S["mi"] > t - 3) & S["key2"].isin(ok2)].copy(); R3["w"] = np.where(R3["mi"] == t, fac, 1.0)
+            for lev, col in (("D", "dk"), ("L", "lawd")):
+                n3_ = R3.groupby(col)["w"].sum(); hh_ = cx.groupby(col)["hh"].sum(); tt = (n3_ / hh_.where(hh_ >= 300)).dropna(); pc_ = tt.rank(pct=True) * 100
+                TV[lev] = {str(k_): (round(float(tt[k_]) * 100, 2), int(round(float(pc_[k_])))) for k_ in tt.index}
+            print("회전율 계산 동", len(TV["D"]), "시군구", len(TV["L"]), flush=True)
         sa, sb = day28(S); ja, jb = day28(Jr)
         def fc(lawd, px, vol):
             if not fcon or px is None or vol is None: return None, None
@@ -171,6 +189,7 @@ def build_area(T):
                 fa, fnn = fc(str(k).split("|")[0], px, vol); n3 = round(float(v.loc[k, "vn"]))
                 if n3 < 3 and px is None: continue
                 e = {"px": r(px), "vol": r(vol), "n3": n3, "jpx": r(jx.get(k)) if k in jx.index else None, "nk": int(x.loc[k, "count"]) if k in x.index else 0}
+                if typ == "apt" and str(k) in TV[level]: e["tv"], e["tp"] = TV[level][str(k)]
                 if k in x1.index and x1.loc[k, "count"] >= 3: e["px1"] = r(x1.loc[k, "median"])
                 if k in jr_.index and jr_.loc[k, "count"] >= 3: e["jr"] = r(jr_.loc[k, "median"]); e["jrn"] = int(jr_.loc[k, "count"]); e["jrd"] = r(jd_.get(k)) if k in jd_.index else None
                 if fcon: e["fa"], e["fn"] = fa, fnn

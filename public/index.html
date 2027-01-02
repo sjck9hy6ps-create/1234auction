@@ -24145,6 +24145,7 @@ function areaVerdict(row) {
     var os = row.ownStats && row.ownStats.trend && typeof row.ownStats.trend.pct === 'number' ? row.ownStats.trend.pct : null;
     t = src + ' 가격 ' + mtPc(X.px) + ' ' + (b === '상승' ? '오름세' : (b === '하락' ? '내림세' : '보합')) + (vb2 ? ', 거래 ' + mtVolWord(vb2) + (vol != null && vb2 !== '비슷' ? ' ' + mtPc(vol) : '') : '') + (src === '동' && X.v28 != null && X.v28 < -30 ? ', 최근 4주 ' + mtPc(X.v28) : '');
     if (os != null && Math.abs(os) > 1) t += ', 이 단지 ' + mtPc(os);
+    if (X.tp != null) t += ', 세대수 대비 거래 ' + (X.tp >= 67 ? '활발' : (X.tp <= 33 ? '한산' : '보통')) + '(상위 ' + Math.max(1, 100 - X.tp) + '%)';
     if (X.px1 != null && Math.abs(X.px1) >= 0.5) t += ', 최근 1개월 ' + mtPc(X.px1);
     if (X.jpx != null && Math.abs(X.jpx) >= 0.5) t += ', 전세 가격 ' + mtPc(X.jpx);
     if (X.jr != null) t += ', 전세가율 ' + X.jr + '%' + (X.jrd != null && Math.abs(X.jrd) >= 0.5 ? '(' + (X.jrd > 0 ? '+' : '') + X.jrd + '%p)' : '');
@@ -24178,10 +24179,11 @@ function areaTrendHtml(row) {
         var px = x.px == null ? '<span class="pn-muted">가격 흐름 표본 부족</span>' : '가격 <b style="color:' + mtCol(x.px) + ';">' + mtPc(x.px) + '</b>(직전 6개월 대비, 같은 ' + (vil ? '번지·' : '단지·') + '평형 ' + x.nk + '곳)'; if (!vil && x.px1 != null) px += ' · 최근 1개월 <b style="color:' + mtCol(x.px1) + ';">' + mtPc(x.px1) + '</b>(직전 3개월 대비)';
         var vol = x.vol == null ? '' : ' · 거래량 <b style="color:' + mtCol(x.vol / 5) + ';">' + mtPc(x.vol) + '</b>(직전 3개월 대비, 최근 3개월 ' + x.n3 + '건)';
         var wk = withWeek && x.v28 != null ? ' · 최근 4주 거래 <b style="color:' + mtCol(x.v28 / 5) + ';">' + mtPc(x.v28) + '</b>(전 4주 대비)' : '';
+        var tvh = !vil && x.tp != null ? ' · 세대수 대비 거래 <b>' + (x.tp >= 67 ? '활발' : (x.tp <= 33 ? '한산' : '보통')) + '</b>(전국 동 중 상위 ' + Math.max(1, 100 - x.tp) + '%, 최근 3개월 ' + x.tv + '%)' : '';
         var jp = !vil && x.jpx != null ? ' · 전세 가격 <b style="color:' + mtCol(x.jpx) + ';">' + mtPc(x.jpx) + '</b>(직전 6개월 대비)' : '';
         var j = jp + (vil ? '' : x.jr != null ? ' · 전세가율 <b>' + x.jr + '%</b>' + (x.jrd != null ? '(직전 6개월 대비 ' + (x.jrd > 0 ? '+' : '') + x.jrd + '%p, 같은 단지·평형 ' + x.jrn + '곳)' : '(같은 단지·평형 ' + x.jrn + '곳)') : ' · 전세가율 자료 부족');
         var jw = '';
-        return '<div class="dr-sub" style="margin:3px 0 0;">' + name + ': ' + px + vol + wk + j + jw + '</div>';
+        return '<div class="dr-sub" style="margin:3px 0 0;">' + name + ': ' + px + vol + wk + tvh + j + jw + '</div>';
     };
     var tr = os && os.trend && typeof os.trend.pct === 'number' ? os.trend : null;
     h += '<div class="dr-sub" style="margin:3px 0 0;">이 ' + (vil ? '건물' : '단지') + '(같은 평형): ' + (tr ? '최근 3개월 중앙값이 4~9개월 전보다 <b style="color:' + mtCol(tr.pct) + ';">' + mtPc(tr.pct) + '</b>(' + tr.nR + '건 vs ' + tr.nP + '건)' : '거래가 적어 흐름을 못 냈어요') + (os ? ' · 최근 3개월 ' + (os.n3 || 0) + '건 · 최근 1년 ' + (os.n12 || 0) + '건' : '') + '</div>';
