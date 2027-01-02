@@ -24123,6 +24123,8 @@ function mtPc(v) { return v == null ? '-' : (v > 0 ? '+' : '') + v + '%'; }
 function mtCol(v) { return v == null ? '#6b7280' : (v < -1 ? '#b91c1c' : (v > 1 ? '#15803d' : '#374151')); }
 /* 📌 사건별 동향 한 줄 판단(2027-01-02, 사용자: 모든 경매사건·사건 아파트별·사건 주소별로 동향을 판단할 수 있게 입찰카드에 표기) - 위 수치를 정해진 규칙으로 한 문장에 묶음(새 계산 아님, 예측 표현 없음).
    아파트: 동(없으면 시군구) 가격 흐름 ±1% × 거래량 ±30% (+이 단지 자체 흐름). 빌라: 생활권 500m 가격 흐름 ±1% × 거래량 ±30%, 최근 1년 거래 10건 미만이면 판단 보류. 근거가 없으면 '판단 불가'와 이유를 적음. */
+function mtVolCls(v) { return v == null ? null : (v < -30 ? '급감' : (v < -10 ? '감소' : (v <= 10 ? '비슷' : (v <= 30 ? '증가' : '급증')))); }
+function mtVolWord(c) { return c === '급감' ? '급감' : (c === '감소' ? '줄어드는 중' : (c === '증가' ? '늘어나는 중' : (c === '급증' ? '크게 늘어남' : '비슷'))); }
 function areaVerdict(row) {
     if (!row || !row.a) return null;
     var vil = row.type === 'villa', tone = 'none', t = '';
@@ -24131,19 +24133,19 @@ function areaVerdict(row) {
         var g = mtGridOf(row);
         if (!g) return { tone: 'none', t: '동향 판단 불가 - ' + (mtGrid.d.empty ? '동향 자료를 못 불러왔어요' : '좌표가 없어 생활권을 못 정했어요') };
         if (g.n365 < 10 || g.px == null) return { tone: 'none', t: '생활권(500m) 최근 1년 거래가 ' + g.n365 + '건이라 동향 판단 보류(10건 이상 필요)' };
-        var vb = mtBin(g.px, -1, 1), vv = g.vol == null ? null : mtBin(g.vol, -30, 30);
-        t = '생활권(500m) 가격 ' + mtPc(g.px) + ' ' + (vb === '상승' ? '오름세' : (vb === '하락' ? '내림세' : '보합')) + (vv ? ', 거래 ' + (vv === '하락' ? '줄어드는 중' : (vv === '상승' ? '늘어나는 중' : '비슷')) : '') + ' · ' + (vb === '하락' ? '가격이 내리는 중이라 예상매도가 대비 주의' : (vb === '상승' ? (vv === '하락' ? '오르지만 거래가 줄어 되팔 기간 주의' : '가격이 받쳐 줌(예측 근거는 아님)') : '큰 변화 없음'));
+        var vb = mtBin(g.px, -1, 1), vv = mtVolCls(g.vol);
+        t = '생활권(500m) 가격 ' + mtPc(g.px) + ' ' + (vb === '상승' ? '오름세' : (vb === '하락' ? '내림세' : '보합')) + (vv ? ', 거래 ' + mtVolWord(vv) + (g.vol != null && vv !== '비슷' ? ' ' + mtPc(g.vol) : '') : '') + ' · ' + (vb === '하락' ? '가격이 내리는 중이라 예상매도가 대비 주의' : (vb === '상승' ? ((vv === '급감' || vv === '감소') ? '오르지만 거래가 줄어 되팔 기간 주의' : '가격이 받쳐 줌(예측 근거는 아님)') : '큰 변화 없음'));
         return { tone: vb === '상승' ? 'up' : (vb === '하락' ? 'down' : 'flat'), t: t };
     }
     if (!mtArea.d) { mtAreaLoad(); return null; }
     var m = mtAreaOf(row); if (!m || m.empty) return { tone: 'none', t: '동향 판단 불가 - 이 동·시군구 같은 단지 거래 자료가 없어요' };
     var D = m.D, L = m.L, src = D && D.px != null ? '동' : (L && L.px != null ? '시군구' : null);
     if (!src) return { tone: 'none', t: '동향 판단 불가 - 이 동·시군구에 같은 단지·평형 반복 거래가 적어요' };
-    var X = src === '동' ? D : L, b = mtBin(X.px, -1, 1), vol = X.vol != null ? X.vol : (L && L.vol), vb2 = vol == null ? null : mtBin(vol, -30, 30);
+    var X = src === '동' ? D : L, b = mtBin(X.px, -1, 1), vol = X.vol != null ? X.vol : (L && L.vol), vb2 = mtVolCls(vol);
     var os = row.ownStats && row.ownStats.trend && typeof row.ownStats.trend.pct === 'number' ? row.ownStats.trend.pct : null;
-    t = src + ' 가격 ' + mtPc(X.px) + ' ' + (b === '상승' ? '오름세' : (b === '하락' ? '내림세' : '보합')) + (vb2 ? ', 거래 ' + (vb2 === '하락' ? '줄어드는 중' : (vb2 === '상승' ? '늘어나는 중' : '비슷')) : '');
+    t = src + ' 가격 ' + mtPc(X.px) + ' ' + (b === '상승' ? '오름세' : (b === '하락' ? '내림세' : '보합')) + (vb2 ? ', 거래 ' + mtVolWord(vb2) + (vol != null && vb2 !== '비슷' ? ' ' + mtPc(vol) : '') : '') + (src === '동' && X.v28 != null && X.v28 < -30 ? ', 최근 4주 ' + mtPc(X.v28) : '');
     if (os != null && Math.abs(os) > 1) t += ', 이 단지 ' + mtPc(os);
-    t += ' · ' + (b === '하락' ? '내리는 동네 — 지난 시험에서 동 가격이 내리던 후보는 손해 비율이 높았어요' : (b === '상승' ? (vb2 === '하락' ? '오르지만 거래가 줄어 되팔 기간 주의' : '가격·거래가 받쳐 줌') : '큰 변화 없음'));
+    t += ' · ' + (b === '하락' ? '내리는 동네 — 지난 시험에서 동 가격이 내리던 후보는 손해 비율이 높았어요' : (b === '상승' ? ((vb2 === '급감' || vb2 === '감소') ? '오르지만 거래가 줄어 되팔 기간 주의' : '가격·거래가 받쳐 줌') : '큰 변화 없음'));
     if (X.nk != null && X.nk < 5) t += ' (근거 단지·평형 ' + X.nk + '곳뿐, 참고만)';
     return { tone: b === '상승' ? 'up' : (b === '하락' ? 'down' : 'flat'), t: t };
 }
