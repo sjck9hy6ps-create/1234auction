@@ -24101,17 +24101,38 @@ function mtAreaOf(row) {
     var D = (dd || {})[lawd + '|' + dongKey(a.dong)] || null, L = (ll || {})[lawd] || null;
     return (D || L) ? { asOf: mtArea.d.asOf, D: D, L: L, vil: vil } : null;
 }
+/* 빌라 생활권(반경 500m) 흐름 - 서버(compute-villa-grid.py, 매주)가 만든 격자표 /market-trend-villa-grid.json. 물건 좌표의 칸(위도 0.002°·경도 0.0025°)을 찾아 그대로 보여 줌(앱은 계산 안 함) */
+var mtGrid = { d: null, pend: false };
+function mtGridLoad() {
+    if (mtGrid.d || mtGrid.pend) return; mtGrid.pend = true;
+    fetch('/market-trend-villa-grid.json?v=' + Math.floor(Date.now() / 3600000)).then(function(r) { return r.json(); }).then(function(d) {
+        mtGrid.d = d && d.c ? d : { empty: true }; mtGrid.pend = false;
+        try { if (document.getElementById('bid-board') && document.getElementById('bid-board').style.display !== 'none') renderBidBoard(); } catch (e) {}
+    }).catch(function() { mtGrid.d = { empty: true }; mtGrid.pend = false; });
+}
+function mtGridOf(row) {
+    if (!mtGrid.d) { mtGridLoad(); return null; }
+    if (mtGrid.d.empty || !row || !row.a) return null;
+    var la = Number(row.a.lat), lo = Number(row.a.lon); if (!la || !lo) return null;
+    var st = mtGrid.d.step || [0.002, 0.0025], c = mtGrid.d.c[Math.round(la / st[0]) + '_' + Math.round(lo / st[1])];
+    return c ? { px: c[0], vol: c[1], n365: c[2], n90: c[3], asOf: mtGrid.d.asOf } : { px: null, vol: null, n365: 0, n90: 0, asOf: mtGrid.d.asOf };
+}
 function mtBin(v, lo, hi) { return v == null ? null : (v < lo ? '하락' : (v > hi ? '상승' : '보합')); }
 function mtPc(v) { return v == null ? '-' : (v > 0 ? '+' : '') + v + '%'; }
 function mtCol(v) { return v == null ? '#6b7280' : (v < -1 ? '#b91c1c' : (v > 1 ? '#15803d' : '#374151')); }
 function areaChip(r) {
+    if (r && r.type === 'villa') {
+        var g = mtGridOf(r); if (!g || g.px == null) return '';
+        var vb = mtBin(g.px, -1, 1), va = vb === '상승' ? '↑' : (vb === '하락' ? '↓' : '→');
+        return ' <span class="bb-pill" title="' + bbEsc('생활권(반경 500m) 흐름: 같은 조건 집의 ㎡당 가격이 최근 3개월 ' + mtPc(g.px) + ' (최근 1년 거래 ' + g.n365 + '건 기준) · 사실 지표이고 예측력은 검증 전') + '" style="background:' + (vb === '상승' ? '#ecfdf5' : (vb === '하락' ? '#fef2f2' : '#f3f4f6')) + ';color:' + (vb === '상승' ? '#15803d' : (vb === '하락' ? '#b91c1c' : '#4b5563')) + ';">생활권 ' + va + '</span>';
+    }
     var m = mtAreaOf(r), D = m && m.D; if (!D || D.px == null) return '';
     var b = mtBin(D.px, -1, 1), ar = b === '상승' ? '↑' : (b === '하락' ? '↓' : '→'), col = b === '상승' ? '#15803d' : (b === '하락' ? '#b91c1c' : '#4b5563'), bg = b === '상승' ? '#ecfdf5' : (b === '하락' ? '#fef2f2' : '#f3f4f6');
     var tip = '동(洞) 흐름: 같은 단지·평형 가격이 최근 3개월 ' + mtPc(D.px) + '(직전 6개월 대비)' + (D.vol != null ? ' · 거래량 ' + mtPc(D.vol) + '(직전 3개월 대비)' : '') + (D.v28 != null ? ' · 최근 4주 거래 ' + mtPc(D.v28) + '(전 4주 대비)' : '') + ' · 자세한 내용은 상세 창의 📈 동네 흐름';
     return ' <span class="bb-pill" title="' + bbEsc(tip) + '" style="background:' + bg + ';color:' + col + ';">동 ' + ar + '</span>';
 }
 function areaTrendHtml(row) {
-    var m = mtAreaOf(row); if (!m) return '';
+    var m = mtAreaOf(row); if (!m) { if (row && row.type === 'villa' && mtGridOf(row)) m = { asOf: (mtGrid.d && mtGrid.d.asOf) || '', D: null, L: null, vil: true }; else return ''; }
     var os = row.ownStats || null, D = m.D, L = m.L, vil = m.vil, h = '<div class="dr-band" style="margin-top:8px;"><div><b>📈 동네 흐름</b> <span class="dr-sub" style="margin:0;">실거래·전월세 자동수집 ' + bbEsc(m.asOf || '') + '까지(뺀 기간 없음) · 2~3개월 단기 기준</span></div>';
     var line = function(name, x, withWeek) {
         if (!x) return '<div class="dr-sub">' + name + ': 자료가 적어 흐름을 못 냈어요.</div>';
@@ -24130,7 +24151,13 @@ function areaTrendHtml(row) {
         if (fc) h += '<div class="dr-sub" style="margin:6px 0 0;padding-top:4px;border-top:1px dashed #e5e7eb;">🔭 <b>2~3개월 참고</b>: 동 가격 흐름 <b>' + pb + '</b> · 거래량 <b>' + vb + '</b>이던 2025~26년(' + (good ? '연 12건 이상 거래되는 단지·평형' : '그 외 단지·평형') + ' ' + fc[3].toLocaleString() + '건)에는, 이후 1~3개월 같은 단지·평형 가격이 최근 6개월 수준보다 평균 <b style="color:' + mtCol(fc[0]) + ';">' + mtPc(fc[0]) + '</b>였고 2% 넘게 내린 비율 ' + fc[1] + '% · 2% 넘게 오른 비율 ' + fc[2] + '%였어요. 과거 기록이며 보장이 아니에요'
             + (pb === '하락' ? ' (하락 신호는 2025~26에는 예측력이 약했어요).' : '.') + '</div>';
         if (D.nk < 5) h += '<div class="dr-sub" style="color:#b45309;">이 동은 가격 흐름을 낸 단지·평형이 ' + D.nk + '곳뿐이라 참고만 하세요.</div>';
-    } else if (vil) h += '<div class="dr-sub" style="margin:6px 0 0;">빌라는 같은 번지·평형 반복 거래가 드물어 가격 흐름 표본이 적고, 2~3개월 뒤 참고값은 검증 전이라 내지 않아요(사실 지표만).</div>';
+    } else if (vil) {
+        var gg = mtGridOf(row), gl = '<div class="dr-sub" style="margin:3px 0 0;"><b>생활권(반경 500m)</b>: ';
+        if (!gg) gl += '자료를 불러오는 중이거나 좌표가 없어요.';
+        else if (gg.n365 < 3) gl += '최근 1년 거래가 ' + gg.n365 + '건이라 흐름을 못 냈어요.';
+        else gl += (gg.px == null ? '가격 흐름은 최근 1년 거래 ' + gg.n365 + '건(10건 미만)이라 표본 부족' : '같은 조건 집의 ㎡당 가격 <b style="color:' + mtCol(gg.px) + ';">' + mtPc(gg.px) + '</b>(최근 3개월, 면적·연식·층 맞춘 값 · 최근 1년 거래 ' + gg.n365 + '건)') + (gg.vol != null ? ' · 거래량 <b style="color:' + mtCol(gg.vol / 5) + ';">' + mtPc(gg.vol) + '</b>(최근 90일 ' + gg.n90 + '건, 직전 90일 대비)' : '');
+        h += gl + '</div><div class="dr-sub" style="margin:6px 0 0;">빌라는 같은 단지 반복 거래가 없어 반경 500m 거래로 흐름을 냈고, 사실 지표예요. 임장 후보 136건 시험에서 상승 후보가 좋은 물건일 가능성이 5~9%p 높았지만 통계적으로 구분되진 않아(표본 부족) 2~3개월 뒤 예측으로는 쓰지 않아요.</div>';
+    }
     return h + '</div>';
 }
 function candBadge(r) {
