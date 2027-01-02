@@ -32,6 +32,7 @@ print(f"빌라 거래 {len(df):,}건, 좌표 {df['lat'].notna().mean() * 100:.1f
 df = df.reset_index(drop=True); G = df[df["lat"].notna()].copy()
 KM = 111.0 * np.cos(np.radians(37.5)); XY = np.c_[G["lat"].values * 111.0, G["lon"].values * KM]; tree = cKDTree(XY)
 gday, gsz, gppm, gbld = G["day"].values, G["size"].values, G["ppm"].values, G["bld"].values
+gby = pd.to_numeric(G["build_year"], errors="coerce").values.astype(float); gfl = pd.to_numeric(G["floor"], errors="coerce").values.astype(float)
 rent = avm.fetch_all_rows("villa_rent", cols="region,dong,bunji,size,deposit,monthly_rent,deal_date", extra_filter=f"&deal_date=gte.{bv.START}{FLT}")
 rent["size"] = pd.to_numeric(rent["size"], errors="coerce"); rent["dd"] = pd.to_numeric(rent["deal_date"], errors="coerce"); rent["dep"] = pd.to_numeric(rent["deposit"], errors="coerce"); rent["mr"] = pd.to_numeric(rent["monthly_rent"], errors="coerce").fillna(0)
 rent = rent.dropna(subset=["size", "dd", "dep"]); rent = rent[(rent["size"] >= 15) & (rent["size"] <= 150)]
@@ -40,6 +41,18 @@ rent["dk"] = rent["region"].astype(str) + "|" + rent["dong"].astype(str); rent["
 RG = {k: (g["day"].values.astype(int), g["dpm"].values, g["mr"].values, g["size"].values) for k, g in rent[rent["mr"] == 0].groupby("dk")}
 RA = {k: (g["day"].values.astype(int), (g["mr"].values > 0)) for k, g in rent.groupby("dk")}
 DG = {k: (g["day"].values, g["ppm"].values, g["size"].values) for k, g in df.groupby("dk")}
+
+def hedonic(idx, D, sz, win=365, nmin=15):
+    """생활권 거래(최근 win일)로 log(㎡당가) ~ 시점 + 면적 + 연식 + 저층(1~2층) 회귀 → 시점 계수로 '같은 조건 집의 3개월 가격 변화'. 단지·평형 반복 없이도 구성 변화(큰 집·신축이 섞임)를 통제"""
+    idx = idx[(gday[idx] <= D) & (gday[idx] > D - win)]
+    if len(idx) < nmin: return None
+    by = gby[idx]; fill = np.nanmedian(by) if np.isfinite(by).any() else 2000.0; by = np.where(np.isfinite(by), by, fill)
+    low = (np.nan_to_num(gfl[idx], nan=3) <= 2).astype(float)
+    X = np.c_[np.ones(len(idx)), (gday[idx] - D) / 30.0, np.log(gsz[idx]), (by - 2000) / 10.0, low]; y = np.log(gppm[idx])
+    try: beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+    except Exception: return None
+    res = y - X @ beta; se = float(np.sqrt(res.var() / max(1, len(idx) - 5)) / max(np.std(X[:, 1]), 1e-6) / np.sqrt(len(idx)))
+    return {"hx": float(np.exp(3 * beta[1]) - 1), "hn": int(len(idx)), "hse": float(3 * se)}
 
 def med(x): return float(np.median(x)) if len(x) else None
 def ratio(a, b, na=3, nb=3):
@@ -73,6 +86,7 @@ for c in bc:
             if ((gday[s] > D - 270)).sum() >= 10: used = R; break
         if used is None: used = 2.5; s = ix[dist <= 2.5]
         f = flow(gday[s], gppm[s], gsz[s], D, sz); f["rad"] = used; o["A"] = f
+        o["E"] = hedonic(s, D, sz); o["E15"] = hedonic(ix[dist <= 1.5], D, sz); o["E25"] = hedonic(ix, D, sz)
         # 같은 건물 반복 거래쌍(생활권 안): 최근 180일 거래의 ㎡당가 ÷ 같은 건물 180~720일 전 거래 ㎡당가 중앙(시간 보정 전)
         b = gbld[s]; rr = []; 
         import collections
