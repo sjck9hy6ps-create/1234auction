@@ -5667,7 +5667,7 @@ function villaEval(row) {
     else if (vmr != null && vmr < MARGIN_RATIO_MIN) v.why = '예상 낙찰가 순이익 ' + Math.round(ev.pn.atPred.net).toLocaleString() + '만이 예상매도가의 ' + Math.round(vmr * 1000) / 10 + '%예요 - 5% 미만이면 시세가 조금만 낮아도 마진이 사라져요';
     else if (vmr != null && vmr < MARGIN_RATIO_GOAL) { v.watch = true; v.why = '🤝 양보 후보 - 예상 낙찰가 순이익 ' + Math.round(ev.pn.atPred.net).toLocaleString() + '만이 예상매도가의 ' + Math.round(vmr * 1000) / 10 + '%예요(목표 10%에 못 미쳐요) - 마진을 양보할 수 있을 때만'; }
     else if (ev.liq && ev.liq.s12 != null && ev.liq.s12 < 10) { v.watch = true; v.why = '🤝 양보 후보 - 같은 평형 12개월 거래 ' + ev.liq.s12 + '건(10건 미만, 과거 이후 같은 가격대 거래 0건 35%) - 팔리는 속도를 직접 확인하고 판단하세요'; }
-    else { v.go = true; if (!v.errBig && vmr != null && vmr >= 0.15) { v.safe = true; v.why = '🛡 안전 - 예상 낙찰가 순이익이 예상매도가의 ' + Math.round(vmr * 1000) / 10 + '%(15% 이상, 과거 사례 손실 0%)'; } }
+    else { v.go = true; if (!v.errBig && vmr != null && vmr >= 0.15) { v.safe = true; v.why = '🛡 안전 - 예상 낙찰가 순이익이 예상매도가의 ' + Math.round(vmr * 1000) / 10 + '%(15% 이상) - 이 표시는 손해가 없다는 뜻이 아니에요. 2027-01 재측정에서 이 표시 후보도 낙찰 후 손해가 13%(비표시 9%)였고, 마진율이 20% 이상이면 오히려 시세 과대 추정 가능성이 커요'; } }
     /* 2026-11-27(사용자 승인 1·2·3): 빌라 '그 집' 과대 신호 - 값(예상매도가)은 바꾸지 않고 경고만. 근거: 낙찰 후 1년 안 그 집 되팔림 1,299건(빌라 as-of 6,702건)에서
        ① 유찰 3회 171건 예상매도가가 되팔림보다 중앙 +13.6%(1회 -2.5%·2회 +3.1%) 2026-11-27 사용자 지시로 감정가 비교 경고는 삭제(감정가는 점검 신호로도 판단 근거가 될 수 없음 - 예상매도가와 비교할 대상은 시세). 경고가 붙으면 '🛡 안전' 표시는 하지 않음 */
     v.warns = [];
@@ -24084,6 +24084,7 @@ function top10Ranks() {
 }
 function candBadge(r) {
     var v = r && r.visit; if (!v || r.skippedPast) return '';
+    if (v.go && v.safe && r.type === 'villa') return ' <span class="bb-pill" title="예상 낙찰가 순이익이 예상매도가의 15% 이상인 후보예요. 손해가 없다는 뜻은 아니에요 - 과거 재측정(2027-01)에서 이 표시 후보도 낙찰 후 손해 13%(표시 없는 후보 9%)였고, 마진율이 20% 이상이면 시세를 높게 본 경우가 많았어요" style="background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;">마진율 15%+</span>';
     if (v.go && v.safe) return ' <span class="bb-pill" title="예상 낙찰가보다 5% 높게 써도 순이익이 후보 기준 이상 남거나(지방 유찰 3회는 마진 확보율이 가장 높았어요) - 안전폭이 있는 후보" style="background:#e8f5e9;color:#166534;border:1px solid #86efac;">🛡 안전폭</span>';
     if (v.watch) return ' <span class="bb-pill" title="팔리는 조건은 맞는데 마진이 후보 기준에 못 미치거나 같은 평형 거래가 10건 미만인 물건 - 직접 판단해서 양보할 수 있는 후보" style="background:#fffbeb;color:#92400e;border:1px solid #fcd34d;">🤝 양보 후보</span>';
     return '';
