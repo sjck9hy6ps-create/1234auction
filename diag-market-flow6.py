@@ -28,8 +28,13 @@ tr = base(tr); tr = tr[tr["dealing_type"].fillna("") != "직거래"]
 if "cdeal_type" in tr.columns: tr = tr[tr["cdeal_type"].fillna("").astype(str).str.strip() == ""]
 tr["v"] = pd.to_numeric(tr["price"], errors="coerce"); tr = tr[tr["v"] > 0]
 rt = base(rt); rt["dep"] = pd.to_numeric(rt["deposit"], errors="coerce"); rt["mr"] = pd.to_numeric(rt["monthly_rent"], errors="coerce").fillna(0); rt = rt.dropna(subset=["dep"])
-MHI = (2026 - 2018) * 12 + 10   # 2026-11
-cnt = lambda d, s: d[d["sido"] == s].groupby("mi").size().to_dict()
+MHI = (2026 - 2018) * 12 + 11   # 2026-12 포함
+def cnt(d, s):   # 건수 ÷ 수집된 일수 = 하루 평균(마지막 달은 마지막 거래일까지의 일수), 자료는 하나도 빼지 않음
+    last = d["dt"].max(); lm = int((last.year - 2018) * 12 + last.month - 1); c = d[d["sido"] == s].groupby("mi").size().to_dict(); o = {}
+    for t, v in c.items():
+        y, m = 2018 + t // 12, t % 12 + 1; dim = pd.Timestamp(year=y, month=m, day=1).days_in_month
+        o[t] = v / (last.day if t == lm else dim)
+    return o
 S = {}
 jeo = rt[rt["mr"] == 0]; wol = rt[rt["mr"] > 0]
 # 매매가 월 변화(같은 키)
@@ -89,5 +94,5 @@ for s in CAP:
         for tn, t in tgt.items():
             r[cn + "→" + tn] = {"xcorr": xcorr(c, t, LO, MHI, range(-6, 7)), "granger_fwd": [granger(t, c, p, LO, MHI) for p in (2, 4, 6)], "granger_rev": [granger(c, t, p, LO, MHI) for p in (2, 4, 6)]}
     res[s] = r
-out["tests"] = res; out["lastFullMonth"] = "2026-11"; out["snapshot"] = datetime.now(timezone.utc).isoformat()
+out["tests"] = res; out["lastMonthIncluded"] = "2026-12(거래량은 하루 평균)"; out["snapshot"] = datetime.now(timezone.utc).isoformat()
 json.dump(out, open("market-flow6.json", "w", encoding="utf-8"), ensure_ascii=False); print("완료")

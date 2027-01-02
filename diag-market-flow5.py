@@ -64,8 +64,8 @@ def granger(y, x, p, lo, hi):   # x가 y를 그랜저 인과하는지(시차 p),
     r, u = rss(Xr), rss(Xu); dfd = len(ts) - Xu.shape[1]; F = ((r - u) / p) / (u / dfd)
     return {"p": p, "F": float(F), "pval": float(1 - stats.f.cdf(F, p, dfd)), "n": len(ts)}
 out = {"rate_last4q": last}
-MLO, MHI = 2, (2026 - 2018) * 12 + 10    # 월: 2018-03 ~ 2026-11
-WHI = int((pd.Timestamp("2026-12-06") - pd.Timestamp("2018-01-01")).days // 7)
+MLO, MHI = 2, (2026 - 2018) * 12 + 11    # 월: 2018-03 ~ 2026-12(마지막 달 포함)
+WHI = int((max(tr["dt"].max(), rt["dt"].max()) - pd.Timestamp("2018-01-01")).days // 7)   # 마지막 주 포함
 for unit, per, ks, ps, lo, hi in (("month", 12, range(-12, 13), (2, 4, 6), MLO, MHI), ("week", 52, range(-26, 27), (4, 8, 13), 2, WHI)):
     out[unit] = {}
     for s in CAP:
