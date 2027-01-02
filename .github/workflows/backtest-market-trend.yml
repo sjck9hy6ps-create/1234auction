@@ -1,0 +1,26 @@
+# 전월세·매매 원자료 흐름 집계(2027-01-02, 읽기 전용·저장 없음)
+name: Backtest market trend
+on:
+  workflow_dispatch:
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy requests scikit-learn scipy
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PYTHONUNBUFFERED: '1'
+        run: python backtest-market-trend.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: market-trend-bt
+          path: market-trend-bt.json
+          if-no-files-found: ignore
+          retention-days: 14
