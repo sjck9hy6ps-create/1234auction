@@ -24082,6 +24082,57 @@ function top10Ranks() {
     } catch (e) {} finally { top10State.sort = keep; }
     top10Cache = { sig: sig, ranks: ranks }; return ranks;
 }
+/* 📈 동네 흐름(2027-01-02, 사용자: 모든 경매사건의 단지·동·주소 동향을 입찰카드에 표기, 2~3개월 단기 흐름) - 서버(compute-market-trend.py, 매주 파이프라인 10c)가 실거래·전월세 원자료로 만든
+   정적 파일 /market-trend-area.json 을 읽어 보여 주기만 함(앱은 계산하지 않음). 동(洞)·시군구의 최근 3개월 가격 흐름(직전 6개월 대비)·거래량 흐름·최근 4주(전월) 거래·전세 흐름.
+   2~3개월 뒤 참고값(아파트만)은 과거 2025~26 같은 조건 실측 기록이고 보장이 아님. 단지 자체 흐름은 이미 계산된 row.ownStats(같은 평형 최근 3개월 vs 4~9개월 전)를 씀. */
+var mtArea = { d: null, pend: false };
+function mtAreaLoad() {
+    if (mtArea.d || mtArea.pend) return; mtArea.pend = true;
+    fetch('/market-trend-area.json?v=' + Math.floor(Date.now() / 3600000)).then(function(r) { return r.json(); }).then(function(d) {
+        mtArea.d = d && d.D ? d : { empty: true }; mtArea.pend = false;
+        try { if (document.getElementById('bid-board') && document.getElementById('bid-board').style.display !== 'none') { renderBidBoard(); } } catch (e) {}
+    }).catch(function() { mtArea.d = { empty: true }; mtArea.pend = false; });
+}
+function mtAreaOf(row) {
+    if (!mtArea.d) { mtAreaLoad(); return null; }
+    if (mtArea.d.empty || !row || !row.a) return null;
+    var a = row.a, lawd = row.lawd || bidBoardLawdOf(a); if (!lawd) return null;
+    var vil = row.type === 'villa', dd = vil ? mtArea.d.VD : mtArea.d.D, ll = vil ? mtArea.d.VL : mtArea.d.L;
+    var D = (dd || {})[lawd + '|' + dongKey(a.dong)] || null, L = (ll || {})[lawd] || null;
+    return (D || L) ? { asOf: mtArea.d.asOf, D: D, L: L, vil: vil } : null;
+}
+function mtBin(v, lo, hi) { return v == null ? null : (v < lo ? '하락' : (v > hi ? '상승' : '보합')); }
+function mtPc(v) { return v == null ? '-' : (v > 0 ? '+' : '') + v + '%'; }
+function mtCol(v) { return v == null ? '#6b7280' : (v < -1 ? '#b91c1c' : (v > 1 ? '#15803d' : '#374151')); }
+function areaChip(r) {
+    var m = mtAreaOf(r), D = m && m.D; if (!D || D.px == null) return '';
+    var b = mtBin(D.px, -1, 1), ar = b === '상승' ? '↑' : (b === '하락' ? '↓' : '→'), col = b === '상승' ? '#15803d' : (b === '하락' ? '#b91c1c' : '#4b5563'), bg = b === '상승' ? '#ecfdf5' : (b === '하락' ? '#fef2f2' : '#f3f4f6');
+    var tip = '동(洞) 흐름: 같은 단지·평형 가격이 최근 3개월 ' + mtPc(D.px) + '(직전 6개월 대비)' + (D.vol != null ? ' · 거래량 ' + mtPc(D.vol) + '(직전 3개월 대비)' : '') + (D.v28 != null ? ' · 최근 4주 거래 ' + mtPc(D.v28) + '(전 4주 대비)' : '') + ' · 자세한 내용은 상세 창의 📈 동네 흐름';
+    return ' <span class="bb-pill" title="' + bbEsc(tip) + '" style="background:' + bg + ';color:' + col + ';">동 ' + ar + '</span>';
+}
+function areaTrendHtml(row) {
+    var m = mtAreaOf(row); if (!m) return '';
+    var os = row.ownStats || null, D = m.D, L = m.L, vil = m.vil, h = '<div class="dr-band" style="margin-top:8px;"><div><b>📈 동네 흐름</b> <span class="dr-sub" style="margin:0;">실거래·전월세 자동수집 ' + bbEsc(m.asOf || '') + '까지(뺀 기간 없음) · 2~3개월 단기 기준</span></div>';
+    var line = function(name, x, withWeek) {
+        if (!x) return '<div class="dr-sub">' + name + ': 자료가 적어 흐름을 못 냈어요.</div>';
+        var px = x.px == null ? '<span class="pn-muted">가격 흐름 표본 부족</span>' : '가격 <b style="color:' + mtCol(x.px) + ';">' + mtPc(x.px) + '</b>(직전 6개월 대비, 같은 ' + (vil ? '번지·' : '단지·') + '평형 ' + x.nk + '곳)';
+        var vol = x.vol == null ? '' : ' · 거래량 <b style="color:' + mtCol(x.vol / 5) + ';">' + mtPc(x.vol) + '</b>(직전 3개월 대비, 최근 3개월 ' + x.n3 + '건)';
+        var wk = withWeek && x.v28 != null ? ' · 최근 4주 거래 <b style="color:' + mtCol(x.v28 / 5) + ';">' + mtPc(x.v28) + '</b>(전 4주 대비)' : '';
+        var j = x.jpx != null ? ' · 전세 ' + mtPc(x.jpx) : '';
+        var jw = withWeek && x.jv28 != null ? ' · 전세 거래 4주 ' + mtPc(x.jv28) : '';
+        return '<div class="dr-sub" style="margin:3px 0 0;">' + name + ': ' + px + vol + wk + j + jw + '</div>';
+    };
+    var tr = os && os.trend && typeof os.trend.pct === 'number' ? os.trend : null;
+    h += '<div class="dr-sub" style="margin:3px 0 0;">이 ' + (vil ? '건물' : '단지') + '(같은 평형): ' + (tr ? '최근 3개월 중앙값이 4~9개월 전보다 <b style="color:' + mtCol(tr.pct) + ';">' + mtPc(tr.pct) + '</b>(' + tr.nR + '건 vs ' + tr.nP + '건)' : '거래가 적어 흐름을 못 냈어요') + (os ? ' · 최근 3개월 ' + (os.n3 || 0) + '건 · 최근 1년 ' + (os.n12 || 0) + '건' : '') + '</div>';
+    h += line('동(洞)', D, true) + line('시군구', L, false);
+    if (!vil && D && D.px != null && D.vol != null) {
+        var good = os && (os.n12 || 0) >= 12, fc = good ? D.fa : D.fn, pb = mtBin(D.px, -1, 1), vb = mtBin(D.vol, -30, 30);
+        if (fc) h += '<div class="dr-sub" style="margin:6px 0 0;padding-top:4px;border-top:1px dashed #e5e7eb;">🔭 <b>2~3개월 참고</b>: 동 가격 흐름 <b>' + pb + '</b> · 거래량 <b>' + vb + '</b>이던 2025~26년(' + (good ? '연 12건 이상 거래되는 단지·평형' : '그 외 단지·평형') + ' ' + fc[3].toLocaleString() + '건)에는, 이후 1~3개월 같은 단지·평형 가격이 최근 6개월 수준보다 평균 <b style="color:' + mtCol(fc[0]) + ';">' + mtPc(fc[0]) + '</b>였고 2% 넘게 내린 비율 ' + fc[1] + '% · 2% 넘게 오른 비율 ' + fc[2] + '%였어요. 과거 기록이며 보장이 아니에요'
+            + (pb === '하락' ? ' (하락 신호는 2025~26에는 예측력이 약했어요).' : '.') + '</div>';
+        if (D.nk < 5) h += '<div class="dr-sub" style="color:#b45309;">이 동은 가격 흐름을 낸 단지·평형이 ' + D.nk + '곳뿐이라 참고만 하세요.</div>';
+    } else if (vil) h += '<div class="dr-sub" style="margin:6px 0 0;">빌라는 같은 번지·평형 반복 거래가 드물어 가격 흐름 표본이 적고, 2~3개월 뒤 참고값은 검증 전이라 내지 않아요(사실 지표만).</div>';
+    return h + '</div>';
+}
 function candBadge(r) {
     var v = r && r.visit; if (!v || r.skippedPast) return '';
     if (v.go && v.safe && r.type === 'villa') return ' <span class="bb-pill" title="예상 낙찰가 순이익이 예상매도가의 15% 이상인 후보예요. 손해가 없다는 뜻은 아니에요 - 과거 재측정(2027-01)에서 이 표시 후보도 낙찰 후 손해 13%(표시 없는 후보 9%)였고, 마진율이 20% 이상이면 시세를 높게 본 경우가 많았어요" style="background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;">마진율 15%+</span>';
@@ -24091,6 +24142,7 @@ function candBadge(r) {
 }
 function top10Badge(r) {
     var cb = ''; try { cb = candBadge(r); } catch (e0) {}
+    try { if (r && !r.skippedPast) cb += areaChip(r); } catch (e1) {}
     try {
         if (!r || r.skippedPast) return cb; var n = top10Ranks()[String(r.id)]; if (!n) return cb;
         return cb + ' <span class="t10b" title="추천 TOP 10 ' + n + '위 - 지금 걸린 필터 기준 · 적은 내 돈·높은 순이익·빠른 회수 종합 점수 (누르면 상세, 위 \'🏆 추천 TOP 10\'에서 전체 표)" style="display:inline-block;background:' + (n <= 3 ? '#f59e0b' : '#fde68a') + ';color:' + (n <= 3 ? '#fff' : '#92400e') + ';font-size:10.5px;font-weight:800;border-radius:10px;padding:1px 7px;vertical-align:middle;white-space:nowrap;">🏆 TOP ' + n + '</span>';
@@ -24981,6 +25033,7 @@ async function renderBidDrawer() {
             + (sbw.netLow != null ? '<div class="dr-sub">10% 확률로 범위 아래쪽(' + fmt(sbw.lo) + ')에 팔리면 추천 입찰가로 산 경우 대략 <b style="color:' + (sbw.netLow >= 0 ? '#15803d' : '#b91c1c') + ';">' + fmt(Math.abs(sbw.netLow)) + (sbw.netLow >= 0 ? ' 이익' : ' 손실') + '</b>(세금 변동 미반영) · 집 내부 상태·6개월 뒤 시세 변화는 포함 안 됨</div>' : '')
             + '</div>';
     }
+    try { h += areaTrendHtml(row); } catch (e) {}
     h += bidPlanHtml(row, fmt);
     h += repairScenarioHtml(row, fmt);
     // 🎲 예상 낙찰가(2026-10) - 추천 입찰가(마진 확보 상한)와 나란히: 상한이 예상 낙찰가보다 높으면 낙찰 가능성도 있고 마진도 남음
@@ -25788,6 +25841,7 @@ async function renderVillaDrawer(d, row) {
         + (pe ? '<div class="pk-sub">예상 순이익(세후) <b>' + fmt(pe.net) + '</b></div>'
             : '<div class="pk-sub">추천가가 없어요</div>') + '</div>' + villaPriceGridHtml(row, ev, fmt);
     h += villaRangeChartHtml(row, ev);
+    try { h += areaTrendHtml(row); } catch (e) {}
     h += permitDrawerHtml(row);
     h += visitSectionHtml(row);
     // 2026-11-15(첫 화면 단순화): 맨 위 카드(추천가·낙찰 가능성·순이익·임장 여부)와 권리분석만 보이고 비용·근거·거래·건물은 '자세히'로 접음
@@ -33461,6 +33515,24 @@ function wrLoadBv() {
 }
 /* 🛠 주간 파이프라인 결과(2026-10-15, 사용자: 파이프라인 확인 결과도 주간 리포트에) - 서버(pipeline-summary.mjs)가 파이프라인 끝에 저장한 단계별 성공·소요 시간·결과물 갱신 시각 */
 /* 📈 정확도 추이(2026-10-25, 사용자: 시세·예상낙찰가·예상매도가·추천가가 매주 정확해지도록) - 서버가 매주 각 단계에서 남긴 '학습에 쓰지 않은 최근 사례' 정확도(accuracy_ledger.py)를 표로 */
+/* 📰 주간 시장 동향(2027-01-02, 사용자 요청) - 서울·경기·인천 아파트/빌라와 그 외 지역 아파트. 서버(compute-market-trend.py)가 실거래·전월세 원자료로 매주 집계(기준일까지 모두 포함, 건수는 하루 평균, 전월(4주)·전주 대비) */
+function wrTrendHtml(T) {
+    if (!T || !T.rows) return '<div class="wr-sec"><b>📰 주간 시장 동향</b><div class="pn-muted">아직 기록이 없어요. 이번 주 파이프라인(10c)이 끝나면 나와요.</div></div>';
+    var pc = function(v) { return v == null ? '-' : (v > 0 ? '+' : '') + v + '%'; }, col = function(v) { return v == null ? '#374151' : (v < 0 ? '#b91c1c' : (v > 0 ? '#15803d' : '#374151')); };
+    var cell = function(v) { return '<td class="r" style="color:' + col(v) + ';">' + pc(v) + '</td>'; };
+    var order = ['서울|아파트', '경기|아파트', '인천|아파트', '서울|빌라', '경기|빌라', '인천|빌라', '기타지역 전체|아파트', '부산|아파트', '대구|아파트', '대전|아파트', '울산|아파트', '세종|아파트', '강원|아파트', '충북|아파트', '충남|아파트', '전북|아파트', '전남광주|아파트', '경북|아파트', '경남|아파트', '제주|아파트'];
+    var body = order.filter(function(k) { return T.rows[k]; }).map(function(k) {
+        var r = T.rows[k], s = r.sale, j = r.jeonse, w = r.wolse, px = r.salePx || {}, jp = r.jeonsePx || {}, rp = r.rentPx || {}, f = r.focus, ws = r.wolseShare || {};
+        var foc = f ? '<td class="r">' + f.activeShare90d + '% · ' + f.top20Share + '%<div class="pn-muted" style="font-size:10px;">잘 거래 단지 ' + pc(f.good && f.good.px56) + ' / 나머지 ' + pc(f.rest && f.rest.px56) + '</div></td>' : '<td class="r pn-muted">-</td>';
+        return '<tr><td><b>' + bbEsc(k.replace('|', ' ')) + '</b></td><td class="r">' + s.d28 + '건</td>' + cell(s.d28chg) + cell(s.d7chg) + cell(j.d28chg) + cell(w.d28chg)
+            + '<td class="r">' + (ws.prev != null ? ws.prev + ' → ' + ws.now + '%' : '-') + '</td>'
+            + '<td class="r"><b style="color:' + col(px.now28) + ';">' + pc(px.now28) + '</b><div class="pn-muted" style="font-size:10px;">직전 4주 ' + pc(px.prev28) + ' · 1주 ' + pc(px.now7) + '</div></td>'
+            + '<td class="r"><b style="color:' + col(jp.now28) + ';">' + pc(jp.now28) + '</b><div class="pn-muted" style="font-size:10px;">임차료환산 ' + pc(rp.now28) + '</div></td>' + foc + '</tr>';
+    }).join('');
+    return '<div class="wr-sec"><b>📰 주간 시장 동향</b> <span class="pn-muted">실거래·전월세 원자료 기준일 ' + bbEsc((T.rows['서울|아파트'] || {}).asOf || '') + '까지(제외한 기간 없음) · 건수는 하루 평균 · 전월(4주)·전주 대비</span>'
+        + '<div style="overflow-x:auto;"><table class="pn-table"><thead><tr><th>지역·유형</th><th class="r">매매 하루평균</th><th class="r">매매 4주비</th><th class="r">매매 1주비</th><th class="r">전세 4주비</th><th class="r">월세 4주비</th><th class="r">월세 비중<div class="pn-muted" style="font-size:10px;">직전 4주→최근 4주</div></th><th class="r">매매가(같은 단지·평형, 직전 1년 대비)</th><th class="r">전세가</th><th class="r">거래 집중<div class="pn-muted" style="font-size:10px;">최근 90일도 거래된 단지 · 상위 20% 단지 점유</div></th></tr></thead><tbody>' + body + '</tbody></table></div>'
+        + '<div class="pn-muted" style="margin-top:4px;">' + bbEsc(T.note || '') + ' 마지막 1~2주의 건수는 신고가 더 들어오면 바뀔 수 있어요(지연은 2주 뒤 같은 주 건수를 다시 비교해야 알 수 있음).</div></div>';
+}
 /* 🗺️ 주간 시장 요약(2026-10-25, 사용자 요청) - 서버(market-snapshot.py)가 매주 만든 지역별 시세 흐름·사이클 국면·최근 4주 낙찰 현황. 경고는 참고용(계산 규칙은 안 바뀜) */
 function wrMarketHtml(M) {
     if (!M || !M.rows) return '<div class="wr-sec"><b>🗺️ 주간 시장 요약</b><div class="pn-muted">아직 기록이 없어요. 이번 주 파이프라인이 끝나면 지역별로 나와요.</div></div>';
@@ -33504,7 +33576,7 @@ function wrLoadPl() {
             var st = s2.status !== 'completed' ? '⏳ 진행 중' : (s2.conclusion === 'success' ? '✅ 성공' : (s2.conclusion === 'skipped' ? '⏭️ 건너뜀' : (s2.conclusion === 'cancelled' ? '🚫 취소' : '❌ 실패')));
             return '<tr' + (s2.conclusion && s2.conclusion !== 'success' && s2.conclusion !== 'skipped' ? ' style="background:#fef2f2;"' : '') + '><td>' + bbEsc(s2.name) + (s2.failedSteps && s2.failedSteps.length ? '<div class="pn-muted" style="color:#b91c1c;">실패한 작업: ' + bbEsc(s2.failedSteps.join(', ')) + '</div>' : '') + '</td><td>' + st + '</td><td class="r">' + dur(s2.minutes) + '</td><td class="r">' + kst(s2.end) + '</td></tr>';
         }).join('') + '</tbody></table></div>';
-        h += wrLedgerHtml(d.ledger) + wrMarketHtml(d.market);
+        h += wrLedgerHtml(d.ledger) + wrMarketHtml(d.market) + wrTrendHtml(d.market && d.market.trend);
         var t0 = d.startedAt ? new Date(d.startedAt).getTime() : 0;
         h += '<div class="wr-sec"><b>결과물이 이번 실행에서 갱신됐나</b><table class="pn-table"><thead><tr><th>결과물</th><th>내용</th><th class="r">갱신 시각</th><th>상태</th></tr></thead><tbody>' + (d.outputs || []).map(function(o) {
             var t = o.at ? new Date(o.at).getTime() : 0, fresh = t >= t0 - 3600000;
