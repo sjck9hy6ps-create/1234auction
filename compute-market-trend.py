@@ -140,8 +140,9 @@ def build_area(T):
             M = piv(df, col, "median"); N = piv(df, col, "size").fillna(0); N.iloc[:, -1] = N.iloc[:, -1] * fac
             Mv, Nv = M.values, N.values; cols = list(M.columns); i = {m: cols.index(m) for m in cols}
             s_px = nmed(Mv[:, i[t - 2]:i[t] + 1]) / nmed(Mv[:, i[t - 8]:i[t - 2]]) - 1
+            s_px1 = nmed(Mv[:, i[t]:i[t] + 1]) / nmed(Mv[:, i[t - 3]:i[t]]) - 1   # 최근 1개월(마지막 달은 수집된 날까지) ÷ 직전 3개월
             meta = df.drop_duplicates("key").set_index("key").reindex(M.index)[["dk", "lawd"]]
-            return pd.DataFrame({"px": s_px, "vn": Nv[:, i[t - 2]:i[t] + 1].sum(1), "vo": Nv[:, i[t - 5]:i[t - 2]].sum(1), "dk": meta["dk"].values, "lawd": meta["lawd"].values}, index=M.index)
+            return pd.DataFrame({"px": s_px, "px1": s_px1, "vn": Nv[:, i[t - 2]:i[t] + 1].sum(1), "vo": Nv[:, i[t - 5]:i[t - 2]].sum(1), "dk": meta["dk"].values, "lawd": meta["lawd"].values}, index=M.index)
         A = levels(S, "v"); Jr = R[R["mr"] == 0]; B = levels(Jr, "dep")
         def day28(df):
             a = df[df["dt"] > D - pd.Timedelta(days=28)].groupby("dk").size(); b = df[(df["dt"] > D - pd.Timedelta(days=56)) & (df["dt"] <= D - pd.Timedelta(days=28))].groupby("dk").size(); return a, b
@@ -160,6 +161,7 @@ def build_area(T):
         r = lambda v: None if v is None or pd.isna(v) else round(float(v) * 100, 1)
         for level, col in (("D", "dk"), ("L", "lawd")):
             jr_ = RR.groupby(col)["cur"].agg(["median", "count"]); jd_ = RR.dropna(subset=["prv"]).assign(d=lambda z: z["cur"] - z["prv"]).groupby(col)["d"].median()
+            x1 = A.dropna(subset=["px1"]).groupby(col)["px1"].agg(["median", "count"]);
             x = A.dropna(subset=["px"]).groupby(col)["px"].agg(["median", "count"]); v = A.groupby(col)[["vn", "vo"]].sum(); jx = B.dropna(subset=["px"]).groupby(col)["px"].median()
             name = level if typ == "apt" else "V" + level; out[name] = {}
             for k in v.index:
@@ -169,6 +171,7 @@ def build_area(T):
                 fa, fnn = fc(str(k).split("|")[0], px, vol); n3 = round(float(v.loc[k, "vn"]))
                 if n3 < 3 and px is None: continue
                 e = {"px": r(px), "vol": r(vol), "n3": n3, "jpx": r(jx.get(k)) if k in jx.index else None, "nk": int(x.loc[k, "count"]) if k in x.index else 0}
+                if k in x1.index and x1.loc[k, "count"] >= 3: e["px1"] = r(x1.loc[k, "median"])
                 if k in jr_.index and jr_.loc[k, "count"] >= 3: e["jr"] = r(jr_.loc[k, "median"]); e["jrn"] = int(jr_.loc[k, "count"]); e["jrd"] = r(jd_.get(k)) if k in jd_.index else None
                 if fcon: e["fa"], e["fn"] = fa, fnn
                 if level == "D":
