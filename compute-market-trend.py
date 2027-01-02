@@ -171,7 +171,8 @@ def build_area(T):
 
 def save_report(P):   # 주간 리포트(파이프라인 탭)가 읽는 시장 요약 기록에 '동향' 칸을 더함
     rr = requests.get(f"{cyc.SUPABASE_URL}/rest/v1/leader_follower_cache?select=payload&id=eq.signal%7C__market_snapshot__", headers=cyc.HEADERS, timeout=60)
-    base = (rr.json()[0].get("payload") if rr.ok and rr.json() else None) or {}
+    if not rr.ok: raise SystemExit("시장 요약 기록을 읽지 못해 저장하지 않음(기존 기록을 덮어쓰지 않기 위해)")
+    base = (rr.json()[0].get("payload") if rr.json() else None) or {}
     base["trend"] = P; cyc.upsert_rows([{"id": "signal|__market_snapshot__", "payload": cyc.clean_json(base), "fetched_at": datetime.now(timezone.utc).isoformat()}])
 
 if __name__ == "__main__":
