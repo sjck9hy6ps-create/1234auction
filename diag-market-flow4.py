@@ -67,7 +67,7 @@ def xc(a, b, lo, hi, ks):
         p = [(a[t], b[t + k]) for t in ts if (t + k) in b]
         if len(p) >= 36: res[k] = {"corr": float(np.corrcoef([x for x, _ in p], [y for _, y in p])[0, 1]), "n": len(p)}
     return res
-lo, hi = 12 * 1 + 0, (2026 - 2018) * 12 + 10
+lo, hi = 12 * 1 + 0, (2026 - 2018) * 12 + 11   # 2026-12 포함(자료 있는 달 전부)
 out["xcorr"] = {s: {nm: {"rent_eq_to_sale": xc(ser[s]["rent_eq"][nm], ser[s]["sale"][nm], lo, hi, range(-6, 13)), "jeonse_to_sale": xc(ser[s]["jeonse"][nm], ser[s]["sale"][nm], lo, hi, range(-6, 13))} for nm in ("g3", "g12")} for s in CAP}
 # 변화 방향 예측(둔화→둔화): 임차료 g3가 3개월 전보다 낮아진 달(t), 매매 g3가 k개월 뒤 3개월 전보다 낮아질 확률
 def dirtest(s, k):
