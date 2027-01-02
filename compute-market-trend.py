@@ -7,7 +7,7 @@
 신고 지연은 실측 전이라 어떤 기간도 제외하지 않고 '기준일'만 표시."""
 import os, json, importlib.util
 from datetime import datetime, timezone
-import numpy as np, pandas as pd
+import numpy as np, pandas as pd, requests
 HERE = os.path.dirname(os.path.abspath(__file__))
 _s = importlib.util.spec_from_file_location("cyc", os.path.join(HERE, "analyze-cycle.py"))
 cyc = importlib.util.module_from_spec(_s); _s.loader.exec_module(cyc)
@@ -96,8 +96,8 @@ def group_row(sale, jeo, wol, Rs, Rj, Rw, D, members):
         row["focus"] = {"complexes12m": int(len(c)), "activeShare90d": round(len(set(c.index) & recent) / len(c) * 100, 1), "top20Share": round(float(top.iloc[:k].sum()) / float(c.sum()) * 100, 1), "good": cls(good, "good"), "rest": cls(rest, "rest")}
     return row
 
-def build():
-    T = load(); out = {}; meta = {}
+def build(T):
+    out = {}; meta = {}
     Ds = {k: v["dt"].max() for k, v in T.items()}; print("기준일", {k: str(v.date()) for k, v in Ds.items()}, flush=True)
     for typ, sk, rk, label in (("apt", "apt_sale", "apt_rent", "아파트"), ("villa", "villa_sale", "villa_rent", "빌라")):
         S, Rn = T[sk], T[rk]; Ds_, Dr = Ds[sk], Ds[rk]; D = min(Ds_, Dr) if False else Ds_
@@ -115,5 +115,69 @@ def build():
             out[f"{gname}|{label}"] = row
     return {"generatedAt": datetime.now(timezone.utc).isoformat(), "rows": out, "note": "기준일까지의 하루 평균(기간 제외 없음, 신고 지연은 실측 전). 가격비율=같은 단지·평형 직전 30~365일 중앙 대비 %, 임차료환산=보증금+월세×12÷실측 전환율."}
 
+LOOKUP = os.path.join(HERE, "public", "market-trend-lookup.json")
+def dong_key(d):
+    t = str(d or "").strip().split(); return t[-1] if t else ""
+
+def build_area(T):
+    """카드용: 동(洞)·시군구별 최근 3개월 가격 흐름·거래량 흐름·전세 흐름 + 과거 실측 조회표(test=2025~26)에서 고른 '이후 1~3개월' 기록. 앱은 이 값을 그대로 보여 주기만 함."""
+    from lawd_codes_py import LAWD_CODES
+    name2code = {n: c for c, n in LAWD_CODES}
+    lk = json.load(open(LOOKUP, encoding="utf-8"))["test"]
+    S, R = T["apt_sale"].copy(), T["apt_rent"].copy(); D = S["dt"].max()
+    t = D.year * 12 + D.month - 1; dim = D.days_in_month; fac = dim / D.day   # 마지막 달 건수는 수집된 일수로 환산(자료 제외 없음)
+    for df in (S, R):
+        df["lawd"] = df["region"].map(name2code); df["dk"] = df["lawd"].astype(str) + "|" + df["dong"].map(dong_key); df["mi"] = df["dt"].dt.year * 12 + df["dt"].dt.month - 1
+    miss = S["lawd"].isna().mean(); S = S.dropna(subset=["lawd"]); R = R.dropna(subset=["lawd"]); print("lawd 매핑 실패 비율(매매)", round(float(miss) * 100, 2), "%", flush=True)
+    def piv(df, col, agg):
+        g = df[df["mi"] > t - 12].groupby(["key", "mi"])[col].agg(agg).unstack().reindex(columns=range(t - 11, t + 1)); return g
+    def nmed(X):
+        import warnings; warnings.simplefilter("ignore"); return np.nanmedian(X, axis=1)
+    def levels(df, col, extra=None):
+        M = piv(df, col, "median"); N = piv(df, col, "size").fillna(0); N.iloc[:, -1] = N.iloc[:, -1] * fac
+        Mv, Nv = M.values, N.values; cols = list(M.columns); i = {m: cols.index(m) for m in cols}
+        s_px = nmed(Mv[:, i[t - 2]:i[t] + 1]) / nmed(Mv[:, i[t - 8]:i[t - 2]]) - 1
+        meta = df.drop_duplicates("key").set_index("key").reindex(M.index)[["dk", "lawd"]]
+        vn = Nv[:, i[t - 2]:i[t] + 1].sum(1); vo = Nv[:, i[t - 5]:i[t - 2]].sum(1)
+        return pd.DataFrame({"px": s_px, "vn": vn, "vo": vo, "dk": meta["dk"].values, "lawd": meta["lawd"].values}, index=M.index)
+    A = levels(S, "v"); Jr = R[R["mr"] == 0]; B = levels(Jr, "dep")
+    def day28(df):
+        a = df[df["dt"] > D - pd.Timedelta(days=28)].groupby("dk").size(); b = df[(df["dt"] > D - pd.Timedelta(days=56)) & (df["dt"] <= D - pd.Timedelta(days=28))].groupby("dk").size()
+        return a, b
+    def agg(level, col):
+        x = A.dropna(subset=["px"]).groupby(col)["px"].agg(["median", "count"]); v = A.groupby(col)[["vn", "vo"]].sum()
+        jx = B.dropna(subset=["px"]).groupby(col)["px"].median(); return x, v, jx
+    out = {"D": {}, "L": {}}
+    sa, sb = day28(S); ja, jb = day28(Jr)
+    def fc(lawd, px, vol):
+        if px is None or vol is None: return None, None
+        cls = "수도권" if str(lawd)[:2] in ("11", "28", "41") else "지방"; pb = "하락" if px < -0.01 else ("상승" if px > 0.01 else "보합"); vb = "하락" if vol < -0.3 else ("상승" if vol > 0.3 else "보합")
+        g = lambda gd: (lambda c: [c["mean"], c["down2"], c["up2"], c["n"]] if c else None)(lk.get(f"{cls}|{gd}|{pb}|{vb}"))
+        return g("활발"), g("보통")
+    r = lambda v: None if v is None or pd.isna(v) else round(float(v) * 100, 1)
+    for level, col in (("D", "dk"), ("L", "lawd")):
+        x, v, jx = agg(A, col)
+        for k in v.index:
+            if k in ("nan", "None") or pd.isna(k): continue
+            px = float(x.loc[k, "median"]) if k in x.index and x.loc[k, "count"] >= 3 else None
+            vo = float(v.loc[k, "vo"]); vol = float(v.loc[k, "vn"]) / vo - 1 if vo >= 6 else None
+            lawd = str(k).split("|")[0]; fa, fnn = fc(lawd, px, vol)
+            n3 = round(float(v.loc[k, "vn"]))
+            if n3 < 3 and px is None: continue
+            e = {"px": r(px), "vol": r(vol), "n3": n3, "jpx": r(jx.get(k)) if k in jx.index else None, "nk": int(x.loc[k, "count"]) if k in x.index else 0, "fa": fa, "fn": fnn}
+            if level == "D":
+                a28, b28 = float(sa.get(k, 0)), float(sb.get(k, 0)); e["v28"] = round((a28 / b28 - 1) * 100, 1) if b28 >= 3 else None
+                ja_, jb_ = float(ja.get(k, 0)), float(jb.get(k, 0)); e["jv28"] = round((ja_ / jb_ - 1) * 100, 1) if jb_ >= 3 else None
+            out[level][str(k)] = e
+    return {"asOf": str(D.date()), "ver": 1, "note": "px=최근 3개월 같은 단지·평형 월중앙 ÷ 직전 6개월 월중앙(동 안 중앙값, %), vol=최근 3개월 거래 건수 ÷ 직전 3개월(마지막 달은 수집 일수로 환산), v28=최근 28일 ÷ 직전 28일 건수, jpx·jv28=전세 같은 기준, n3=최근 3개월 건수, nk=가격을 계산한 단지·평형 수, fa/fn=과거 2025~26 같은 조건(활발=연 12건+ 단지·평형/보통) 이후 1~3개월 [평균%, -2%이하 비율, +2%이상 비율, 표본수]", **out}
+
+def save_report(P):   # 주간 리포트(파이프라인 탭)가 읽는 시장 요약 기록에 '동향' 칸을 더함
+    rr = requests.get(f"{cyc.SUPABASE_URL}/rest/v1/leader_follower_cache?select=payload&id=eq.signal%7C__market_snapshot__", headers=cyc.HEADERS, timeout=60)
+    base = (rr.json()[0].get("payload") if rr.ok and rr.json() else None) or {}
+    base["trend"] = P; cyc.upsert_rows([{"id": "signal|__market_snapshot__", "payload": cyc.clean_json(base), "fetched_at": datetime.now(timezone.utc).isoformat()}])
+
 if __name__ == "__main__":
-    P = build(); json.dump(P, open("market-trend.json", "w", encoding="utf-8"), ensure_ascii=False); print("완료", len(P["rows"]))
+    T = load(); P = build(T); A = build_area(T)
+    json.dump(P, open("market-trend.json", "w", encoding="utf-8"), ensure_ascii=False); json.dump(A, open("market-trend-area.json", "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
+    print("완료", len(P["rows"]), "동", len(A["D"]), "시군구", len(A["L"]))
+    if os.environ.get("SAVE_REPORT") == "1": save_report(P); print("주간 리포트 기록에 저장")

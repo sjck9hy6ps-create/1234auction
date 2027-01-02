@@ -1,0 +1,42 @@
+# 주간 시장 동향 보고·입찰카드 동네 흐름(2027-01-02, 사용자: 서울·경기·인천 아파트/빌라와 그 외 지역 아파트 동향을 매주 보고, 모든 경매사건의 동(洞) 흐름을 입찰카드에 표기)
+# 실거래·전월세 원자료(기준일까지 모두 포함)를 주 1회 집계 → ① 주간 리포트 '시장 요약'에 동향 표(signal|__market_snapshot__ 의 trend) ② 앱이 읽는 정적 파일 public/market-trend-area.json(동·시군구별 흐름, 앱은 보여 주기만)
+name: Compute market trend
+on:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  trend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install pandas numpy requests
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SAVE_REPORT: '1'
+          PYTHONUNBUFFERED: '1'
+        run: python compute-market-trend.py | tee trend-log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: market-trend
+          path: |
+            market-trend.json
+            market-trend-area.json
+            trend-log.txt
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: 저장소에 반영
+        run: |
+          test -s market-trend-area.json || exit 1
+          git fetch -q origin main && git checkout -qf -B main origin/main
+          cp market-trend-area.json public/market-trend-area.json
+          git config user.name "github-actions"; git config user.email "actions@github.com"
+          git add public/market-trend-area.json
+          git diff --cached --quiet || (git commit -m "주간 시장 동향: 동·시군구 흐름 갱신" && git pull --rebase -q && git push)
