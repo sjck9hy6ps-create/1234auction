@@ -61,7 +61,7 @@ async function startPage() {   // 가상 브라우저를 띄워 앱 계산 함�
     return route.abort();
   });
   await page.goto(SITE, { waitUntil: 'domcontentloaded', timeout: 180000 });
-  await page.waitForFunction(() => typeof villaMarginPlan === 'function' && typeof villaWinbid === 'function' && typeof villaBidPlan === 'function' && typeof solveAuctionBidFromRecord === 'function' && typeof myAssets !== 'undefined', null, { timeout: 180000 });
+  await page.waitForFunction(() => typeof villaMarginPlan === 'function' && typeof villaWinbid === 'function' && typeof villaBidPlan === 'function' && typeof solveAuctionBidFromRecord === 'function' && typeof villaEval === 'function' && typeof netAtBidFromRecord === 'function' && typeof myAssets !== 'undefined', null, { timeout: 180000 });
   await page.waitForTimeout(3000);
   await page.evaluate(([as, model]) => {   // 내 자산·낙찰가 모델 주입(사전 학습본)
     myAssets = { loaded: true, items: (as || []).filter((x) => x && x.id !== 'profile'), profile: ((as || []).filter((x) => x && x.id === 'profile')[0]) || null };
@@ -103,7 +103,25 @@ const EVAL_FN = (cs) => cs.map((c) => {
     else if (c.nRad != null && c.lat != null && c.nRad <= 2) why = '반경 거래 적음';   // 좌표가 없는 사례는 반경을 못 재므로 이 규칙을 적용하지 않음
     else if (!isNaN(fl) && fl <= 0) why = '지하';
     else if (pe.p < VILLA_VISIT_MIN_P) why = '낙찰 가능성 낮음';
-    return { id: c.id, sale: c.sale, actual: c.actual, minbid: c.minbid, est: ve.est, lvl: c.lvl, sido: c.sido, wbPrice: wb ? wb.price : null, margin: mp ? mp.margin : null, mpBid: mp ? mp.bid : null, rec: pe ? pe.bid : null, p: pe ? pe.p : null, net: pe ? pe.net : null, go: !why, why: why, bidders: c.bidders, pb: pn && pn.atPred ? pn.atPred.bid : null, np: pn && pn.atPred ? pn.atPred.net : null, pb5: pn && pn.atPred5 ? pn.atPred5.bid : null, np5: pn && pn.atPred5 ? pn.atPred5.net : null, na: pn && pn.netAt ? Math.round(pn.netAt(c.actual)) : null, minM: mp ? mp.margin : null, age: mp ? mp.age : null, fails: c.fails == null ? null : c.fails };
+    /* 2026-01-02(사용자: 빌라 임장·양보·패스 필터 정확도를 현재 규칙으로 재측정): 위 why 사슬은 단순 버전이라 앱 화면의 판정과 다름(마진율 5·10%·생활권 거래 수·가격대·퍼짐 등 빠짐).
+       앱의 실제 판정 함수 villaEval을 그대로 호출 - 그 시점 생활권 값(c.liq)·종합 시세·대장을 앱 캐시에 넣어 현재 규칙 그대로 판정. 기존 필드(go·rec·net 등)는 원장 연속성을 위해 그대로 두고 v* 필드로 따로 냄 */
+    let v2 = {};
+    try {
+      villaVeCache[row.id] = { sig: villaVeSig(a), ve: ve };
+      hsBld[row.id] = { info: { title: title } };
+      villaLiqFinal = true;
+      if (c.liq) villaLiqCache[row.id] = c.liq; else delete villaLiqCache[row.id];
+      delete row._vev;
+      const ev2 = villaEval(row), vv = ev2 && ev2.visit, pe2 = ev2 && ev2.pn && ev2.pn.ev;
+      const hold2 = villaHoldMonths(a, ev2 && ev2.liq);
+      const baseR = Object.assign({}, a, { target: ve.est, holdAuto: hold2, repair: effRepairFee(a, 'villa', row.pyung, mp && mp.age != null ? new Date().getFullYear() - mp.age : null) });
+      const nAt = (T, b) => { try { if (!(T > 0) || !(b > 0)) return null; const r = netAtBidFromRecord(Object.assign({}, baseR, { target: Math.round(T), actualBid: Math.round(b) })); return r ? r.net : null; } catch (e) { return null; } };
+      v2 = { vgo: !!(vv && vv.go), vwatch: !!(vv && vv.watch), vsafe: !!(vv && vv.safe), vwhy: vv ? String(vv.why || '').slice(0, 70) : null, vmr: vv && vv.mr != null ? vv.mr : null, vwarn: vv && vv.warns ? vv.warns.length : 0,
+             vrec: pe2 ? pe2.bid : null, vp: pe2 ? pe2.p : null, vnet: pe2 ? pe2.net : null, vnp: ev2 && ev2.pn && ev2.pn.atPred ? ev2.pn.atPred.net : null, vhold: hold2, vsp: ev2 && ev2.liq ? ev2.liq.sp : null, hasLiq: !!c.liq,
+             ansL: c.ansL == null ? null : c.ansL, nL: c.nL == null ? null : c.nL, ansB: c.ansB == null ? null : c.ansB, nB: c.nB == null ? null : c.nB,
+             rnL: nAt(c.ansL, c.actual), rnB: nAt(c.ansB, c.actual), rnLrec: nAt(c.ansL, pe2 && pe2.bid), rnBrec: nAt(c.ansB, pe2 && pe2.bid), rnPredAct: nAt(ve.est, c.actual) };
+    } catch (e) { v2 = { verr: String(e.message || e).slice(0, 100) }; }
+    return Object.assign({}, v2, { id: c.id, sale: c.sale, actual: c.actual, minbid: c.minbid, est: ve.est, lvl: c.lvl, sido: c.sido, wbPrice: wb ? wb.price : null, margin: mp ? mp.margin : null, mpBid: mp ? mp.bid : null, rec: pe ? pe.bid : null, p: pe ? pe.p : null, net: pe ? pe.net : null, go: !why, why: why, bidders: c.bidders, pb: pn && pn.atPred ? pn.atPred.bid : null, np: pn && pn.atPred ? pn.atPred.net : null, pb5: pn && pn.atPred5 ? pn.atPred5.bid : null, np5: pn && pn.atPred5 ? pn.atPred5.net : null, na: pn && pn.netAt ? Math.round(pn.netAt(c.actual)) : null, minM: mp ? mp.margin : null, age: mp ? mp.age : null, fails: c.fails == null ? null : c.fails });
   } catch (e) { return { id: c.id, err: String(e.message || e).slice(0, 120) }; }
 });
 async function runChunk(chunk, depth = 0) {   // 묶음이 실패하면 새 브라우저로 반으로 쪼개 다시(끝내 안 되면 그 묶음만 오류로 표시하고 다음으로)

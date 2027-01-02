@@ -587,7 +587,44 @@ def fit_winbid(D, F, T, c2, pt_all, mkX, FAC, Xs, tr, te, mB, featurize):
     json.dump(out, open("villa-winbid.json", "w", encoding="utf-8"), ensure_ascii=False); print("저장 villa-winbid.json")
 
 
-def export_cases(D, F, T, Xs, mB, FAC, te, mq, cols=None, calib=None):
+def liq_truth(df, rows):
+    """2026-01-02(사용자: 빌라 임장·양보 필터를 현재 규칙으로 재측정): 낙찰 사례마다 ① 그 시점(낙찰일−30일, 시세 입력과 같은 기준)의 생활권 값 liq - 앱 villaLiqCompute와 같은 정의
+    (반경 500m 안 6개월·6~12개월·1~2년 거래 수, 같은 평형대 ±15㎡ 12개월 거래 수 s12와 가격 중앙값 pm12; 직거래 제외·좌표 있는 거래만)
+    ② 낙찰 뒤 180일 정답 시세: ansL=반경 500m·±5㎡·±5년 평단가 중앙값×면적(n=nL), ansB=같은 건물·±6㎡ 평단가 중앙값×면적(n=nB). 낙찰 뒤 자료라 판단에는 안 쓰고 채점에만 씀.
+    한계: 주변 거래 가격 퍼짐(sp)은 거래별 모델 잔차가 필요해 여기선 계산하지 않음(그 규칙은 이 측정에서 빠짐)."""
+    G = df[df["lat"].notna() & df["lon"].notna()]
+    tree = cKDTree(np.c_[G["lat"].values * 111000.0, G["lon"].values * 88000.0]) if len(G) else None
+    g_day = G["day"].values; g_sz = G["size"].values; g_pr = G["price"].values; g_ppm = G["ppm"].values; g_by = pd.to_numeric(G["by2"], errors="coerce").values.astype(float)
+    bmap = {k: (g["day"].values, g["size"].values, g["ppm"].values) for k, g in df.groupby("bld")}
+    nliq = 0
+    for r in rows:
+        try: day = int((pd.Timestamp(str(r["sale"])) - EPOCH).days)
+        except Exception: continue
+        asof = day - 30; area = float(r.get("area") or 0)
+        r["liq"] = None; r["ansL"] = r["nL"] = r["ansB"] = r["nB"] = None
+        if tree is not None and r.get("lat") is not None and r.get("lon") is not None and area > 0:
+            idx = np.array(tree.query_ball_point([r["lat"] * 111000.0, r["lon"] * 88000.0], 500.0), dtype=int)
+            if len(idx):
+                age = asof - g_day[idx]; ok = age >= 0
+                r["liq"] = {"r500": {"a6": int((ok & (age < 183)).sum()), "a12": int((ok & (age >= 183) & (age < 365)).sum()), "a24": int((ok & (age >= 365) & (age < 730)).sum())}, "s12": 0, "pm12": None, "sp": None}
+                m = ok & (age < 365) & (g_sz[idx] > 0) & (np.abs(g_sz[idx] - area) <= 15)
+                r["liq"]["s12"] = int(m.sum())
+                if m.any(): r["liq"]["pm12"] = float(np.sort(g_pr[idx][m])[int(m.sum()) // 2])
+                by0 = r.get("by")
+                fut = (g_day[idx] > day) & (g_day[idx] <= day + 180) & (np.abs(g_sz[idx] - area) <= 5)
+                if by0 is not None and by0 == by0: fut &= (~np.isfinite(g_by[idx])) | (np.abs(g_by[idx] - float(by0)) <= 5)
+                if fut.any(): r["ansL"] = float(np.median(g_ppm[idx][fut])) * area; r["nL"] = int(fut.sum())
+            else:
+                r["liq"] = {"r500": {"a6": 0, "a12": 0, "a24": 0}, "s12": 0, "pm12": None, "sp": None}
+            nliq += 1
+        bk = str(r.get("region")) + "|" + str(r.get("dong")) + "|" + str(r.get("bunji"))
+        if bk in bmap and area > 0:
+            bd, bs, bp = bmap[bk]; fb = (bd > day) & (bd <= day + 180) & (np.abs(bs - area) <= 6)
+            if fb.any(): r["ansB"] = float(np.median(bp[fb])) * area; r["nB"] = int(fb.sum())
+    print(f"  생활권 값 {nliq:,}/{len(rows):,}건, 정답(생활권) {sum(1 for r in rows if r.get('ansL'))}건, 정답(같은 건물) {sum(1 for r in rows if r.get('ansB'))}건", flush=True)
+
+
+def export_cases(D, F, T, Xs, mB, FAC, te, mq, cols=None, calib=None, df=None):
     """과거 낙찰 사례 채점용 파일 2개: villa-cases-asof.json(2026-06 이후 사례 + 그 당시 시점 종합 시세·하위값·대장 값), villa-winbid-pre.json(2026-06 이전 사례로만 학습한 낙찰가 모델 - 시험 구간 정보가 안 샌 것)"""
     S = D[te].copy()
     Fx = F.reindex(S.index)
@@ -611,6 +648,9 @@ def export_cases(D, F, T, Xs, mB, FAC, te, mq, cols=None, calib=None):
                      "est": nz(float(r["stack"])), "base": nz(float(r["base"])), "q10": nz(float(r["q10"])), "q25": nz(float(r["q25"])), "lvl": r.get("lvl"), "by": nz(float(r["by"])) if r.get("by") == r.get("by") else None,
                      "elv": nz(float(r["t_elv"])), "grnd": nz(float(r["t_grnd"])), "hh": nz(float(r["t_hh"])), "disp": nz(float(r["disp"])), "nBld": int(r["n_bld"]), "nDong": int(r["n_dong"]),
                      "nRad": None if r["n_rad700"] != r["n_rad700"] else int(r["n_rad700"]), "lat": nz(float(r["lat"])) if r.get("lat") is not None and r.get("lat") == r.get("lat") else None, "lon": nz(float(r["lon"])) if r.get("lon") is not None and r.get("lon") == r.get("lon") else None})
+    if df is not None:
+        try: liq_truth(df, rows)
+        except Exception as e: print("생활권 값·정답 계산 실패(건너뜀):", e)
     json.dump(rows, open("villa-cases-asof.json", "w", encoding="utf-8"), ensure_ascii=False)
     act = D["actual"].values; p_te = D["stack"].values[te] * np.exp(predict_additive(mB, Xs[te], FAC))
     resq = [round(float(np.quantile(np.log(act[te] / p_te), q / 100)), 4) for q in range(1, 100)]
@@ -738,7 +778,7 @@ def eval_winbid(df, pt, featurize, pt_all=None, mq=None, newin=None):
     mA = fit_additive(Xb[tr], np.log(act[tr] / D["base"].values[tr]), FAC)
     mB = fit_additive(Xs[tr], np.log(act[tr] / D["stack"].values[tr]), FAC)
     if pt_all is not None and os.environ.get("EXPORT_CASES") == "1":
-        export_cases(D, F, T, Xs, mB, FAC, te, mq, cols=CU, calib=CAL)   # 2026-11-10 빌라 과거 낙찰 사례 채점용 내보내기(앱 계산을 입찰 전 상태로 되돌려 채점)
+        export_cases(D, F, T, Xs, mB, FAC, te, mq, cols=CU, calib=CAL, df=df)   # 2026-11-10 빌라 과거 낙찰 사례 채점용 내보내기(앱 계산을 입찰 전 상태로 되돌려 채점)
     if pt_all is not None:
         return fit_winbid(D, F, T, c2, pt_all, mkX, FAC, Xs, tr, te, mB, featurize)
     pr = {"① 예전 예상매도가+예전 모델": D["base"].values * np.exp(predict_additive(mA, Xb, FAC)),
