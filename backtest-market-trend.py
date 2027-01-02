@@ -59,4 +59,16 @@ out["combo"] = {f"단지{a_}|동{b_}": summ(D[(D["s_px_b"] == a_) & (D["d_px_b"]
 out["combo_vol"] = {f"동가격{a_}|동거래량{b_}": summ(D[(D["d_px_b"] == a_) & (D["d_vol_b"] == b_)]) for a_ in ("하락", "보합", "상승") for b_ in ("하락", "보합", "상승")}
 # 상관(연속값, 기간별)
 out["corr"] = {p: {c: round(float(x[[c, "y"]].dropna().corr().iloc[0, 1]), 3) for c in ("s_px", "d_px", "g_px", "s_vol", "d_vol", "g_vol")} for p, x in [("all", D)] + [(p, D[D["per"] == p]) for p in ("2021~22", "2023~24", "2025~26")]}
+# 카드 표기용 조회표: (수도권/지방) × (단지 활발도) × 동 가격 구간 × 동 거래량 구간 → 이후 1~3개월 단지 수준 변화. 최근(2023~) 기준 + 시간 분할 검증(2021~24로 만든 표가 2025~26에서도 같은 순서인가)
+def cell(x): return summ(x)
+def lookup(Dx):
+    o = {}
+    for cp in (True, False):
+        for gd in (True, False):
+            for pb in ("하락", "보합", "상승"):
+                for vb in ("하락", "보합", "상승"):
+                    x = Dx[(Dx["cap"] == cp) & (Dx["good"] == gd) & (Dx["d_px_b"] == pb) & (Dx["d_vol_b"] == vb)]; c = cell(x)
+                    if c: o[f"{'수도권' if cp else '지방'}|{'활발' if gd else '보통'}|{pb}|{vb}"] = c
+    return o
+out["lookup_recent"] = lookup(D[D["t"] >= 36]); out["lookup_train"] = lookup(D[D["t"] <= 59]); out["lookup_test"] = lookup(D[D["t"] >= 60])
 json.dump(out, open("market-trend-bt.json", "w", encoding="utf-8"), ensure_ascii=False); print("완료")
