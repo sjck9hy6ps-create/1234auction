@@ -45,18 +45,19 @@ def nmed(X): return np.nanmedian(X, axis=1)
 def nmax(X): return np.nanmax(X, axis=1)
 
 
-SIG = ["px", "vol", "jr", "jr_chg", "jpx", "mw_chg", "rvol", "newhigh", "gap_chg"]
+SIG = ["px", "px1", "px12", "vol", "jr", "jr_chg", "jpx", "mw_chg", "rvol", "newhigh", "gap_chg"]
 rows = []
 for t in range(23, MAXM - 2):
     w0 = slice(t - 2, t + 1); w1 = slice(t - 8, t - 2)
     sn, so = nmed(Ms[:, w0]), nmed(Ms[:, w1]); jn, jo = nmed(Mj[:, w0]), nmed(Mj[:, w1]); base = nmed(Ms[:, t - 5:t + 1]); fut = nmed(Ms[:, t + 1:t + 4])
     y = fut / base - 1; px = sn / so - 1; jpx = jn / jo - 1; jrc = jn / sn; jrp = jo / so
     cur_m, pri_m = nmax(Ms[:, w0]), nmax(Ms[:, t - 23:t - 2]); nh = np.where(~np.isnan(cur_m) & ~np.isnan(pri_m), (cur_m > pri_m).astype(float), np.nan)
+    px1 = nmed(Ms[:, t:t + 1]) / nmed(Ms[:, t - 3:t]) - 1; px12 = sn / nmed(Ms[:, t - 14:t - 11]) - 1
     gap_c = (sn - jn) / sn; gap_p = (so - jo) / so
-    df = pd.DataFrame({"d": dong_id, "y": y, "px": px, "jpx": jpx, "jr": jrc, "jr_chg": jrc - jrp, "newhigh": nh, "gap_chg": gap_c - gap_p,
+    df = pd.DataFrame({"d": dong_id, "y": y, "px": px, "px1": px1, "px12": px12, "jpx": jpx, "jr": jrc, "jr_chg": jrc - jrp, "newhigh": nh, "gap_chg": gap_c - gap_p,
                        "vn": Ns[:, w0].sum(1), "vo": Ns[:, t - 5:t - 2].sum(1), "wn": Nw[:, w0].sum(1), "jn_": Nj[:, w0].sum(1), "wo": Nw[:, w1].sum(1), "jo_": Nj[:, w1].sum(1),
                        "rn": (Nw[:, w0] + Nj[:, w0]).sum(1), "ro": (Nw[:, t - 5:t - 2] + Nj[:, t - 5:t - 2]).sum(1)})
-    med = df.groupby("d")[["y", "px", "jpx", "jr", "jr_chg", "newhigh", "gap_chg"]].median(); cntk = df.dropna(subset=["y", "px"]).groupby("d").size()
+    med = df.groupby("d")[["y", "px", "px1", "px12", "jpx", "jr", "jr_chg", "newhigh", "gap_chg"]].median(); cntk = df.dropna(subset=["y", "px"]).groupby("d").size()
     sm = df.groupby("d")[["vn", "vo", "wn", "jn_", "wo", "jo_", "rn", "ro"]].sum()
     med["vol"] = sm["vn"] / sm["vo"].replace(0, np.nan) - 1; med["rvol"] = sm["rn"] / sm["ro"].replace(0, np.nan) - 1
     med["mw_chg"] = sm["wn"] / (sm["wn"] + sm["jn_"]).replace(0, np.nan) - sm["wo"] / (sm["wo"] + sm["jo_"]).replace(0, np.nan)
@@ -70,7 +71,7 @@ def fm(sub, sig, resid=False):
     cs = []
     for t, g in sub.groupby("t"):
         g = g.dropna(subset=[sig, "y"] + (["px"] if resid else []))
-        if len(g) < 30 or g[sig].nunique() < 5: continue
+        if len(g) < 30 or g[sig].nunique() < 3: continue
         x = g[sig].rank().values
         if resid:
             p = g["px"].rank().values; b = np.polyfit(p, x, 1); x = x - np.polyval(b, p)
@@ -84,8 +85,8 @@ def spread(sub, sig):   # 같은 달 안에서 상위 1/3 - 하위 1/3 동의 �
     for t, g in sub.groupby("t"):
         g = g.dropna(subset=[sig, "y"])
         if len(g) < 60: continue
-        q = g[sig].rank(pct=True); o.append(g.loc[q > 2 / 3, "y"].mean() - g.loc[q <= 1 / 3, "y"].mean())
-    return round(float(np.mean(o)) * 100, 2) if len(o) >= 6 else None
+        q = g[sig].rank(pct=True, method="first"); o.append(g.loc[q > 2 / 3, "y"].mean() - g.loc[q <= 1 / 3, "y"].mean())
+    return round(float(np.nanmean(o)) * 100, 2) if len(o) >= 6 else None
 
 
 out = {"N": len(P)}
