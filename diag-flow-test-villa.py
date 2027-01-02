@@ -87,6 +87,9 @@ for c in bc:
         if used is None: used = 2.5; s = ix[dist <= 2.5]
         f = flow(gday[s], gppm[s], gsz[s], D, sz); f["rad"] = used; o["A"] = f
         o["E"] = hedonic(s, D, sz); o["E15"] = hedonic(ix[dist <= 1.5], D, sz); o["E25"] = hedonic(ix, D, sz)
+        for tag, rr_ in (("03", 0.3), ("05", 0.5), ("07", 0.7), ("10", 1.0)):
+            q = ix[dist <= rr_]; o["E" + tag] = hedonic(q, D, sz, nmin=10); o["N" + tag] = int(((gday[q] <= D) & (gday[q] > D - 365)).sum())
+            o["A" + tag] = flow(gday[q], gppm[q], gsz[q], D, sz)
         # 같은 건물 반복 거래쌍(생활권 안): 최근 180일 거래의 ㎡당가 ÷ 같은 건물 180~720일 전 거래 ㎡당가 중앙(시간 보정 전)
         b = gbld[s]; rr = []; 
         import collections
